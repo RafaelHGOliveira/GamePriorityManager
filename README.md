@@ -122,6 +122,10 @@ The elevated worker is short-lived and runs only when you apply CPU/IO changes.
 
 Core functionality is implemented, reviewed, and covered by tests.
 
+## Support
+
+<a href="https://buymeacoffee.com/rafaelh9six"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" width="150"></a>
+
 ## License
 
 Copyright © 2026 Rafael H. G. Oliveira. Licensed under the
