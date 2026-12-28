@@ -3,7 +3,11 @@ Package {
     name: "gpm"
     version: "2.0.0"
     src: "."
-    caps: []
+    caps: [.Clock, .Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.tokens", source: .Blood },
+    ]
     ffi: Ffi {
         symbols: [
             "RegOpenKeyExW",
@@ -26,7 +30,16 @@ Package {
             "GetExitCodeProcess",
             "CloseHandle",
             "GetModuleFileNameW",
+            "GetFileAttributesW",
+            "ExtractAssociatedIconW",
+            "DestroyIcon",
+            "GetIconInfo",
+            "GetDC",
+            "ReleaseDC",
+            "GetDIBits",
+            "DeleteObject",
+            "IsUserAnAdmin",
         ]
-        windows: Link { libs: ["advapi32", "shell32"] }
+        windows: Link { libs: ["advapi32", "shell32", "user32", "gdi32"] }
     }
 }

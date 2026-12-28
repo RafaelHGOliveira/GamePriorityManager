@@ -1,0 +1,92 @@
+/// An exe's own icon as pixels, for the game list.
+namespace gpm.win
+
+pub extern service Icons {
+    priv fn attributes(@ptr path: [u16]) -> u32 = "GetFileAttributesW"
+    /// Writes to `path` (MAX_PATH units) and `index`. An exe without icons gets the generic one.
+    priv fn extract(instance: u64, @ptr mut path: [u16], mut index: u16) -> u64 = "ExtractAssociatedIconW"
+    priv fn destroy(icon: u64) -> i32 = "DestroyIcon"
+    priv fn info(icon: u64, mut out: IconInfo) -> i32 = "GetIconInfo"
+    priv fn screen(hwnd: u64) -> u64 = "GetDC"
+    priv fn release_screen(hwnd: u64, dc: u64) -> i32 = "ReleaseDC"
+    priv fn bits(dc: u64, bitmap: u64, start: u32, lines: u32, @ptr mut out: [u8], mut header: BitmapHeader, usage: u32) -> i32 = "GetDIBits"
+    priv fn delete(object: u64) -> i32 = "DeleteObject"
+}
+
+/// ICONINFO.
+@repr(C)
+priv struct IconInfo { is_icon: i32, hot_x: u32, hot_y: u32, mask: u64, color: u64 }
+
+/// BITMAPINFOHEADER. A 32-bit BI_RGB request has no colour table after it.
+@repr(C)
+priv struct BitmapHeader {
+    size: u32
+    width: i32
+    height: i32
+    planes: u16
+    bit_count: u16
+    compression: u32
+    image_size: u32
+    x_per_meter: i32
+    y_per_meter: i32
+    colors_used: u32
+    colors_important: u32
+}
+
+/// Straight-alpha RGBA, `size` by `size`.
+pub struct Icon { pub rgba: Vec<u8>, pub size: u64 }
+
+/// The side of the icon Windows hands out for a list ("large" icon at 100% scale).
+priv const SIDE: u64 = 32
+priv const MAX_PATH: u64 = 260
+priv const INVALID_FILE_ATTRIBUTES: u32 = 0xffff_ffff
+
+/// `.None` when the file is missing, unreadable or has a path too long for the shell.
+pub fn icon_of(exe: str) -> Option<Icon> needs { Icons } {
+    let path = std.sys.utf8_to_utf16_nul(exe)
+    if path.len() > MAX_PATH { return .None }
+    // The shell answers with a generic icon even for a file that is not there.
+    if Icons.attributes(path.view_of()) == INVALID_FILE_ATTRIBUTES { return .None }
+    while path.len() < MAX_PATH { path.push(0) }
+    let into: [u16] = path.slice_mut(0, MAX_PATH)
+    let index: u16 = 0
+    let icon = Icons.extract(0, mut into, mut index)
+    if icon == 0 { return .None }
+    defer { let _ = Icons.destroy(icon) }
+    let info = IconInfo { is_icon: 0, hot_x: 0, hot_y: 0, mask: 0, color: 0 }
+    if Icons.info(icon, mut info) == 0 { return .None }
+    defer {
+        let _ = Icons.delete(info.mask)
+        if info.color != 0 { let _ = Icons.delete(info.color) }
+    }
+    if info.color == 0 { return .None } // monochrome icon
+    let .Some(px) = pixels(info.color) else { return .None }
+    let opaque = true
+    for i in 0..SIDE * SIDE { if px[i * 4 + 3] != 0 { opaque = false } }
+    if opaque {
+        // Icons older than Windows XP have no alpha: the mask is black where they are solid.
+        let .Some(mask) = pixels(info.mask) else { return .None }
+        for i in 0..SIDE * SIDE { px[i * 4 + 3] = if mask[i * 4] == 0 { 255 } else { 0 } }
+    }
+    .Some(Icon { rgba: move px, size: SIDE })
+}
+
+/// The bitmap's top-left SIDE x SIDE pixels, top row first, BGRA turned into RGBA.
+priv fn pixels(bitmap: u64) -> Option<Vec<u8>> needs { Icons } {
+    let header = BitmapHeader {
+        size: 40, width: SIDE.to_i32(), height: 0 - SIDE.to_i32(), planes: 1, bit_count: 32, compression: 0
+        image_size: 0, x_per_meter: 0, y_per_meter: 0, colors_used: 0, colors_important: 0
+    }
+    let data = Vec.filled<u8>(SIDE * SIDE * 4, 0)
+    let into: [u8] = data.slice_mut(0, SIDE * SIDE * 4)
+    let dc = Icons.screen(0)
+    let lines = Icons.bits(dc, bitmap, 0, SIDE.to_u32(), mut into, mut header, 0)
+    let _ = Icons.release_screen(0, dc)
+    if lines == 0 { return .None }
+    for i in 0..SIDE * SIDE {
+        let blue = data[i * 4]
+        data[i * 4] = data[i * 4 + 2]
+        data[i * 4 + 2] = blue
+    }
+    .Some(move data)
+}

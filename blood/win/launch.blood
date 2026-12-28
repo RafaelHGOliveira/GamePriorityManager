@@ -17,7 +17,6 @@ pub extern service Shell {
 
 /// SHELLEXECUTEINFOW (112 bytes on x64). Handles and pointers are plain addresses.
 @repr(C)
-@derive(Copy)
 priv struct ExecuteInfo {
     size: u32
     mask: u32

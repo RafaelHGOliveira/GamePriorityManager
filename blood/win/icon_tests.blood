@@ -1,0 +1,25 @@
+namespace gpm.win.icon_tests
+
+test "a Windows exe has a drawn icon with transparent corners" {
+    provide { gpm.win.Icons } {
+        let .Some(icon) = gpm.win.icon_of("C:\\Windows\\explorer.exe") else { assert false; return }
+        assert icon.size == 32 && icon.rgba.len() == 32 * 32 * 4
+        let solid: u64 = 0
+        for i in 0..32u64 * 32 { if icon.rgba[i * 4 + 3] == 255 { solid += 1 } }
+        assert solid > 200 && solid < 1024
+        // The folder is yellow: more red than blue, so the channels are in RGBA order.
+        let red: u64 = 0
+        let blue: u64 = 0
+        for i in 0..32u64 * 32 {
+            red += icon.rgba[i * 4].to_u64()
+            blue += icon.rgba[i * 4 + 2].to_u64()
+        }
+        assert red > blue
+    }
+}
+
+test "a missing file has no icon" {
+    provide { gpm.win.Icons } {
+        assert gpm.win.icon_of("C:\\gpm-no-such-file.exe").is_none()
+    }
+}
