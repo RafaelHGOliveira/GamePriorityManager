@@ -3,18 +3,24 @@ namespace gpm.app.app_tests
 
 struct Running { scene: ui.Scene<gpm.app.Msg>, window: ui.Window, state: gpm.app.State }
 
-/// Starts the app over a `games.json` with these Manual Games.
-fn start(names: [str]) -> Running needs { std.sys.Fs } fails { std.sys.IoError } {
-    let c = gpm.library.Config {}
-    for n in names {
-        c.manual_games.push(gpm.library.Game { name: n.clone(), store: .Manual, install_dir: .Some("C:\\g\\$n"), exe_path: .Some("C:\\g\\$n\\$n.EXE") })
-    }
-    c.save("C:\\GPM\\games.json")?
+fn manual(name: str, exe_path: Option<str>) -> gpm.library.Game {
+    gpm.library.Game { name: name.clone(), store: .Manual, install_dir: .Some("C:\\g\\$name"), exe_path: exe_path.clone() }
+}
+
+fn start_with(games: Vec<gpm.library.Game>) -> Running needs { std.sys.Fs, gpm.win.Registry } fails { std.sys.IoError } {
+    gpm.library.Config { manual_games: games.clone() }.save("C:\\GPM\\games.json")?
     open()
 }
 
+/// Starts the app over a `games.json` with these Manual Games.
+fn start(names: [str]) -> Running needs { std.sys.Fs, gpm.win.Registry } fails { std.sys.IoError } {
+    let games: Vec<gpm.library.Game> = []
+    for n in names { games.push(manual(n, .Some("C:\\g\\$n\\$n.EXE"))) }
+    start_with(games)?
+}
+
 /// Starts the app over whatever is on the disk.
-fn open() -> Running needs { std.sys.Fs } {
+fn open() -> Running needs { std.sys.Fs, gpm.win.Registry } {
     let r = Running {
         scene: ui.Scene.open<gpm.app.Msg>(4096, gpm.app.WIDTH, gpm.app.HEIGHT)
         window: ui.Window.headless(.Dark)
@@ -24,14 +30,28 @@ fn open() -> Running needs { std.sys.Fs } {
     r
 }
 
-fn Running.frame(mut r: Running) { let _ = r.scene.step_with(r.state, mut r.window, ui.OutlineText { advance: 6.0 }, gpm.app.draw) }
+fn Running.frame(mut r: Running) {
+    r.state.prepare(mut r.scene)
+    let _ = r.scene.step_with(r.state, mut r.window, ui.OutlineText { advance: 6.0 }, gpm.app.draw)
+}
 
 fn Running.input(mut r: Running, ev: ui.Input) {
     r.scene.input_with(mut r.state, ev, gpm.app.draw) { mut st, move msg, move cmds =>
-        gpm.app.on(mut st, move msg)
+        gpm.app.on(mut st, move msg, mut cmds)
         move cmds
     }
     r.frame()
+}
+
+fn Running.press(mut r: Running, key: ui.KeyIn) { r.input(.Key { key }) }
+
+fn Running.click(mut r: Running, id: ui.Id) {
+    let .Some(at) = r.scene.rect_of(id) else { assert false; return }
+    let x = at.x + at.w / 2.0
+    let y = at.y + at.h / 2.0
+    r.input(.Move { x, y })
+    r.input(.Down { x, y })
+    r.input(.Up { x, y })
 }
 
 /// What is drawn at `id`, or `.None` when nothing is.
@@ -42,23 +62,39 @@ fn Running.text(r: Running, id: ui.Id) -> Option<str> {
     .Some(std.text.from_utf8_lossy(d.bytes.view_of()[at..at + d.text_len[i.to_u64()].to_u64()]))
 }
 
+fn root() -> ui.Id { ui.key("window").child("root") }
+
+fn cell(i: u64, name: str) -> ui.Id { gpm.app.row_id(i).child("line").child(name) }
+
 /// The drawn rows from top to bottom, as `name/store/exe`.
 fn Running.rows(r: Running) -> Vec<str> {
-    let rows = ui.key("root").child("card").child("rows")
     let out: Vec<str> = []
-    for i in 0..r.state.games.len() {
-        let row = rows.index(i)
-        if r.text(row.child("name").child("text")) is .Some(name) {
-            let store = r.text(row.child("store").child("text").child("label")) ?? "?"
-            let exe = r.text(row.child("exe").child("text")) ?? "?"
+    for i in 0..r.state.rows.len() {
+        if r.text(cell(i, "name").child("text")) is .Some(name) {
+            let store = r.text(cell(i, "store").child("text").child("label")) ?? "?"
+            let exe = r.text(cell(i, "exe").child("text")) ?? "?"
             out.push("$name/$store/$exe")
         }
     }
     out
 }
 
+/// The CPU priority shown in row `i`; `.None` when there is nothing to choose with.
+fn Running.cpu(r: Running, i: u64) -> Option<str> { r.text(gpm.app.cpu_button(i)) }
+
+fn Running.has_dot(r: Running, i: u64) -> bool { r.text(cell(i, "dot").child("text")).is_some() }
+
+fn Running.count(r: Running) -> str { r.text(root().child("bar").child("count")) ?? "?" }
+
+fn Running.choose(mut r: Running, row: u64, option: u64) {
+    r.click(gpm.app.cpu_button(row))
+    r.click(gpm.app.menu_item(option))
+}
+
+fn has_mark(r: Running, i: u64, mark: str) -> bool { r.text(cell(i, "exe").child(mark).child("symbol")).is_some() }
+
 test "Manual Games are listed by name, ignoring case" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let r = start(["zelda", "Ária", "_beta", "Doom", "apex"])?
         assert r.rows() == ["apex/Manual/apex.exe", "Doom/Manual/doom.exe", "zelda/Manual/zelda.exe", "_beta/Manual/_beta.exe", "Ária/Manual/ária.exe"]
     }
@@ -67,7 +103,7 @@ test "Manual Games are listed by name, ignoring case" {
 test "typing in the search filters by part of the name" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let r = start(["Elden Ring", "Doom", "Ringfit"])?
-        r.input(.Focus { id: ui.key("root").child("search") })
+        r.input(.Focus { id: root().child("search") })
         r.input(.Commit { text: "RING" })
         assert r.state.search == "RING"
         assert r.rows() == ["Elden Ring/Manual/elden ring.exe", "Ringfit/Manual/ringfit.exe"]
@@ -78,37 +114,255 @@ test "typing in the search filters by part of the name" {
 }
 
 test "a blank search shows everything" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let r = start(["A", "B"])?
-        r.input(.Focus { id: ui.key("root").child("search") })
+        r.input(.Focus { id: root().child("search") })
         r.input(.Commit { text: "  " })
         assert r.rows().len() == 2
     }
 }
 
 test "without games.json the app opens empty" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let r = open()
-        assert r.rows().is_empty() && r.state.status.is_empty()
+        assert r.rows().is_empty() && r.state.status.is_empty() && r.count() == "0 pending"
     }
 }
 
 test "a games.json that cannot be read is explained in the status bar" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         std.sys.Fs.make_dir_all("C:\\GPM\\games.json")?
         let r = open()
-        assert (r.text(ui.key("root").child("status")) ?? "").starts_with("Could not load games: ")
+        assert (r.text(root().child("bar").child("status")) ?? "").starts_with("Could not load games: ")
     }
 }
 
 test "long names keep every row the same height" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let long = ""
         for _ in 0..40 { long.push("very long name ") }
         let r = start(["A", "B $long"])?
-        let rows = ui.key("root").child("card").child("rows")
-        let .Some(a) = r.scene.rect_of(rows.index(0)) else { assert false; return }
-        let .Some(b) = r.scene.rect_of(rows.index(1)) else { assert false; return }
+        let .Some(a) = r.scene.rect_of(gpm.app.row_id(0)) else { assert false; return }
+        let .Some(b) = r.scene.rect_of(gpm.app.row_id(1)) else { assert false; return }
         assert a.h == b.h
+    }
+}
+
+test "each row shows the CPU priority Windows has now" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let names = ["a", "b", "c", "d", "e", "f"]
+        for (exe, value) in [("b", 1u32), ("c", 5), ("d", 2), ("e", 6), ("f", 3)] {
+            gpm.priority.write(gpm.priority.ifeo(), "$exe.exe", .Some(value), .None)?
+        }
+        let r = start(names)?
+        for i in 0..6 { assert r.cpu(i) == .Some(gpm.app.CPU_LABELS[i].clone()) }
+        assert gpm.app.CPU_LABELS == ["Default", "Idle", "Below Normal", "Normal", "Above Normal", "High"]
+        assert r.count() == "0 pending"
+    }
+}
+
+test "a value GPM does not offer shows as no selection" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        gpm.win.Registry.set_dword(gpm.priority.ifeo(), "a.exe\\PerfOptions", "CpuPriorityClass", 4)?
+        let r = start(["a"])?
+        assert r.cpu(0) == .Some("")
+        assert !r.has_dot(0) && r.count() == "0 pending"
+    }
+}
+
+test "a row without an exe cannot be edited" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start_with([manual("lost", .None)])?
+        assert r.rows() == ["lost/Manual/"]
+        assert r.cpu(0) == .None
+    }
+}
+
+test "a pick is pending until it is undone or discarded, and writes nothing" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        gpm.priority.write(gpm.priority.ifeo(), "a.exe", .Some(5), .None)?
+        let before = gpm.win.MemoryRegistry.dump()
+        let r = start(["a", "b"])?
+        r.choose(0, 5)
+        assert r.cpu(0) == .Some("High")
+        assert r.has_dot(0) && !r.has_dot(1) && r.count() == "1 pending"
+        r.choose(0, 1)
+        assert r.count() == "1 pending"
+        r.choose(0, 2)
+        assert !r.has_dot(0) && r.count() == "0 pending"
+        r.choose(0, 5)
+        r.choose(1, 1)
+        assert r.count() == "2 pending"
+        r.click(root().child("bar").child("discard"))
+        assert r.cpu(0) == .Some("Below Normal") && r.cpu(1) == .Some("Default")
+        assert r.count() == "0 pending" && !r.has_dot(0) && !r.has_dot(1)
+        assert gpm.win.MemoryRegistry.dump() == before
+    }
+}
+
+test "Linked Rows are marked, change together and count once" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start_with([manual("one", .Some("C:\\1\\cs2.exe")), manual("other", .Some("C:\\3\\x.exe")), manual("two", .Some("D:\\2\\CS2.exe"))])?
+        assert has_mark(r, 0, "linked") && !has_mark(r, 1, "linked") && has_mark(r, 2, "linked")
+        r.choose(2, 5)
+        assert r.cpu(0) == .Some("High") && r.cpu(1) == .Some("Default") && r.cpu(2) == .Some("High")
+        assert r.has_dot(0) && !r.has_dot(1) && r.has_dot(2)
+        assert r.count() == "1 pending"
+    }
+}
+
+test "a Generic Exe Name and a foreign Debugger are marked, and explained under the mouse" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        gpm.win.Registry.set_str(gpm.priority.ifeo(), "real.exe", "Debugger", "C:\\x.exe")?
+        let r = start_with([manual("a", .Some("C:\\a\\Launcher.exe")), manual("b", .Some("C:\\b\\real.exe"))])?
+        assert has_mark(r, 0, "generic") && !has_mark(r, 0, "debugger")
+        assert has_mark(r, 1, "debugger") && !has_mark(r, 1, "generic")
+
+        assert r.hint_over(0, "generic") == .Some("This override applies to EVERY process named launcher.exe on the system.")
+        assert r.hint_over(1, "debugger") == .Some("This exe has a Debugger value set in IFEO (not by GPM). GPM will not touch it.")
+        r.input(.Move { x: 40.0, y: 300.0 })
+        assert r.text(gpm.app.hint_box().child("text")) == .None
+    }
+}
+
+/// The text shown with the mouse on a mark, if all of it is inside the window and off its row.
+fn Running.hint_over(mut r: Running, i: u64, mark: str) -> Option<str> {
+    let .Some(at) = r.scene.rect_of(cell(i, "exe").child(mark)) else { return .None }
+    r.input(.Move { x: at.x + 8.0, y: at.y + 8.0 })
+    let .Some(shown) = r.scene.rect_of(gpm.app.hint_box()) else { return .None }
+    let .Some(text) = r.scene.rect_of(gpm.app.hint_box().child("text")) else { return .None }
+    let .Some(row) = r.scene.rect_of(gpm.app.row_id(i)) else { return .None }
+    assert text.h >= 12.0 && text.y >= shown.y && text.y + text.h <= shown.y + shown.h
+    assert shown.x >= 0.0 && shown.x + shown.w <= gpm.app.WIDTH && shown.y >= 0.0 && shown.y + shown.h <= gpm.app.HEIGHT
+    assert shown.y >= row.y + row.h || shown.y + shown.h <= row.y
+    r.text(gpm.app.hint_box().child("text"))
+}
+
+test "the explanation of a mark fits next to every visible row" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let games: Vec<gpm.library.Game> = []
+        for i in 0..11 { games.push(manual("game ${10 + i}", .Some("C:\\$i\\same.exe"))) }
+        let r = start_with(games)?
+        for i in 0..11 { assert (r.hint_over(i, "linked") ?? "").starts_with("Another entry shares this exe filename") }
+    }
+}
+
+fn many() -> Vec<str> {
+    let names: Vec<str> = []
+    for i in 0..60 { names.push("game ${100 + i}") }
+    names
+}
+
+/// The open menu is whole inside the window, on every row that is whole on screen.
+fn check_menus(mut r: Running) -> u64 {
+    let .Some(list) = r.scene.rect_of(root().child("card").child("rows")) else { assert false; return 0 }
+    let seen: u64 = 0
+    for i in 0..r.state.rows.len() {
+        let .Some(row) = r.scene.rect_of(gpm.app.row_id(i)) else { continue }
+        if row.y < list.y || row.y + row.h > list.y + list.h { continue }
+        seen += 1
+        r.click(gpm.app.cpu_button(i))
+        let .Some(first) = r.scene.rect_of(gpm.app.menu_item(0)) else { assert false; return 0 }
+        let .Some(last) = r.scene.rect_of(gpm.app.menu_item(5)) else { assert false; return 0 }
+        assert first.y >= 0.0 && last.y + last.h <= gpm.app.HEIGHT
+        assert last.y + last.h <= row.y + row.h / 2.0 || first.y >= row.y + row.h / 2.0
+        r.click(gpm.app.menu_item(5))
+        assert r.cpu(i) == .Some("High") && r.state.menu.is_none()
+    }
+    seen
+}
+
+test "every option can be clicked on every visible row, the last one included" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(many())?
+        assert check_menus(mut r) > 8
+        for _ in 0..60 { r.input(.Wheel { x: 300.0, y: 300.0, dy: 100.0 }) }
+        assert check_menus(mut r) > 8
+        assert r.cpu(59) == .Some("High")
+    }
+}
+
+test "clicking outside closes the menu and changes nothing" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(["a", "b"])?
+        r.click(gpm.app.cpu_button(0))
+        assert r.state.menu.is_some()
+        r.input(.Move { x: 60.0, y: 500.0 })
+        r.input(.Down { x: 60.0, y: 500.0 })
+        r.input(.Up { x: 60.0, y: 500.0 })
+        assert r.state.menu.is_none() && r.count() == "0 pending"
+    }
+}
+
+test "the dropdown and Discard work by keyboard alone" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(["a", "b"])?
+        r.press(.Tab)
+        assert r.scene.focused() == root().child("search")
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.cpu_button(0)
+        r.press(.Enter)
+        assert r.scene.focused() == gpm.app.menu_item(0)
+        r.press(.Up)
+        assert r.scene.focused() == gpm.app.menu_item(0)
+        for _ in 0..9 { r.press(.Down) }
+        assert r.scene.focused() == gpm.app.menu_item(5)
+        r.press(.Up)
+        r.press(.Enter)
+        assert r.cpu(0) == .Some("Above Normal") && r.count() == "1 pending"
+        assert r.state.menu.is_none() && r.scene.focused() == gpm.app.cpu_button(0)
+
+        // Opens on the current option; Escape leaves it as it was.
+        r.press(.Space)
+        assert r.scene.focused() == gpm.app.menu_item(4)
+        r.press(.Down)
+        r.press(.Escape)
+        assert r.cpu(0) == .Some("Above Normal") && r.scene.focused() == gpm.app.cpu_button(0)
+
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.cpu_button(1)
+        r.press(.Tab)
+        assert r.scene.focused() == root().child("bar").child("discard")
+        r.press(.Enter)
+        assert r.cpu(0) == .Some("Default") && r.count() == "0 pending"
+    }
+}
+
+/// Presses the key, then lets a frame's worth of time pass.
+fn Running.step(mut r: Running, key: ui.KeyIn) {
+    r.press(key)
+    r.input(.Tick { now_ns: std.num.max(r.scene.now_ns, 1_000_000_000) + 16_000_000 })
+}
+
+fn Running.is_in_view(r: Running, i: u64) -> bool {
+    let .Some(list) = r.scene.rect_of(gpm.app.list_id()) else { return false }
+    let .Some(row) = r.scene.rect_of(gpm.app.row_id(i)) else { return false }
+    row.y >= list.y - 0.5 && row.y + row.h <= list.y + list.h + 0.5
+}
+
+test "Up and Down go through the whole list, scrolling as they go" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(many())?
+        r.press(.Tab)
+        r.press(.Tab)
+        for (key, steps, end) in [(ui.KeyIn.Down, 70u64, 59u64), (ui.KeyIn.Up, 30, 29), (ui.KeyIn.Up, 40, 0)] {
+            for _ in 0..steps { r.step(key) }
+            assert r.scene.focused() == gpm.app.cpu_button(end)
+            assert r.is_in_view(end)
+        }
+    }
+}
+
+test "Up and Down skip what the search hides and rows without an exe" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start_with([manual("ab", .Some("C:\\1.exe")), manual("ac", .None), manual("b", .Some("C:\\2.exe")), manual("da", .Some("C:\\3.exe"))])?
+        r.input(.Focus { id: root().child("search") })
+        r.input(.Commit { text: "a" })
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.cpu_button(0)
+        r.step(.Down)
+        assert r.scene.focused() == gpm.app.cpu_button(3)
+        r.step(.Up)
+        assert r.scene.focused() == gpm.app.cpu_button(0)
     }
 }

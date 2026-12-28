@@ -1,0 +1,47 @@
+/// Pending Changes: what the user picked and Windows does not have yet.
+namespace gpm.changes
+
+/// One Priority Override being edited. `now` is what GPM last read from Windows.
+pub struct Edit {
+    pub now: gpm.priority.Override
+    pub cpu: Option<u32>
+    pub io: Option<u32>
+}
+
+pub fn Edit.is_pending(e: Edit) -> bool { e.cpu != e.now.cpu || e.io != e.now.io }
+
+pub struct PendingChanges {
+    /// One per exe filename, so Linked Rows cannot disagree: they refer to the same entry.
+    pub overrides: Vec<Edit> = []
+}
+
+/// Reads what Windows has for these exes; repeated names, in any case, give one entry.
+pub fn PendingChanges.load(root: gpm.win.Key, exes: [str]) -> PendingChanges needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    let p = PendingChanges {}
+    for exe in exes {
+        if p.find(exe).is_some() { continue }
+        let now = gpm.priority.read(root, exe)?
+        p.overrides.push(Edit { cpu: now.cpu, io: now.io, now: move now })
+    }
+    p
+}
+
+pub fn PendingChanges.find(p: PendingChanges, exe: str) -> Option<u64> {
+    let name = std.text.lower(exe)
+    for i in 0..p.overrides.len() { if p.overrides[i].now.exe == name { return .Some(i) } }
+    .None
+}
+
+pub fn PendingChanges.count(p: PendingChanges) -> u64 {
+    let n: u64 = 0
+    for e in p.overrides { if e.is_pending() { n += 1 } }
+    n
+}
+
+/// Goes back to what GPM last read from Windows. Nothing is written or read.
+pub fn PendingChanges.discard(mut p: PendingChanges) {
+    for i in 0..p.overrides.len() {
+        p.overrides[i].cpu = p.overrides[i].now.cpu
+        p.overrides[i].io = p.overrides[i].now.io
+    }
+}

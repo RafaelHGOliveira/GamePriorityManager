@@ -1,0 +1,91 @@
+/// What floats over the list: the open dropdown and the explanation of a mark. `ui.kit` draws
+/// both inside the row, where the list cuts them and the last rows push them out of the window.
+/// Here each is a layer over the whole window, placed below its anchor, or above without room.
+namespace gpm.app
+
+@derive(Copy)
+pub struct Menu {
+    pub row: u64
+    /// The option the keyboard is on.
+    pub at: u64
+    /// The button. Known only after a frame, so `State.prepare` fills it.
+    pub anchor: ui.Rect
+}
+
+@derive(Copy)
+pub struct Hint {
+    pub row: u64
+    pub mark: Mark
+    /// The row, filled like `Menu.anchor`.
+    pub anchor: ui.Rect
+}
+
+priv const ITEM_H: f32 = 28.0
+priv const ITEM_GAP: f32 = 2.0
+priv const MENU_PAD: f32 = 4.0
+priv const HINT_H: f32 = 26.0
+priv const AWAY: f32 = 4.0
+
+pub fn menu_item(i: u64) -> ui.Id { ui.key("window").child("menu").child("place").child("panel").index(i).child("item") }
+
+pub fn hint_box() -> ui.Id { ui.key("window").child("hint").child("box") }
+
+priv fn nowhere() -> ui.Rect { ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+
+/// The top of something `height` tall next to `anchor`, inside a window `window` tall.
+priv fn beside(anchor: ui.Rect, height: f32, window: f32) -> f32 {
+    let below = anchor.y + anchor.h + AWAY
+    if below + height + AWAY <= window { below } else { std.num.max(anchor.y - AWAY - height, AWAY) }
+}
+
+priv fn draw_menu(m: Menu, options: [str], selected: Option<u64>, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let n = options.len().to_f32()
+    let y = beside(m.anchor, n * ITEM_H + (n - 1.0) * ITEM_GAP + 2.0 * MENU_PAD, v.height())
+    let layer = v.style(ui.Style { overlay: true })
+    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+    let place = v.style(ui.Style { pad: ui.Insets { left: m.anchor.x, top: y, right: 0.0, bottom: 0.0 } })
+    let panel = v.style(ui.Style {
+        bg: .Some(t.surface), border_w: 1.0, border: .Some(t.subtle), radius: 6.0, pad: ui.Insets.all(MENU_PAD)
+        shadow_blur: 10.0, shadow_dy: 4.0, shadow_alpha: 0.22
+    })
+    v.stack("menu", ui.Box { h: .Fill, style: layer }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .CloseMenu)
+        v.key(.Down, ui.Mods {}, .StepMenu(true))
+        v.key(.Up, ui.Mods {}, .StepMenu(false))
+        v.rect("outside", ui.Box { h: .Fill, style: clear })
+        v.on_click(.CloseMenu)
+        v.decorative()
+        v.col("place", ui.Box { w: .Hug, style: place }) { mut v =>
+            v.col("panel", ui.Box { w: .Fixed(m.anchor.w), gap: ITEM_GAP, style: panel }) { mut v =>
+                for i in 0..options.len() {
+                    let is_selected = selected == .Some(i)
+                    let item = v.style(ui.Style {
+                        font: ui.Font.sized(13.0, if is_selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+                        pad: ui.Insets.xy(8.0, 5.0)
+                        radius: 4.0
+                        bg: .Some(if m.at == i { t.subtle } else if is_selected { t.border } else { ui.Color.clear() })
+                        hover_bg: .Some(t.subtle)
+                    })
+                    v.row_ix(i, ui.Box { h: .Fixed(ITEM_H) }) { mut v =>
+                        v.button_box("item", options[i], .Fill, .Fill, item, .Pick(i))
+                        v.describe(if is_selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// To the right, where the long texts fit without leaving the window.
+priv fn draw_hint(h: Hint, text: str, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let y = beside(h.anchor, HINT_H, v.height())
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: 24.0, top: y, right: 24.0, bottom: 0.0 } })
+    let box = v.style(ui.Style { bg: .Some(t.bg), border_w: 1.0, border: .Some(t.subtle), radius: 4.0, pad: ui.Insets.xy(8.0, 4.0) })
+    let font = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    v.row("hint", ui.Box { h: .Fill, justify: .End, style: layer }) { mut v =>
+        v.decorative()
+        v.row("box", ui.Box { w: .Hug, h: .Fixed(HINT_H), align: .Center, style: box }) { mut v => v.text("text", text, font) }
+    }
+}

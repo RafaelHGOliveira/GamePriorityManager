@@ -6,7 +6,9 @@ extern service Dialogs {
 }
 
 const MB_ICONERROR: u32 = 0x10
-const WAIT_MS: u64 = 1000
+/// How long to wait for input when nothing moves on screen, and when something does.
+const IDLE_MS: u64 = 1000
+const ACTIVE_MS: u64 = 8
 
 /// There is no console to print to, so what stops GPM from opening is said in a dialog.
 fn tell(text: str) needs { Dialogs } {
@@ -15,20 +17,36 @@ fn tell(text: str) needs { Dialogs } {
     let _ = Dialogs.message_box(0, wide.view_of(), title.view_of(), MB_ICONERROR)
 }
 
+/// `ui.Window.run_with`, with `State.prepare` before each frame.
+fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost } {
+    let w = ui.Scene.open<gpm.app.Msg>(4096, gpm.app.WIDTH, gpm.app.HEIGHT)
+    let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let open = true
+    while open {
+        s.prepare(mut w)
+        let kind = w.step_host_with(s, mut sh, gpm.app.draw)
+        // Windows can refuse a frame that comes too soon after another. It stays pending, and has to
+        // be presented again or the screen shows the one before until the next event.
+        if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
+        let wait = if w.wants_frame() || sh.has_pending_submit() { ACTIVE_MS } else { IDLE_MS }
+        open = sh.poll_inputs_with(wait, mut into, mut w, mut s, ui.OutlineText {}, gpm.app.draw) { mut st, move msg, move cmds =>
+            gpm.app.on(mut st, move msg, mut cmds)
+            move cmds
+        }
+    }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host } {
-        provide { ui.WindowHost, gpm.win.Shell, Dialogs } {
+        provide { ui.WindowHost, gpm.win.Advapi, gpm.win.Registry.Live, gpm.win.Shell, Dialogs } {
             let sh = ui.Window.open(gpm.app.WIDTH, gpm.app.HEIGHT, gpm.app.TITLE, .Dark, .Standard {})
             if !sh.is_open() {
                 tell("GPM could not open its window. It needs Direct3D 12: update Windows and the graphics driver, then try again.")
                 return 2
             }
             let s = gpm.app.State.open(gpm.win.own_path(), std.sys.Env.var("APPDATA") ?? "")
-            let w = ui.Scene.open<gpm.app.Msg>(4096, gpm.app.WIDTH, gpm.app.HEIGHT)
-            sh.run_with(mut w, mut s, WAIT_MS, gpm.app.draw) { mut st, move msg, move cmds =>
-                gpm.app.on(mut st, move msg)
-                move cmds
-            }
+            run(mut sh, mut s)
             sh.close()
             0
         }

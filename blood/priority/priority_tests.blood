@@ -1,0 +1,133 @@
+/// Against the real registry: a fake has no empty keys to leave behind and never refuses a read.
+namespace gpm.priority.priority_tests
+
+extern service Os {
+    fn pid() -> u32 = "GetCurrentProcessId"
+    fn ticks() -> u64 = "GetTickCount64"
+    fn open_key(hkey: u64, @ptr sub: [u16], options: u32, access: u32, mut out: u64) -> i32 = "RegOpenKeyExW"
+    fn close_key(hkey: u64) -> i32 = "RegCloseKey"
+    fn parse_acl(@ptr text: [u16], revision: u32, mut out: u64, size: u64) -> i32 = "ConvertStringSecurityDescriptorToSecurityDescriptorW"
+    fn set_acl(hkey: u64, what: u32, acl: u64) -> i32 = "RegSetKeySecurity"
+    fn free(mem: u64) -> u64 = "LocalFree"
+}
+
+const PARENT: str = "Software\\GPM-Test"
+const HKCU: u64 = 0xffff_ffff_8000_0001
+const WRITE_DAC: u32 = 0x0004_0000
+const DACL: u32 = 4
+/// Everyone: all but reading values, then everything.
+const LOCKED: str = "D:(D;;0x1;;;WD)(A;;KA;;;WD)"
+const OPEN: str = "D:(A;;KA;;;WD)"
+
+fn scratch(name: str) -> str needs { Os } { "blood-$name-${Os.pid()}-${Os.ticks()}" }
+
+fn root(id: str) -> gpm.win.Key { gpm.win.Key.new(.CurrentUser, "$PARENT\\$id") }
+
+/// Removes what a test left, deepest first. Only ever called on a key the test created.
+fn clean(id: str, subs: [str]) needs { gpm.win.Advapi } fails { gpm.win.RegError } {
+    let k = root(id)
+    for s in subs {
+        for v in k.value_names(s)? { k.delete_value(s, v)? }
+        k.delete_if_empty(s)?
+    }
+    let parent = gpm.win.Key.new(.CurrentUser, PARENT)
+    parent.delete_if_empty(id)?
+    assert !parent.exists(id)?
+}
+
+fn set_acl(id: str, sub: str, acl: str) needs { Os } {
+    let path = std.sys.utf8_to_utf16_nul("$PARENT\\$id\\$sub")
+    let text = std.sys.utf8_to_utf16_nul(acl)
+    let h: u64 = 0
+    assert Os.open_key(HKCU, path.view_of(), 0, WRITE_DAC, mut h) == 0
+    let parsed: u64 = 0
+    assert Os.parse_acl(text.view_of(), 1, mut parsed, 0) != 0
+    let set = Os.set_acl(h, DACL, parsed)
+    let _ = Os.free(parsed)
+    let _ = Os.close_key(h)
+    assert set == 0
+}
+
+fn refused(exe: str, cpu: Option<u32>, io: Option<u32>) -> bool needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    try {
+        gpm.priority.write(root("never-created"), exe, cpu, io)?
+        false
+    } catch { gpm.priority.Refused { .. } => true, gpm.win.RegError { code } => fail gpm.win.RegError { code } }
+}
+
+test "what is written is read back, by lowercase name" {
+    provide { gpm.win.Advapi, gpm.win.Registry.Live, Os } {
+        let id = scratch("roundtrip")
+        gpm.priority.write(root(id), "CS2.exe", .Some(3), .Some(2))?
+        assert gpm.priority.read(root(id), "CS2.exe")? == gpm.priority.Override { exe: "cs2.exe", cpu: .Some(3), io: .Some(2) }
+        clean(id, ["CS2.exe\\PerfOptions", "CS2.exe"])?
+    }
+}
+
+test "Default removes the value, and the keys once they are empty" {
+    provide { gpm.win.Advapi, gpm.win.Registry.Live, Os } {
+        let id = scratch("default")
+        gpm.priority.write(root(id), "cs2.exe", .Some(3), .Some(1))?
+        gpm.priority.write(root(id), "cs2.exe", .None, .Some(1))?
+        assert gpm.priority.read(root(id), "cs2.exe")? == gpm.priority.Override { exe: "cs2.exe", io: .Some(1) }
+        gpm.priority.write(root(id), "cs2.exe", .None, .None)?
+        assert !root(id).exists("cs2.exe")?
+        clean(id, [])?
+    }
+}
+
+test "other values are never touched" {
+    provide { gpm.win.Advapi, gpm.win.Registry.Live, Os } {
+        let id = scratch("foreign")
+        root(id).set_dword("game.exe\\PerfOptions", "SomethingElse", 42)?
+        gpm.priority.write(root(id), "game.exe", .Some(3), .None)?
+        gpm.priority.write(root(id), "game.exe", .None, .None)?
+        assert root(id).get_dword("game.exe\\PerfOptions", "SomethingElse")? == .Some(42)
+        clean(id, ["game.exe\\PerfOptions", "game.exe"])?
+    }
+}
+
+test "values outside the allowed ones are refused, Realtime included" {
+    provide { gpm.win.Registry.Memory } {
+        for cpu in [4u32, 0, 7] { assert refused("x.exe", .Some(cpu), .None)? }
+        for io in [4u32, 255] { assert refused("x.exe", .None, .Some(io))? }
+        assert gpm.win.MemoryRegistry.dump().is_empty()
+    }
+}
+
+test "names that would leave the key are refused" {
+    provide { gpm.win.Registry.Memory } {
+        for exe in ["..\\..\\evil.exe", "foo\\Debugger", "foo/bar.exe", "", "   "] { assert refused(exe, .Some(3), .None)? }
+        assert gpm.win.MemoryRegistry.dump().is_empty()
+    }
+}
+
+test "reading all lists only exes with an override, and flags a Debugger" {
+    provide { gpm.win.Advapi, gpm.win.Registry.Live, Os } {
+        let id = scratch("all")
+        gpm.priority.write(root(id), "a.exe", .Some(3), .None)?
+        root(id).set_str("a.exe", "Debugger", "C:\\other.exe")?
+        root(id).set_dword("b.exe\\PerfOptions", "IoPriority", 0)?
+        root(id).set_dword("c.exe", "GlobalFlag", 1)?
+        assert gpm.priority.read_all(root(id))? == [
+            gpm.priority.Override { exe: "a.exe", cpu: .Some(3), has_debugger: true },
+            gpm.priority.Override { exe: "b.exe", io: .Some(0) },
+        ]
+        clean(id, ["a.exe\\PerfOptions", "a.exe", "b.exe\\PerfOptions", "b.exe", "c.exe"])?
+    }
+}
+
+test "reading all skips a key the user may not read" {
+    provide { gpm.win.Advapi, gpm.win.Registry.Live, Os } {
+        let id = scratch("locked")
+        gpm.priority.write(root(id), "game.exe", .Some(3), .None)?
+        gpm.priority.write(root(id), "locked.exe", .Some(3), .None)?
+        set_acl(id, "locked.exe", LOCKED)
+        let denied = try { let _ = gpm.priority.read(root(id), "locked.exe")?; 0i32 } catch { gpm.win.RegError { code } => code }
+        let all = try { gpm.priority.read_all(root(id))? } catch { gpm.win.RegError { .. } => [] }
+        set_acl(id, "locked.exe", OPEN)
+        clean(id, ["game.exe\\PerfOptions", "game.exe", "locked.exe\\PerfOptions", "locked.exe"])?
+        assert denied == 5
+        assert all == [gpm.priority.Override { exe: "game.exe", cpu: .Some(3) }]
+    }
+}
