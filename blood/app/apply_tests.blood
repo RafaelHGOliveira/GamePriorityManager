@@ -8,10 +8,7 @@ fn Running.click_apply(mut r: Running) { r.click(root().child("bar").child("appl
 /// What the second thread does, and the UI loop taking the result.
 fn Running.work(mut r: Running) needs { std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker } {
     let .Some(job) = r.state.take_job() else { assert false; return }
-    let done = job.run()
-    r.state.finish(done)
-    r.scene.invalidate()
-    r.frame()
+    r.end(job)
 }
 
 fn Running.apply(mut r: Running) needs { std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker } {

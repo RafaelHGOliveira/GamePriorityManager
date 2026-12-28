@@ -1,0 +1,68 @@
+/// From what `games.json` and a scan know to the games GPM lists, each with its exe.
+namespace gpm.library
+
+pub struct Resolved {
+    /// For `Config.detected_games`: without the user's choices, which are kept apart.
+    pub detected: Vec<Game> = []
+    /// `detected` is not what `games.json` has.
+    pub is_new: bool = false
+    /// The detected games, then the Manual Games, with the exes the user chose.
+    pub games: Vec<Game> = []
+}
+
+/// `scanned` has the games of a fresh scan; `.None` uses the ones in `c`. Looks at many files:
+/// never call it on the UI loop.
+pub fn resolve(c: Config, scanned: Option<Vec<Game>>) -> Resolved needs { std.sys.Fs } {
+    let out = Resolved { is_new: scanned.is_some() }
+    let found = if scanned is .Some(s) { s.clone() } else { c.detected_games.clone() }
+    for g in found {
+        // A `games.json` from before they were left out still has them.
+        if gpm.stores.is_steam_tool(g.name) {
+            out.is_new = true
+            continue
+        }
+        let game = g.clone()
+        if scanned.is_none() && game.exe_path is .Some(exe) && !is_there(exe) {
+            // The game was updated, moved or removed.
+            game.exe_path = .None
+            game.needs_exe_confirmation = false
+            game.exe_candidates = []
+            out.is_new = true
+        }
+        if c.with_choice(game) is .Some(chosen) {
+            out.detected.push(move game)
+            out.games.push(move chosen)
+            continue
+        }
+        if game.exe_path.is_none() {
+            game.find_exe()
+            if game.exe_path.is_some() { out.is_new = true }
+        }
+        out.detected.push(game.clone())
+        out.games.push(move game)
+    }
+    for g in c.manual_games { out.games.push(c.with_choice(g) ?? g.clone()) }
+    out
+}
+
+/// The game with the exe the user chose for it, while that file exists.
+priv fn Config.with_choice(c: Config, g: Game) -> Option<Game> needs { std.sys.Fs } {
+    let .Some(chosen) = c.exe_choices.lookup(g.choice_key()) else { return .None }
+    if !is_there(chosen) { return .None }
+    .Some(Game { exe_path: .Some(chosen.clone()), needs_exe_confirmation: false, exe_candidates: [], ..g.clone() })
+}
+
+/// Only the curated list so far; without it the exe stays unknown and is looked for on every load.
+priv fn Game.find_exe(mut g: Game) needs { std.sys.Fs } {
+    g.needs_exe_confirmation = true
+    if g.store != .Steam { return }
+    let .Some(id) = g.store_id else { return }
+    let .Some(folder) = g.install_dir else { return }
+    let .Some(relative) = gpm.stores.known_steam_exe(id) else { return }
+    let exe = join_path(folder, relative)
+    if !is_there(exe) { return }
+    g.exe_path = .Some(move exe)
+    g.needs_exe_confirmation = false
+}
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }

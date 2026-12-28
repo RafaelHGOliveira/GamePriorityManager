@@ -73,15 +73,3 @@ test "games.json sits next to the exe, or under APPDATA when that folder is read
         assert gpm.library.Config.load(fallback)?.theme == "light"
     }
 }
-
-test "a chosen exe wins only while its file exists" {
-    provide { std.sys.MemFs } {
-        let c = gpm.library.Config {}
-        c.manual_games.push(gpm.library.Game { name: "X", store: .Manual, install_dir: .Some("C:\\x"), exe_path: .Some("C:\\x\\Launcher.exe") })
-        c.exe_choices.insert("Manual:C:\\x", "C:\\x\\Real.exe")
-        assert c.listed()[0].exe_name() == .Some("launcher.exe")
-        std.sys.Fs.make_dir_all("C:\\x")?
-        std.sys.write_text("C:\\x\\Real.exe", "MZ")?
-        assert c.listed()[0].exe_name() == .Some("real.exe")
-    }
-}

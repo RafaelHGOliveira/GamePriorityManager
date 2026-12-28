@@ -20,8 +20,32 @@ fn start(names: [str]) -> Running needs { std.sys.Fs, gpm.win.Registry } fails {
     start_with(games)?
 }
 
-/// Starts the app over whatever is on the disk.
+/// Starts the app over whatever is on the disk and lets its first load end.
 fn open() -> Running needs { std.sys.Fs, gpm.win.Registry } {
+    let r = just_opened()
+    r.finish_load()
+    r
+}
+
+/// Lets a load end. Nothing in it starts a worker.
+fn Running.finish_load(mut r: Running) needs { std.sys.Fs, gpm.win.Registry } {
+    provide { gpm.win.ElevatedWorker.InProcess } {
+        while r.state.take_job() is .Some(job) { r.end(job) }
+        assert gpm.win.WorkerControl.prompts() == 0
+    }
+    r.frame()
+}
+
+/// Runs a job as the other threads do and gives the UI loop its result.
+fn Running.end(mut r: Running, job: gpm.app.Job) needs { std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker } {
+    let done = job.run()
+    r.state.finish(done)
+    r.scene.invalidate()
+    r.frame()
+}
+
+/// The first frame, before anything has loaded.
+fn just_opened() -> Running needs { std.sys.Fs } {
     let r = Running {
         scene: ui.Scene.open<gpm.app.Msg>(4096, gpm.app.WIDTH, gpm.app.HEIGHT)
         window: ui.Window.headless(.Dark)
@@ -65,6 +89,8 @@ fn Running.text(r: Running, id: ui.Id) -> Option<str> {
 
 fn root() -> ui.Id { ui.key("window").child("root") }
 
+fn search_field() -> ui.Id { root().child("tools").child("search") }
+
 fn cell(i: u64, name: str) -> ui.Id { gpm.app.row_id(i).child("line").child(name) }
 
 /// The drawn rows from top to bottom, as `name/store/exe`.
@@ -104,7 +130,7 @@ test "Manual Games are listed by name, ignoring case" {
 test "typing in the search filters by part of the name" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let r = start(["Elden Ring", "Doom", "Ringfit"])?
-        r.input(.Focus { id: root().child("search") })
+        r.input(.Focus { id: search_field() })
         r.input(.Commit { text: "RING" })
         assert r.state.search == "RING"
         assert r.rows() == ["Elden Ring/Manual/elden ring.exe", "Ringfit/Manual/ringfit.exe"]
@@ -117,7 +143,7 @@ test "typing in the search filters by part of the name" {
 test "a blank search shows everything" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let r = start(["A", "B"])?
-        r.input(.Focus { id: root().child("search") })
+        r.input(.Focus { id: search_field() })
         r.input(.Commit { text: "  " })
         assert r.rows().len() == 2
     }
@@ -299,7 +325,9 @@ test "the dropdown and Discard work by keyboard alone" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let r = start(["a", "b"])?
         r.press(.Tab)
-        assert r.scene.focused() == root().child("search")
+        assert r.scene.focused() == search_field()
+        r.press(.Tab)
+        assert r.scene.focused() == root().child("tools").child("rescan")
         r.press(.Tab)
         assert r.scene.focused() == gpm.app.cpu_button(0)
         r.press(.Enter)
@@ -344,8 +372,7 @@ fn Running.is_in_view(r: Running, i: u64) -> bool {
 test "Up and Down go through the whole list, scrolling as they go" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let r = start(many())?
-        r.press(.Tab)
-        r.press(.Tab)
+        for _ in 0..3 { r.press(.Tab) }
         for (key, steps, end) in [(ui.KeyIn.Down, 70u64, 59u64), (ui.KeyIn.Up, 30, 29), (ui.KeyIn.Up, 40, 0)] {
             for _ in 0..steps { r.step(key) }
             assert r.scene.focused() == gpm.app.cpu_button(end)
@@ -357,8 +384,9 @@ test "Up and Down go through the whole list, scrolling as they go" {
 test "Up and Down skip what the search hides and rows without an exe" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let r = start_with([manual("ab", .Some("C:\\1.exe")), manual("ac", .None), manual("b", .Some("C:\\2.exe")), manual("da", .Some("C:\\3.exe"))])?
-        r.input(.Focus { id: root().child("search") })
+        r.input(.Focus { id: search_field() })
         r.input(.Commit { text: "a" })
+        r.press(.Tab)
         r.press(.Tab)
         assert r.scene.focused() == gpm.app.cpu_button(0)
         r.step(.Down)

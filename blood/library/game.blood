@@ -59,7 +59,12 @@ pub fn file_name(path: str) -> str {
     path[at..path.len()].clone()
 }
 
-/// The exe filename in lowercase, which is what Windows keys a Priority Override by.
+/// `folder` may end in a separator, as `C:\` does.
+pub fn join_path(folder: str, rest: str) -> str {
+    if folder.ends_with("\\") || folder.ends_with("/") { "$folder$rest" } else { "$folder\\$rest" }
+}
+
+/// The exe filename in lowercase,which is what Windows keys a Priority Override by.
 pub fn Game.exe_name(g: Game) -> Option<str> {
     if g.exe_path is .Some(p) { .Some(std.text.lower(file_name(p))) } else { .None }
 }

@@ -35,6 +35,7 @@ pub enum Msg {
     Hover { row: u64, mark: Option<Mark> }
     Discard
     Apply
+    Rescan
 }
 
 pub struct Row {
@@ -55,39 +56,38 @@ pub struct State {
     pub menu: Option<Menu> = .None
     pub hint: Option<Hint> = .None
     /// A row to scroll into view before the next frame.
-    priv reveal: Option<u64> = .None
+    reveal: Option<u64> = .None
     /// An Apply is running: the button does nothing until it ends.
     pub applying: bool = false
     /// Ops files are named after this, unique to the process, and how many there were.
     ops_prefix: str
     applies: u64 = 0
-    job: Option<Job> = .None
+    /// Asked for since the last Apply was: it starts when no load is reading the registry.
+    apply_waits: bool = false
+    /// The last load asked for has not ended. Rescan does nothing until it does.
+    pub loading: bool = false
+    /// Its number. Whatever comes back with another number belongs to a void load.
+    last_load: u64 = 0
+    /// A load asked for and not started yet, and whether it is a rescan.
+    wanted_load: Option<bool> = .None
+    /// How many scans and how many registry reads run or wait, void loads included.
+    scans: u64 = 0
+    reads: u64 = 0
+    jobs: Vec<Job> = []
+    /// Something changed that no message to the window caused, so nobody asked for a frame.
+    stale: bool = false
 }
 
-/// Reads `games.json` and what Windows has for the games in it.
-pub fn State.open(exe_path: str, appdata: str, ops_prefix: str) -> State needs { std.sys.Fs, gpm.win.Registry } {
+/// Empty until its first load ends.
+pub fn State.open(exe_path: str, appdata: str, ops_prefix: str) -> State needs { std.sys.Fs } {
     let s = State { config_path: gpm.library.config_path(exe_path, appdata), ops_prefix: ops_prefix.clone() }
-    try {
-        let games = gpm.library.Config.load(s.config_path)?.listed()
-        games.sort_by { a, b => std.Ord.cmp(std.text.upper(a.name), std.text.upper(b.name)) }
-        let exes: Vec<str> = []
-        for g in games { if g.exe_name() is .Some(exe) { exes.push(move exe) } }
-        s.changes = gpm.changes.PendingChanges.load(gpm.priority.ifeo(), exes)?
-        for g in games {
-            let row = Row { game: g.clone(), edit: .None, linked: false }
-            if g.exe_name() is .Some(exe) {
-                row.edit = s.changes.find(exe)
-                let same: u64 = 0
-                for e in exes { if e == exe { same += 1 } }
-                row.linked = same > 1
-            }
-            s.rows.push(move row)
-        }
-    } catch {
-        std.sys.IoError { path, kind } => s.status = "Could not load games: $path: $kind"
-        gpm.win.RegError { code } => s.status = "Could not load games: registry error $code"
-    }
+    s.load(false)
     s
+}
+
+/// What the status bar says. The scan message is not kept in `status`, so nothing can leave it there.
+priv fn State.status_text(s: State) -> str {
+    if s.status.is_empty() && s.scans > 0 { "Scanning stores..." } else { s.status.clone() }
 }
 
 /// The games whose name contains the search text, ignoring case.
@@ -138,6 +138,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.status = ""
         }
         .Apply => s.start_apply()
+        .Rescan => if !s.loading { s.load(true) }
     }
 }
 
@@ -162,6 +163,10 @@ priv fn State.step_row(mut s: State, row: u64, down: bool, mut cmds: ui.Cmds<Msg
 
 /// What depends on where the last frame put things. Call it before each frame.
 pub fn State.prepare(mut s: State, mut w: ui.Scene<Msg>) {
+    if s.stale {
+        s.stale = false
+        w.invalidate()
+    }
     if s.reveal is .Some(i) {
         s.reveal = .None
         if w.rect_of(row_id(i)) is .Some(row) && w.rect_of(list_id()) is .Some(list) {
@@ -207,9 +212,18 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         color: .Some(t.bg), font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), pad: ui.Insets.xy(8.0, 8.0)
         radius: 6.0, opacity: if s.applying { 0.4 } else { 1.0 }
     })
+    let rescan = v.style(ui.Style {
+        bg: .Some(t.surface), hover_bg: .Some(t.border), border_w: 1.0, border: .Some(t.border), pressed_border: .Some(t.text)
+        font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center), pad: ui.Insets.xy(8.0, 8.0)
+        radius: 6.0, opacity: if s.loading { 0.4 } else { 1.0 }
+    })
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         v.col("root", ui.Box { h: .Fill, gap: 8.0, style: root }) { mut v =>
-            v.field("search", "Search...", s.search, ui.FieldSpec { style: field }) { move text => .Search(move text) }
+            v.row("tools", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.field("search", "Search...", s.search, ui.FieldSpec { style: field }) { move text => .Search(move text) }
+                v.button_box("rescan", "Rescan", .Fixed(APPLY_W), .Fixed(BUTTON_H), rescan, .Rescan)
+                v.describe(0, if s.loading { "loading" } else { "" })
+            }
             v.col("card", ui.Box { h: .Fill, gap: 6.0, style: card }) { mut v =>
                 v.row("head", ui.Box { style: head_row }) { mut v =>
                     v.text_box("name", "GAME", .Fill, .Hug, head)
@@ -225,7 +239,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
             v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 v.text("count", "${s.changes.count()} pending", count)
-                v.text("status", s.status, status)
+                v.text("status", s.status_text(), status)
                 v.space()
                 ui.kit.button(mut v, "discard", "Discard", ui.kit.ButtonStyle {}, .Dark, .Discard)
                 // Not `ui.DISABLED` while an Apply runs: that takes the keyboard focus away.

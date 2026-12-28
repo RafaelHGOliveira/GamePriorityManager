@@ -1,0 +1,97 @@
+/// Loading the list: find the games (files, slow on a scan), then read what Windows has for them
+/// (registry), then replace everything shown. A load asked for later makes the earlier ones void.
+namespace gpm.app
+
+/// Loads the list again: from the cache in `games.json`, or with `rescan` from the Stores.
+/// Pending edits are dropped when it ends.
+pub fn State.load(mut s: State, rescan: bool) {
+    s.last_load += 1
+    s.loading = true
+    s.wanted_load = .Some(rescan)
+}
+
+/// The first step of the load asked for. Without a cache it scans, asked to or not.
+fn State.start_find(mut s: State, rescan: bool) needs { std.sys.Fs } {
+    s.stale = true
+    try {
+        let config = gpm.library.Config.load(s.config_path)?
+        let scan = rescan || config.detected_games.is_empty()
+        if scan {
+            s.scans += 1
+            s.status = ""
+        }
+        s.jobs.push(.Find { load: s.last_load, config: move config, scan })
+    } catch { std.sys.IoError { path, kind } => s.fail_load("$path: $kind") }
+}
+
+fn State.finish_find(mut s: State, load: u64, scanned: bool, found: gpm.library.Resolved) needs { std.sys.Fs } {
+    // Even for a void load, or its message would stay.
+    if scanned { s.scans -= 1 }
+    if load != s.last_load { return }
+    if found.is_new {
+        try {
+            // Only this part: the settings may have changed while it ran.
+            let config = gpm.library.Config.load(s.config_path)?
+            config.detected_games = found.detected.clone()
+            config.save(s.config_path)?
+        } catch {
+            std.sys.IoError { path, kind } => {
+                s.fail_load("$path: $kind")
+                return
+            }
+        }
+    }
+    s.reads += 1
+    s.jobs.push(.Read { load, games: found.games.clone() })
+}
+
+/// `read` is `.None` when the registry failed with `code`.
+fn State.finish_read(mut s: State, load: u64, games: Vec<gpm.library.Game>, read: Option<gpm.changes.PendingChanges>, code: i32) {
+    s.reads -= 1
+    if load == s.last_load {
+        if read is .Some(changes) {
+            s.loading = false
+            s.show(games, changes.clone())
+        } else {
+            s.fail_load("registry error $code")
+        }
+    }
+    if s.reads == 0 && s.apply_waits {
+        s.apply_waits = false
+        s.start_apply()
+    }
+}
+
+/// What was shown stays.
+priv fn State.fail_load(mut s: State, why: str) {
+    s.loading = false
+    s.status = "Could not load games: $why"
+}
+
+priv fn State.show(mut s: State, found: Vec<gpm.library.Game>, move changes: gpm.changes.PendingChanges) {
+    let games = found.clone()
+    games.sort_by { a, b => std.Ord.cmp(std.text.upper(a.name), std.text.upper(b.name)) }
+    let exes = exe_names(games)
+    s.changes = move changes
+    s.rows = []
+    // They point at rows by position.
+    s.menu = .None
+    s.hint = .None
+    s.reveal = .None
+    for g in games {
+        let row = Row { game: g.clone(), edit: .None, linked: false }
+        if g.exe_name() is .Some(exe) {
+            row.edit = s.changes.find(exe)
+            let same: u64 = 0
+            for e in exes { if e == exe { same += 1 } }
+            row.linked = same > 1
+        }
+        s.rows.push(move row)
+    }
+}
+
+fn exe_names(games: Vec<gpm.library.Game>) -> Vec<str> {
+    let out: Vec<str> = []
+    for g in games { if g.exe_name() is .Some(exe) { out.push(move exe) } }
+    out
+}

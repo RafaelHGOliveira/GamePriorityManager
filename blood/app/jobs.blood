@@ -6,28 +6,71 @@ namespace gpm.app
 pub enum Job {
     /// Writes the batch to this ops file and runs the Elevated Worker on it.
     Apply { ops: Vec<gpm.worker.Op>, ops_path: str }
+    /// Finds the games and their exes: with `scan` in the Stores, otherwise in `config`.
+    Find { load: u64, config: gpm.library.Config, scan: bool }
+    /// Reads what Windows has for these games.
+    Read { load: u64, games: Vec<gpm.library.Game> }
 }
 
-pub enum Done { Applied(gpm.changes.Applied) }
+pub enum Done {
+    Applied(gpm.changes.Applied)
+    Found { load: u64, scanned: bool, found: gpm.library.Resolved }
+    Read { load: u64, games: Vec<gpm.library.Game>, changes: gpm.changes.PendingChanges }
+    ReadFailed { load: u64, code: i32 }
+}
 
-/// The job `on` asked for, once.
-pub fn State.take_job(mut s: State) -> Option<Job> { std.mem.take(mut s.job) }
+/// The next job asked for, once. Call it until there is none, and before drawing: it reads
+/// `games.json` for a load and may have to say that it cannot.
+pub fn State.take_job(mut s: State) -> Option<Job> needs { std.sys.Fs } {
+    if s.wanted_load is .Some(rescan) {
+        s.wanted_load = .None
+        s.start_find(rescan)
+    }
+    let job = s.jobs.remove(0) catch { std.NotFound { .. } => return .None }
+    .Some(move job)
+}
+
+/// A scan can take long and must not hold an Apply back, so it has a thread of its own. All other
+/// jobs share one thread, in the order asked: that is what keeps a load from reading the registry
+/// in the middle of an Apply.
+pub fn Job.is_search(j: Job) -> bool { j is .Find { .. } }
 
 pub fn Job.run(j: Job) -> Done needs { std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker } {
-    match j { .Apply { ops, ops_path } => .Applied(gpm.changes.apply(ops, ops_path)) }
+    match j {
+        .Apply { ops, ops_path } => .Applied(gpm.changes.apply(ops, ops_path))
+        .Find { load, config, scan } => {
+            let scanned: Option<Vec<gpm.library.Game>> = if scan { .Some(gpm.stores.scan()) } else { .None }
+            .Found { load, scanned: scan, found: gpm.library.resolve(config, scanned) }
+        }
+        .Read { load, games } => {
+            try { .Read { load, games: games.clone(), changes: gpm.changes.PendingChanges.load(gpm.priority.ifeo(), exe_names(games))? } } catch {
+                gpm.win.RegError { code } => .ReadFailed { load, code }
+            }
+        }
+    }
 }
 
 pub fn State.finish(mut s: State, done: Done) needs { std.sys.Fs } {
-    match done { .Applied(applied) => s.finish_apply(applied) }
+    match done {
+        .Applied(applied) => s.finish_apply(applied)
+        .Found { load, scanned, found } => s.finish_find(load, scanned, found)
+        .Read { load, games, changes } => s.finish_read(load, games, .Some(changes.clone()), 0)
+        .ReadFailed { load, code } => s.finish_read(load, [], .None, code)
+    }
 }
 
 fn State.start_apply(mut s: State) {
     if s.applying { return }
+    // What is pending now is about to be replaced. The Apply goes on only if that load fails.
+    if s.reads > 0 {
+        s.apply_waits = true
+        return
+    }
     let ops = s.changes.batch()
     if ops.is_empty() { return }
     s.applying = true
     s.applies += 1
-    s.job = .Some(.Apply { ops: move ops, ops_path: "${s.ops_prefix}-${s.applies}.json" })
+    s.jobs.push(.Apply { ops: move ops, ops_path: "${s.ops_prefix}-${s.applies}.json" })
 }
 
 priv fn State.finish_apply(mut s: State, applied: gpm.changes.Applied) needs { std.sys.Fs } {

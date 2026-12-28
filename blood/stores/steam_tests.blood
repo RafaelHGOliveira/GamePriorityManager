@@ -1,0 +1,123 @@
+/// Finding the Steam games.
+namespace gpm.stores.steam_tests
+
+/// The files the C# tests use too, seen from `blood/`, where `blood test` runs.
+const FIXTURES: str = "../tests/GPM.Core.Tests/Fixtures/steam"
+
+const ELDEN_RING: str = "\"AppState\"\n{\n\t\"appid\"\t\"1245620\"\n\t\"name\"\t\"ELDEN RING\"\n\t\"installdir\"\t\"ELDEN RING\"\n}"
+
+fn manifest(id: str, name: str, folder: str) -> str {
+    "\"AppState\"\n{\n\t\"appid\"\t\t\"$id\"\n\t\"name\"\t\t\"$name\"\n\t\"StateFlags\"\t\t\"4\"\n\t\"installdir\"\t\t\"$folder\"\n}\n"
+}
+
+fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = path[0..path.len() - gpm.library.file_name(path).len()].clone()
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.write_text(path, text)?
+}
+
+/// Steam in C:\Steam with a second library in D:\Lib: one game in each, and a tool.
+fn steam_tree() needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("C:\\Steam\\steamapps\\libraryfolders.vdf", r#""libraryfolders" { "0" { "path" "C:\\Steam" "apps" { "path" "X:\\no" } } "1" { "path" "D:\\Lib" } "2" { "path" "E:\\gone" } }"#)?
+    put("C:\\Steam\\steamapps\\appmanifest_1245620.acf", manifest("1245620", "ELDEN RING", "ELDEN RING"))?
+    put("C:\\Steam\\steamapps\\appmanifest_228980.acf", manifest("228980", "Steamworks Common Redistributables", "Steamworks Shared"))?
+    put("D:\\Lib\\steamapps\\appmanifest_730.acf", manifest("730", "Counter-Strike 2", "Counter-Strike Global Offensive"))?
+}
+
+fn machine() -> gpm.win.Key { gpm.win.Key.new(.LocalMachine, "SOFTWARE\\WOW6432Node\\Valve\\Steam") }
+
+fn user() -> gpm.win.Key { gpm.win.Key.new(.CurrentUser, "Software\\Valve\\Steam") }
+
+fn found() -> Vec<str> needs { std.sys.Fs, gpm.win.Registry } {
+    let out: Vec<str> = []
+    for g in gpm.stores.scan() { out.push("${g.name}|${g.store_id ?? "?"}|${g.install_dir ?? "?"}") }
+    out
+}
+
+test "blocks inside blocks and escapes" {
+    let texts = gpm.stores.vdf_texts(r#""outer" { "Key" "va\\lue" "said" "a \"b\"" "inner" { "a" "1" } "after" "é" } "other" { "x" "y" }"#)
+    let seen: Vec<str> = []
+    for t in texts { seen.push("${t.depth} ${t.key}=${t.text}") }
+    assert seen == ["1 key=va\\lue", "1 said=a \"b\"", "2 a=1", "1 after=é"]
+}
+
+test "the fixtures shared with the C# tests" {
+    provide { std.sys.Host } {
+        let libraries = gpm.stores.steam_libraries(gpm.library.read_lossy("$FIXTURES/libraryfolders.vdf")?)
+        assert libraries == ["C:\\Program Files (x86)\\Steam", "D:\\SteamLibrary"]
+        let app = gpm.stores.steam_app(gpm.library.read_lossy("$FIXTURES/appmanifest_1245620.acf")?)
+        assert app == .Some(gpm.stores.SteamApp { id: "1245620", name: "ELDEN RING", folder: "ELDEN RING" })
+    }
+}
+
+test "a manifest cut anywhere never fails, and counts once it has the id, the name and the folder" {
+    for end in 0..ELDEN_RING.len() + 1 {
+        let app = gpm.stores.steam_app(ELDEN_RING[0..end].clone())
+        // From the opening quote of the folder's name on.
+        assert app.is_some() == (end >= ELDEN_RING.len() - 13)
+    }
+    assert gpm.stores.steam_app("\"AppState\"\n{\n\t\"appid\"\t\t\"1\"\n}").is_none()
+    assert gpm.stores.steam_app("}}{{\"").is_none()
+}
+
+test "tools are told from games by name" {
+    for name in ["Steamworks Common Redistributables", "Steam Linux Runtime 3.0 (sniper)", "Proton", "proton experimental", "Proton 9.0 (Beta)", "Proton EasyAntiCheat Runtime"] {
+        assert gpm.stores.is_steam_tool(name)
+    }
+    for name in ["ELDEN RING", "Protonwar", "Counter-Strike 2"] { assert !gpm.stores.is_steam_tool(name) }
+}
+
+test "the curated list" {
+    assert gpm.stores.known_steam_exe("1245620") == .Some("Game\\eldenring.exe")
+    assert gpm.stores.known_steam_exe("730") == .Some("game\\bin\\win64\\cs2.exe")
+    assert gpm.stores.known_steam_exe("999999999") == .None
+}
+
+test "games come from every library, without the tools" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        steam_tree()?
+        gpm.win.Registry.set_str(machine(), "", "InstallPath", "C:\\Steam")?
+        // The machine's folder counts before the user's.
+        gpm.win.Registry.set_str(user(), "", "SteamPath", "c:/nowhere")?
+        assert found() == [
+            "ELDEN RING|1245620|C:\\Steam\\steamapps\\common\\ELDEN RING",
+            "Counter-Strike 2|730|D:\\Lib\\steamapps\\common\\Counter-Strike Global Offensive",
+        ]
+        for g in gpm.stores.scan() { assert g.store == .Steam && g.exe_path == .None }
+    }
+}
+
+test "the user's Steam folder is the fallback" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        steam_tree()?
+        gpm.win.Registry.set_str(user(), "", "SteamPath", "C:\\Steam")?
+        assert found().len() == 2
+    }
+}
+
+test "no Steam, or no list of libraries, is no games" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        assert found().is_empty()
+        gpm.win.Registry.set_str(machine(), "", "InstallPath", "C:\\Steam")?
+        assert found().is_empty()
+        // It exists and cannot be read.
+        std.sys.Fs.make_dir_all("C:\\Steam\\steamapps\\libraryfolders.vdf")?
+        assert found().is_empty()
+    }
+}
+
+test "a bad manifest loses only its own game" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        steam_tree()?
+        gpm.win.Registry.set_str(machine(), "", "InstallPath", "C:\\Steam")?
+        // A folder cannot be read as a file.
+        std.sys.Fs.make_dir_all("C:\\Steam\\steamapps\\appmanifest_1.acf")?
+        put("C:\\Steam\\steamapps\\appmanifest_2.acf", "\"AppState\" { \"appid\" \"2\" \"name\" \"Half")?
+        put("C:\\Steam\\steamapps\\appmanifest_3.acf", "")?
+        put("C:\\Steam\\steamapps\\appmanifest_4.acf.tmp", manifest("4", "Not a manifest", "x"))?
+        put("C:\\Steam\\steamapps\\APPMANIFEST_5.ACF", "\"AppState\" { \"appid\" \"5\" \"name\" \"Cut\" \"installdir\" \"Cut")?
+        let games = found()
+        assert games.len() == 3
+        assert games.contains("Cut|5|C:\\Steam\\steamapps\\common\\Cut")
+    }
+}

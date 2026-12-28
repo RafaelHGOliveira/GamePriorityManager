@@ -1,0 +1,11 @@
+/// The Stores GPM finds games in.
+namespace gpm.stores
+
+/// The installed games of every Store. One that fails has none, and the others still count.
+/// Reads many files: never call it on the UI loop.
+pub fn scan() -> Vec<gpm.library.Game> needs { std.sys.Fs, gpm.win.Registry } {
+    try { scan_steam()? } catch {
+        std.sys.IoError { .. } => []
+        gpm.win.RegError { .. } => []
+    }
+}

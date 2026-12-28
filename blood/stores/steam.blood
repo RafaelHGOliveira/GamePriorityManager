@@ -1,0 +1,73 @@
+/// The installed Steam games, from the files Steam keeps about them.
+namespace gpm.stores
+
+@derive(Eq, Show)
+pub struct SteamApp { pub id: str, pub name: str, pub folder: str }
+
+/// `.None` unless the manifest has the id, the name and the folder.
+pub fn steam_app(manifest: str) -> Option<SteamApp> {
+    let texts = vdf_texts(manifest)
+    let .Some(id) = vdf_find(texts, "appid") else { return .None }
+    let .Some(name) = vdf_find(texts, "name") else { return .None }
+    let .Some(folder) = vdf_find(texts, "installdir") else { return .None }
+    .Some(SteamApp { id: move id, name: move name, folder: move folder })
+}
+
+/// The folders in `libraryfolders.vdf`.
+pub fn steam_libraries(source: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in vdf_texts(source) { if t.depth == 2 && t.key == "path" && !t.text.is_empty() { out.push(t.text.clone()) } }
+    out
+}
+
+/// Redistributables, Linux runtimes and Proton, which Steam installs the way it does games. Told by
+/// name, because new ids keep coming. The space after "proton" keeps games like Protonwar.
+pub fn is_steam_tool(name: str) -> bool {
+    let n = std.text.lower(name)
+    n == "steamworks common redistributables" || n.starts_with("steam linux runtime") || n == "proton" || n.starts_with("proton ")
+}
+
+/// The exe of games whose right one is hard to tell, relative to the install folder.
+pub fn known_steam_exe(id: str) -> Option<str> {
+    match id {
+        "1245620" => .Some("Game\\eldenring.exe")
+        "2622380" => .Some("Game\\nightreign.exe")
+        "730" => .Some("game\\bin\\win64\\cs2.exe")
+        "570" => .Some("game\\bin\\win64\\dota2.exe")
+        "1144200" => .Some("ReadyOrNot\\Binaries\\Win64\\ReadyOrNotSteam-Win64-Shipping.exe")
+        "1371980" => .Some("NoRestForTheWicked.exe")
+        _ => .None
+    }
+}
+
+/// Without their exe: Steam does not say which one it is. Empty when Steam is not installed.
+pub fn scan_steam() -> Vec<gpm.library.Game> needs { std.sys.Fs, gpm.win.Registry } fails { std.sys.IoError, gpm.win.RegError } {
+    let games: Vec<gpm.library.Game> = []
+    let .Some(steam) = steam_folder()? else { return games }
+    let list = gpm.library.join_path(steam, "steamapps\\libraryfolders.vdf")
+    if !std.sys.Fs.exists(list)? { return games }
+    for library in steam_libraries(gpm.library.read_lossy(list)?) {
+        let apps = gpm.library.join_path(library, "steamapps")
+        // A library on a drive that is not connected.
+        let files = std.sys.Fs.list(apps) catch { std.sys.IoError { .. } => continue }
+        for file in files {
+            let name = std.text.lower(file.name)
+            if !name.starts_with("appmanifest_") || !name.ends_with(".acf") { continue }
+            // One bad manifest loses its own game only.
+            let text = gpm.library.read_lossy(gpm.library.join_path(apps, file.name)) catch { std.sys.IoError { .. } => continue }
+            let .Some(app) = steam_app(text) else { continue }
+            if is_steam_tool(app.name) { continue }
+            games.push(gpm.library.Game {
+                name: app.name.clone(), store: .Steam, store_id: .Some(app.id.clone())
+                install_dir: .Some(gpm.library.join_path(apps, "common\\${app.folder}"))
+            })
+        }
+    }
+    games
+}
+
+priv fn steam_folder() -> Option<str> needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    let machine = gpm.win.Registry.get_str(gpm.win.Key.new(.LocalMachine, "SOFTWARE\\WOW6432Node\\Valve\\Steam"), "", "InstallPath")?
+    if machine.is_some() { return machine }
+    gpm.win.Registry.get_str(gpm.win.Key.new(.CurrentUser, "Software\\Valve\\Steam"), "", "SteamPath")?
+}

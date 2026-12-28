@@ -21,19 +21,24 @@ fn tell(text: str) needs { Win } {
     let _ = Win.message_box(0, wide.view_of(), title.view_of(), MB_ICONERROR)
 }
 
-/// `ui.Window.run_with`, with `State.prepare` before each frame and the jobs on a second thread.
+/// A background thread: runs what comes in `jobs`, one at a time, until it is closed.
+fn work(jobs: std.sync.Channel<gpm.app.Job>, done: std.sync.Channel<gpm.app.Done>) needs { std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker } {
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed {} => break }
+        let _ = done.try_send(job.run())
+    }
+}
+
+/// `ui.Window.run_with`, with `State.prepare` before each frame and the jobs on two other threads.
 fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker, std.tasks.Tasks } {
     let w = ui.Scene.open<gpm.app.Msg>(4096, gpm.app.WIDTH, gpm.app.HEIGHT)
     let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let jobs: std.sync.Channel<gpm.app.Job> = std.sync.Channel.new(0)
+    let searches: std.sync.Channel<gpm.app.Job> = std.sync.Channel.new(0)
     let done: std.sync.Channel<gpm.app.Done> = std.sync.Channel.new(0)
     scope {
-        let background = fork {
-            loop {
-                let job = jobs.recv() catch { std.sync.ChannelClosed {} => break }
-                let _ = done.try_send(job.run())
-            }
-        }
+        let background = fork { work(jobs, done) }
+        let searching = fork { work(searches, done) }
         let open = true
         let busy: u64 = 0
         while open {
@@ -41,6 +46,10 @@ fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.
                 busy -= 1
                 s.finish(result)
                 w.invalidate()
+            }
+            while s.take_job() is .Some(job) {
+                busy += 1
+                let _ = if job.is_search() { searches.try_send(move job) } else { jobs.try_send(move job) }
             }
             s.prepare(mut w)
             let kind = w.step_host_with(s, mut sh, gpm.app.draw)
@@ -53,19 +62,18 @@ fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.
                 gpm.app.on(mut st, move msg, mut cmds)
                 move cmds
             }
-            if s.take_job() is .Some(job) {
-                busy += 1
-                let _ = jobs.try_send(move job)
-            }
         }
         sh.close()
-        // A job can be waiting on UAC. The user closed GPM, so it does not wait: a worker that was
-        // already started finishes its batch on its own.
+        // A job can be waiting on UAC, or in the middle of a long scan. The user closed GPM, so it does
+        // not wait: a worker that was already started finishes its batch on its own.
         if busy > 0 { Win.exit(0) }
         std.sync.Channel.close(jobs)
+        std.sync.Channel.close(searches)
         let _ = background.join()
+        let _ = searching.join()
     }
     std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move searches)
     std.sync.Channel.release(move done)
 }
 
