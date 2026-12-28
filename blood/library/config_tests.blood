@@ -38,7 +38,8 @@ test "what is saved has v1.2.0's names and values" {
         let text = std.sys.Fs.read_text(PATH)?
         // v1.2.0 derives exeName from exePath and ignores it when reading.
         let expected: Vec<str> = []
-        for line in V1_FILE.split("\n") {
+        // Git checks this file out with CRLF.
+        for line in V1_FILE.replace("\r\n", "\n").split("\n") {
             if !line.contains("\"exeName\"") { expected.push(line.clone()) }
         }
         assert std.json.decode<std.json.Value>(text)? == std.json.decode<std.json.Value>(std.text.join(expected, "\n").replace(",\n    }", "\n    }"))?
