@@ -3,7 +3,7 @@
 namespace gpm.win
 
 /// The registry. `sub` is relative to `k`; see `Key` for what missing keys and values read as.
-pub service Registry {
+pub shareable service Registry {
     fn subkeys(k: Key, sub: str) -> Vec<str> fails { RegError }
     fn value_names(k: Key, sub: str) -> Vec<str> fails { RegError }
     fn get_dword(k: Key, sub: str, name: str) -> Option<u32> fails { RegError }
@@ -26,8 +26,8 @@ pub layer Registry.Live: Registry needs { Advapi } {
 }
 
 /// The Elevated Worker: this same exe with `--apply <ops file>`, run as administrator.
-pub service ElevatedWorker {
-    /// Waits for the worker and returns its exit code; `.None` when the user declined UAC.
+pub shareable service ElevatedWorker {
+    /// Blocks, first on the UAC prompt and then on the worker: never call it on the UI loop. Waits for the worker and returns its exit code; `.None` when the user declined UAC.
     fn run(ops_file: str) -> Option<u32> fails { LaunchError }
 }
 

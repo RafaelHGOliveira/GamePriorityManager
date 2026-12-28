@@ -3,7 +3,7 @@ Package {
     name: "gpm"
     version: "2.0.0"
     src: "."
-    caps: [.Clock, .Env, .Fs, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
         Dep { name: "ui.tokens", source: .Blood },
@@ -45,6 +45,7 @@ Package {
             "GetDIBits",
             "DeleteObject",
             "MessageBoxW",
+            "ExitProcess",
             // Tests only: a key the user may not read.
             "ConvertStringSecurityDescriptorToSecurityDescriptorW",
             "RegSetKeySecurity",

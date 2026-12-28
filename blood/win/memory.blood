@@ -10,6 +10,15 @@ priv struct MemEntry { key: str, name: str, value: MemValue }
 pub service MemoryRegistry {
     /// `HKCU\path\sub|name = value`, one per value, in the order they were first written.
     fn dump() -> Vec<str>
+    /// From now on Windows refuses to write or delete `value` under this exe; "" allows everything.
+    fn deny(exe: str, value: str)
+}
+
+priv struct Denial { exe: str = "", value: str = "" }
+
+priv fn mem_check(denied: Shared<Mutex<Denial>>, sub: str, name: str) fails { RegError } {
+    let hit = denied.with_mutex { mut d => !d.exe.is_empty() && std.text.lower(sub).starts_with("${d.exe}\\") && d.value == name }
+    if hit { fail RegError { code: 5 } }
 }
 
 priv fn mem_key(k: Key, sub: str) -> str {
@@ -32,6 +41,14 @@ priv fn mem_set(mut entries: Vec<MemEntry>, key: str, name: str, move value: Mem
 /// Keys exist only while something below them has a value, so `delete_if_empty` has nothing to do.
 pub layer Registry.Memory: Registry, MemoryRegistry {
     let state: Shared<Mutex<Vec<MemEntry>>> = Shared.new_mutex<Vec<MemEntry>>([])
+    let denied: Shared<Mutex<Denial>> = Shared.new_mutex<Denial>(Denial {})
+
+    fn deny(exe: str, value: str) {
+        denied.with_mutex { mut d =>
+            d.exe = exe.clone()
+            d.value = value.clone()
+        }
+    }
 
     fn subkeys(k: Key, sub: str) -> Vec<str> {
         let base = "${std.text.lower(mem_key(k, sub))}\\"
@@ -70,7 +87,8 @@ pub layer Registry.Memory: Registry, MemoryRegistry {
             out
         }
     }
-    fn set_dword(k: Key, sub: str, name: str, value: u32) {
+    fn set_dword(k: Key, sub: str, name: str, value: u32) fails { RegError } {
+        mem_check(denied, sub, name)?
         let key = mem_key(k, sub)
         state.with_mutex { mut st => mem_set(mut st, key, name, .Dword(value)) }
     }
@@ -78,7 +96,8 @@ pub layer Registry.Memory: Registry, MemoryRegistry {
         let key = mem_key(k, sub)
         state.with_mutex { mut st => mem_set(mut st, key, name, .Text(value.clone())) }
     }
-    fn delete_value(k: Key, sub: str, name: str) {
+    fn delete_value(k: Key, sub: str, name: str) fails { RegError } {
+        mem_check(denied, sub, name)?
         let key = mem_key(k, sub)
         state.with_mutex { mut st => if mem_find(st, key, name) is .Some(i) { let _ = st.remove(i) ?? MemEntry { key: "", name: "", value: .Dword(0) } } }
     }
@@ -96,9 +115,48 @@ pub layer Registry.Memory: Registry, MemoryRegistry {
     }
 }
 
-/// A user who declines every UAC prompt.
-pub layer ElevatedWorker.Declined: ElevatedWorker {
-    fn run(_ops_file: str) -> Option<u32> { .None }
+/// What becomes of a launch in a test.
+@derive(Copy, Eq)
+pub enum Launch {
+    /// The real worker code runs in this process, on the test's files and registry.
+    Accept
+    Decline
+    /// Windows does not start it.
+    Fail
+    /// It writes, then dies before its report.
+    Die
+}
+
+priv struct Launches { next: Launch, count: u64 }
+
+/// Steers `ElevatedWorker.InProcess`.
+pub service WorkerControl {
+    fn next(how: Launch)
+    /// How many times a UAC prompt would have shown.
+    fn prompts() -> u64
+}
+
+pub layer ElevatedWorker.InProcess: ElevatedWorker, WorkerControl needs { std.sys.Fs, Registry } {
+    let state: Shared<Mutex<Launches>> = Shared.new_mutex<Launches>(Launches { next: .Accept, count: 0 })
+
+    fn next(how: Launch) { state.with_mutex { mut l => l.next = how } }
+    fn prompts() -> u64 { state.with_mutex { mut l => l.count } }
+    fn run(ops_file: str) -> Option<u32> fails { LaunchError } {
+        let launch = state.with_mutex { mut l =>
+            l.count += 1
+            l.next
+        }
+        match launch {
+            .Decline => .None
+            .Fail => fail LaunchError { code: 2 }
+            .Accept => .Some(gpm.worker.run(ops_file, gpm.priority.ifeo()).to_u32())
+            .Die => {
+                let _ = gpm.worker.run(ops_file, gpm.priority.ifeo())
+                let _ = try { std.sys.Fs.remove(gpm.worker.report_path(ops_file))?; true } catch { std.sys.IoError { .. } => false }
+                .Some(4)
+            }
+        }
+    }
 }
 
 /// A user who always picks `path`, or always cancels.

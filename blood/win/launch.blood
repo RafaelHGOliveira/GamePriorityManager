@@ -2,7 +2,7 @@
 /// the UI never elevates, it relaunches this same exe as the Elevated Worker).
 namespace gpm.win
 
-pub extern service Shell {
+pub shareable extern service Shell {
     priv fn execute(mut info: ExecuteInfo) -> i32 = "ShellExecuteExW"
     priv fn alloc(flags: u32, bytes: u64) -> u64 = "LocalAlloc"
     priv fn free(mem: u64) -> u64 = "LocalFree"

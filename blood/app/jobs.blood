@@ -1,0 +1,61 @@
+/// Work that would freeze the window. `on` only asks for it; the caller of the UI loop takes the
+/// `Job`, runs it on another thread and hands the `Done` back to `State.finish` on the UI loop,
+/// the only place that touches the state and `games.json`.
+namespace gpm.app
+
+pub enum Job {
+    /// Writes the batch to this ops file and runs the Elevated Worker on it.
+    Apply { ops: Vec<gpm.worker.Op>, ops_path: str }
+}
+
+pub enum Done { Applied(gpm.changes.Applied) }
+
+/// The job `on` asked for, once.
+pub fn State.take_job(mut s: State) -> Option<Job> { std.mem.take(mut s.job) }
+
+pub fn Job.run(j: Job) -> Done needs { std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker } {
+    match j { .Apply { ops, ops_path } => .Applied(gpm.changes.apply(ops, ops_path)) }
+}
+
+pub fn State.finish(mut s: State, done: Done) needs { std.sys.Fs } {
+    match done { .Applied(applied) => s.finish_apply(applied) }
+}
+
+fn State.start_apply(mut s: State) {
+    if s.applying { return }
+    let ops = s.changes.batch()
+    if ops.is_empty() { return }
+    s.applying = true
+    s.applies += 1
+    s.job = .Some(.Apply { ops: move ops, ops_path: "${s.ops_prefix}-${s.applies}.json" })
+}
+
+priv fn State.finish_apply(mut s: State, applied: gpm.changes.Applied) needs { std.sys.Fs } {
+    s.applying = false
+    match applied {
+        .Declined => s.status = "Apply cancelled"
+        .Ran { report, reads } => {
+            let changed = s.changes.settle(report, reads)
+            // Never "nothing was written": a worker that died may have written part (ADR 0004).
+            s.status = if report.batch_rejected {
+                "Apply failed: ${report.batch_error ?? "unknown reason"}. Rows still marked pending were not written."
+            } else { "" }
+            s.record_managed(changed)
+        }
+    }
+}
+
+/// GPM set these, which is how an Orphaned Override is told from someone else's.
+priv fn State.record_managed(mut s: State, exes: Vec<str>) needs { std.sys.Fs } {
+    if exes.is_empty() { return }
+    try {
+        // The settings may have changed since the app opened.
+        let config = gpm.library.Config.load(s.config_path)?
+        for exe in exes {
+            let known = false
+            for m in config.managed_exes { if std.text.lower(m) == exe { known = true } }
+            if !known { config.managed_exes.push(exe.clone()) }
+        }
+        config.save(s.config_path)?
+    } catch { std.sys.IoError { path, kind } => s.status = "Applied, but games.json could not be saved: $path: $kind" }
+}

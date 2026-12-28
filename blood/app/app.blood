@@ -19,7 +19,7 @@ priv fn is_generic(exe: str) -> bool {
 
 /// The marks next to an exe, each explained while the mouse is on it.
 @derive(Copy, Eq)
-pub enum Mark { Linked, Generic, Debugger }
+pub enum Mark { Linked, Generic, Debugger, Failed }
 
 @derive(Eq)
 pub enum Msg {
@@ -34,6 +34,7 @@ pub enum Msg {
     FocusRow(u64)
     Hover { row: u64, mark: Option<Mark> }
     Discard
+    Apply
 }
 
 pub struct Row {
@@ -55,11 +56,17 @@ pub struct State {
     pub hint: Option<Hint> = .None
     /// A row to scroll into view before the next frame.
     priv reveal: Option<u64> = .None
+    /// An Apply is running: the button does nothing until it ends.
+    pub applying: bool = false
+    /// Ops files are named after this, unique to the process, and how many there were.
+    ops_prefix: str
+    applies: u64 = 0
+    job: Option<Job> = .None
 }
 
 /// Reads `games.json` and what Windows has for the games in it.
-pub fn State.open(exe_path: str, appdata: str) -> State needs { std.sys.Fs, gpm.win.Registry } {
-    let s = State { config_path: gpm.library.config_path(exe_path, appdata) }
+pub fn State.open(exe_path: str, appdata: str, ops_prefix: str) -> State needs { std.sys.Fs, gpm.win.Registry } {
+    let s = State { config_path: gpm.library.config_path(exe_path, appdata), ops_prefix: ops_prefix.clone() }
     try {
         let games = gpm.library.Config.load(s.config_path)?.listed()
         games.sort_by { a, b => std.Ord.cmp(std.text.upper(a.name), std.text.upper(b.name)) }
@@ -130,6 +137,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.changes.discard()
             s.status = ""
         }
+        .Apply => s.start_apply()
     }
 }
 
@@ -182,6 +190,7 @@ priv const LINE_H: f32 = 18.0
 priv const ROW_H: f32 = 40.0
 priv const ROW_GAP: f32 = 2.0
 priv const BUTTON_H: f32 = 34.0
+priv const APPLY_W: f32 = 80.0
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
@@ -193,6 +202,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let rule = v.style(ui.Style { bg: .Some(t.border) })
     let count = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
     let status = v.style(ui.Style { color: .Some(warning_color()), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let apply = v.style(ui.Style {
+        bg: .Some(pending_color()), hover_bg: .Some(pending_color()), border_w: 1.0, border: .Some(pending_color()), pressed_border: .Some(t.text)
+        color: .Some(t.bg), font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), pad: ui.Insets.xy(8.0, 8.0)
+        radius: 6.0, opacity: if s.applying { 0.4 } else { 1.0 }
+    })
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         v.col("root", ui.Box { h: .Fill, gap: 8.0, style: root }) { mut v =>
             v.field("search", "Search...", s.search, ui.FieldSpec { style: field }) { move text => .Search(move text) }
@@ -214,6 +228,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 v.text("status", s.status, status)
                 v.space()
                 ui.kit.button(mut v, "discard", "Discard", ui.kit.ButtonStyle {}, .Dark, .Discard)
+                // Not `ui.DISABLED` while an Apply runs: that takes the keyboard focus away.
+                v.button_box("apply", "Apply", .Fixed(APPLY_W), .Fixed(BUTTON_H), apply, .Apply)
+                v.describe(0, if s.applying { "applying" } else { "" })
             }
         }
         if s.hint is .Some(h) { draw_hint(h, s.mark_text(h.row, h.mark), mut v) }
@@ -223,6 +240,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
 
 priv fn warning_color() -> ui.Color { ui.Color.from_rgb(0xffa500, 1.0) }
 
+/// What is pending, and what applies it.
+priv fn pending_color() -> ui.Color { ui.Color.from_rgb(0x4cc2ff, 1.0) }
+
 priv fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
     let row = s.rows[i]
     let t = ui.Theme.dark()
@@ -230,7 +250,7 @@ priv fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
     let cell = v.style(ui.Style { clip_children: true })
     let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
     let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
-    let dot = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x4cc2ff, 1.0)), font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center) })
+    let dot = v.style(ui.Style { color: .Some(if s.error(i).is_some() { warning_color() } else { pending_color() }), font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center) })
     v.stack_ix(i, ui.Box { h: .Fixed(ROW_H) }) { mut v =>
         v.row("line", ui.Box { h: .Fill, align: .Center, style: line }) { mut v =>
             // `ui` wraps text that does not fit; one line of height and a clip keep rows equal.
@@ -246,6 +266,7 @@ priv fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
             v.col("dot", ui.Box { w: .Fixed(DOT_W) }) { mut v =>
                 if s.is_pending(i) { v.text_box("text", "●", .Fill, .Hug, dot) }
             }
+            if s.is_pending(i) && s.error(i).is_some() { explain(i, .Failed, mut v) }
         }
     }
 }
@@ -275,6 +296,11 @@ priv fn State.is_pending(s: State, i: u64) -> bool {
     if s.rows[i].edit is .Some(e) { s.changes.overrides[e].is_pending() } else { false }
 }
 
+/// Why the last Apply could not write this row.
+priv fn State.error(s: State, i: u64) -> Option<str> {
+    if s.rows[i].edit is .Some(e) { s.changes.overrides[e].error.clone() } else { .None }
+}
+
 priv fn State.marks(s: State, i: u64) -> Vec<Mark> {
     let out: Vec<Mark> = []
     let .Some(e) = s.rows[i].edit else { return out }
@@ -290,6 +316,7 @@ pub fn State.mark_text(s: State, i: u64, mark: Mark) -> str {
         .Linked => "Another entry shares this exe filename — they always change together (IFEO is keyed by filename)."
         .Generic => "This override applies to EVERY process named ${s.rows[i].game.exe_name() ?? ""} on the system."
         .Debugger => "This exe has a Debugger value set in IFEO (not by GPM). GPM will not touch it."
+        .Failed => s.error(i) ?? ""
     }
 }
 
@@ -298,10 +325,17 @@ priv fn draw_mark(i: u64, mark: Mark, mut v: ui.View<Msg>) {
         .Linked => ("linked", "link", ui.Theme.dark().muted)
         .Generic => ("generic", "exclamationmark.triangle", warning_color())
         .Debugger => ("debugger", "exclamationmark.triangle", ui.Color.from_rgb(0xff4500, 1.0))
+        // Its mark is the pending dot itself.
+        .Failed => return
     }
     v.row(key, ui.Box { w: .Fixed(16.0), h: .Fixed(16.0) }) { mut v =>
         v.system_symbol("symbol", symbol, 16.0, 12.0, 1, .Color { color })
     }
+    explain(i, mark, mut v)
+}
+
+/// Shows what `mark` means while the mouse is on the element just closed.
+priv fn explain(i: u64, mark: Mark, mut v: ui.View<Msg>) {
     v.on_input_masked(ui.InputMask.of(.Move).with(.Leave)) { move e =>
         match e.kind {
             .Move => .Send(.Hover { row: i, mark: .Some(mark) })

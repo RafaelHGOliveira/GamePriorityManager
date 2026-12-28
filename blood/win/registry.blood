@@ -57,6 +57,9 @@ pub shareable extern service Advapi {
 @derive(Copy, Eq, Show)
 pub struct RegError { pub code: i32 }
 
+/// For the user: what the code means, when it is the one they are likely to meet.
+pub fn reg_error_text(code: i32) -> str { if code == 5 { "access denied" } else { "registry error $code" } }
+
 @derive(Copy, Eq, Show)
 pub enum Hive { LocalMachine, CurrentUser }
 

@@ -9,6 +9,7 @@ fn manual(name: str, exe_path: Option<str>) -> gpm.library.Game {
 
 fn start_with(games: Vec<gpm.library.Game>) -> Running needs { std.sys.Fs, gpm.win.Registry } fails { std.sys.IoError } {
     gpm.library.Config { manual_games: games.clone() }.save("C:\\GPM\\games.json")?
+    std.sys.Fs.make_dir_all("C:\\Temp")?
     open()
 }
 
@@ -24,7 +25,7 @@ fn open() -> Running needs { std.sys.Fs, gpm.win.Registry } {
     let r = Running {
         scene: ui.Scene.open<gpm.app.Msg>(4096, gpm.app.WIDTH, gpm.app.HEIGHT)
         window: ui.Window.headless(.Dark)
-        state: gpm.app.State.open("C:\\GPM\\gpm.exe", "C:\\AppData")
+        state: gpm.app.State.open("C:\\GPM\\gpm.exe", "C:\\AppData", "C:\\Temp\\gpm-ops")
     }
     r.frame()
     r
