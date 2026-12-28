@@ -1,0 +1,32 @@
+/// `gpm`: Game Priority Manager. Win32 is called straight from Blood, without C sources.
+Package {
+    name: "gpm"
+    version: "2.0.0"
+    src: "."
+    caps: []
+    ffi: Ffi {
+        symbols: [
+            "RegOpenKeyExW",
+            "RegCreateKeyExW",
+            "RegCloseKey",
+            "RegGetValueW",
+            "RegSetValueExW",
+            "RegDeleteValueW",
+            "RegDeleteKeyExW",
+            "RegEnumKeyExW",
+            "RegEnumValueW",
+            "GetCurrentProcessId",
+            "GetTickCount64",
+            "ShellExecuteExW",
+            "LocalAlloc",
+            "LocalFree",
+            "lstrcpynW",
+            "GetLastError",
+            "WaitForSingleObject",
+            "GetExitCodeProcess",
+            "CloseHandle",
+            "GetModuleFileNameW",
+        ]
+        windows: Link { libs: ["advapi32", "shell32"] }
+    }
+}

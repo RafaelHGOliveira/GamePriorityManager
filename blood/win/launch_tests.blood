@@ -1,0 +1,44 @@
+/// Everything but the UAC prompt itself, which only a person can answer.
+namespace gpm.win.launch_tests
+
+test "the exit code comes back" {
+    provide { gpm.win.Shell } {
+        let .Some(p) = gpm.win.launch(.Open, "cmd.exe", "/c exit 7")? else { assert false; return }
+        assert p.wait() == 7
+    }
+}
+
+test "a running program is seen as running" {
+    provide { gpm.win.Shell } {
+        let .Some(p) = gpm.win.launch(.Open, "cmd.exe", "/c ping -n 2 127.0.0.1 >nul & exit 3")? else { assert false; return }
+        assert p.is_running()
+        assert p.wait() == 3
+    }
+}
+
+test "quoted parameters arrive whole" {
+    provide { gpm.win.Shell } {
+        let .Some(p) = gpm.win.launch(.Open, "cmd.exe", "/c if \"a b ção\"==\"a b ção\" (exit 5) else (exit 6)")? else { assert false; return }
+        assert p.wait() == 5
+    }
+}
+
+test "a missing program fails with its error code" {
+    provide { gpm.win.Shell } {
+        let code = try {
+            match gpm.win.launch(.Open, "C:\\gpm-no-such-file.exe", "")? {
+                .Some(p) => { let _ = p.wait() }
+                .None => {}
+            }
+            0u32
+        } catch { gpm.win.LaunchError { code } => code }
+        assert code == 2
+    }
+}
+
+test "own path is an existing exe" {
+    provide { gpm.win.Shell } {
+        let p = gpm.win.own_path()
+        assert p.len() > 6 && p.byte(1) == ':' && p.ends_with(".exe")
+    }
+}

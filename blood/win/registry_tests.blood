@@ -1,0 +1,111 @@
+/// Real registry, no admin: every test owns a key under `HKCU\Software\GPM-Test` and removes it.
+namespace gpm.win.registry_tests
+
+extern service Clock {
+    fn pid() -> u32 = "GetCurrentProcessId"
+    fn ticks() -> u64 = "GetTickCount64"
+}
+
+const PARENT: str = "Software\\GPM-Test"
+
+fn scratch(name: str) -> str needs { Clock } { "blood-$name-${Clock.pid()}-${Clock.ticks()}" }
+
+fn root(id: str) -> gpm.win.Key { gpm.win.Key.new(.CurrentUser, "$PARENT\\$id") }
+
+/// Removes what a test left, deepest first. Only ever called on a key the test created.
+fn clean(id: str, subs: [str]) needs { gpm.win.Advapi } fails { gpm.win.RegError } {
+    let k = root(id)
+    for s in subs {
+        for v in k.value_names(s)? { k.delete_value(s, v)? }
+        k.delete_if_empty(s)?
+    }
+    for v in k.value_names("")? { k.delete_value("", v)? }
+    let parent = gpm.win.Key.new(.CurrentUser, PARENT)
+    parent.delete_if_empty(id)?
+    assert !parent.exists(id)?
+}
+
+test "set, get and delete a dword" {
+    provide { gpm.win.Advapi, Clock } {
+        let id = scratch("dword")
+        let k = root(id)
+        k.set_dword("a.exe\\PerfOptions", "CpuPriorityClass", 3)?
+        assert k.get_dword("a.exe\\PerfOptions", "CpuPriorityClass")? == .Some(3)
+        k.set_dword("a.exe\\PerfOptions", "CpuPriorityClass", 0x8001_0002)?
+        assert k.get_dword("a.exe\\PerfOptions", "CpuPriorityClass")? == .Some(0x8001_0002)
+        k.delete_value("a.exe\\PerfOptions", "CpuPriorityClass")?
+        assert k.get_dword("a.exe\\PerfOptions", "CpuPriorityClass")?.is_none()
+        clean(id, ["a.exe\\PerfOptions", "a.exe"])?
+    }
+}
+
+test "a missing key reads as empty" {
+    provide { gpm.win.Advapi, Clock } {
+        let k = root(scratch("missing"))
+        assert k.get_dword("nope.exe\\PerfOptions", "CpuPriorityClass")?.is_none()
+        assert k.get_str("nope.exe", "x")?.is_none()
+        assert k.value_names("nope.exe")?.is_empty()
+        assert k.subkeys("")?.is_empty()
+        assert !k.exists("nope.exe")?
+        k.delete_value("nope.exe", "x")?
+        k.delete_if_empty("nope.exe")?
+    }
+}
+
+test "only empty keys are deleted" {
+    provide { gpm.win.Advapi, Clock } {
+        let id = scratch("empty")
+        let k = root(id)
+        k.set_dword("b.exe\\PerfOptions", "IoPriority", 1)?
+        k.delete_if_empty("b.exe\\PerfOptions")?
+        k.delete_if_empty("b.exe")?
+        assert k.get_dword("b.exe\\PerfOptions", "IoPriority")? == .Some(1)
+        k.delete_value("b.exe\\PerfOptions", "IoPriority")?
+        k.delete_if_empty("b.exe")?
+        assert k.exists("b.exe\\PerfOptions")?
+        k.delete_if_empty("b.exe\\PerfOptions")?
+        k.delete_if_empty("b.exe")?
+        assert !k.exists("b.exe")?
+        clean(id, [])?
+    }
+}
+
+test "subkeys and value names are listed" {
+    provide { gpm.win.Advapi, Clock } {
+        let id = scratch("list")
+        let k = root(id)
+        k.set_dword("c.exe\\PerfOptions", "CpuPriorityClass", 1)?
+        k.set_dword("d.exe\\PerfOptions", "IoPriority", 1)?
+        assert k.subkeys("")? == ["c.exe", "d.exe"]
+        assert k.value_names("c.exe\\PerfOptions")? == ["CpuPriorityClass"]
+        clean(id, ["c.exe\\PerfOptions", "c.exe", "d.exe\\PerfOptions", "d.exe"])?
+    }
+}
+
+test "text values keep paths, accents and length" {
+    provide { gpm.win.Advapi, Clock } {
+        let id = scratch("text")
+        let k = root(id)
+        let path = "D:\\Jogos\\Ação 日本 🎮\\game.exe"
+        let long = "GpuPreference=2;"
+        while long.len() < 5000 { long.push("Other=1;") }
+        k.set_str("", path, long)?
+        k.set_str("", "blank", "")?
+        assert k.get_str("", path)? == .Some(long.clone())
+        assert k.get_str("", "blank")? == .Some("")
+        assert k.value_names("")? == [path.clone(), "blank"]
+        clean(id, [])?
+    }
+}
+
+test "a value of another type is not read" {
+    provide { gpm.win.Advapi, Clock } {
+        let id = scratch("type")
+        let k = root(id)
+        k.set_str("", "text", "3")?
+        k.set_dword("", "number", 3)?
+        assert k.get_dword("", "text")?.is_none()
+        assert k.get_str("", "number")?.is_none()
+        clean(id, [])?
+    }
+}
