@@ -1,0 +1,114 @@
+/// The running app without a window: messages in, drawn view, registry and files out.
+namespace gpm.app.app_tests
+
+struct Running { scene: ui.Scene<gpm.app.Msg>, window: ui.Window, state: gpm.app.State }
+
+/// Starts the app over a `games.json` with these Manual Games.
+fn start(names: [str]) -> Running needs { std.sys.Fs } fails { std.sys.IoError } {
+    let c = gpm.library.Config {}
+    for n in names {
+        c.manual_games.push(gpm.library.Game { name: n.clone(), store: .Manual, install_dir: .Some("C:\\g\\$n"), exe_path: .Some("C:\\g\\$n\\$n.EXE") })
+    }
+    c.save("C:\\GPM\\games.json")?
+    open()
+}
+
+/// Starts the app over whatever is on the disk.
+fn open() -> Running needs { std.sys.Fs } {
+    let r = Running {
+        scene: ui.Scene.open<gpm.app.Msg>(4096, gpm.app.WIDTH, gpm.app.HEIGHT)
+        window: ui.Window.headless(.Dark)
+        state: gpm.app.State.open("C:\\GPM\\gpm.exe", "C:\\AppData")
+    }
+    r.frame()
+    r
+}
+
+fn Running.frame(mut r: Running) { let _ = r.scene.step_with(r.state, mut r.window, ui.OutlineText { advance: 6.0 }, gpm.app.draw) }
+
+fn Running.input(mut r: Running, ev: ui.Input) {
+    r.scene.input_with(mut r.state, ev, gpm.app.draw) { mut st, move msg, move cmds =>
+        gpm.app.on(mut st, move msg)
+        move cmds
+    }
+    r.frame()
+}
+
+/// What is drawn at `id`, or `.None` when nothing is.
+fn Running.text(r: Running, id: ui.Id) -> Option<str> {
+    let d = r.scene.slab.v.decl
+    let .Some(i) = d.find(id) else { return .None }
+    let at = d.text_at[i.to_u64()].to_u64()
+    .Some(std.text.from_utf8_lossy(d.bytes.view_of()[at..at + d.text_len[i.to_u64()].to_u64()]))
+}
+
+/// The drawn rows from top to bottom, as `name/store/exe`.
+fn Running.rows(r: Running) -> Vec<str> {
+    let rows = ui.key("root").child("card").child("rows")
+    let out: Vec<str> = []
+    for i in 0..r.state.games.len() {
+        let row = rows.index(i)
+        if r.text(row.child("name").child("text")) is .Some(name) {
+            let store = r.text(row.child("store").child("text").child("label")) ?? "?"
+            let exe = r.text(row.child("exe").child("text")) ?? "?"
+            out.push("$name/$store/$exe")
+        }
+    }
+    out
+}
+
+test "Manual Games are listed by name, ignoring case" {
+    provide { std.sys.MemFs } {
+        let r = start(["zelda", "Ária", "_beta", "Doom", "apex"])?
+        assert r.rows() == ["apex/Manual/apex.exe", "Doom/Manual/doom.exe", "zelda/Manual/zelda.exe", "_beta/Manual/_beta.exe", "Ária/Manual/ária.exe"]
+    }
+}
+
+test "typing in the search filters by part of the name" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(["Elden Ring", "Doom", "Ringfit"])?
+        r.input(.Focus { id: ui.key("root").child("search") })
+        r.input(.Commit { text: "RING" })
+        assert r.state.search == "RING"
+        assert r.rows() == ["Elden Ring/Manual/elden ring.exe", "Ringfit/Manual/ringfit.exe"]
+        // Looking at the list changes nothing outside.
+        assert gpm.win.MemoryRegistry.dump().is_empty()
+        assert std.sys.Fs.list("C:\\GPM")?.len() == 1
+    }
+}
+
+test "a blank search shows everything" {
+    provide { std.sys.MemFs } {
+        let r = start(["A", "B"])?
+        r.input(.Focus { id: ui.key("root").child("search") })
+        r.input(.Commit { text: "  " })
+        assert r.rows().len() == 2
+    }
+}
+
+test "without games.json the app opens empty" {
+    provide { std.sys.MemFs } {
+        let r = open()
+        assert r.rows().is_empty() && r.state.status.is_empty()
+    }
+}
+
+test "a games.json that cannot be read is explained in the status bar" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("C:\\GPM\\games.json")?
+        let r = open()
+        assert (r.text(ui.key("root").child("status")) ?? "").starts_with("Could not load games: ")
+    }
+}
+
+test "long names keep every row the same height" {
+    provide { std.sys.MemFs } {
+        let long = ""
+        for _ in 0..40 { long.push("very long name ") }
+        let r = start(["A", "B $long"])?
+        let rows = ui.key("root").child("card").child("rows")
+        let .Some(a) = r.scene.rect_of(rows.index(0)) else { assert false; return }
+        let .Some(b) = r.scene.rect_of(rows.index(1)) else { assert false; return }
+        assert a.h == b.h
+    }
+}

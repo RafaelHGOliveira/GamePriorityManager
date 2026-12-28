@@ -1,0 +1,107 @@
+/// In-memory `Registry` and `ElevatedWorker` for tests. Each `provide` starts empty.
+namespace gpm.win
+
+@derive(Eq, Show)
+priv enum MemValue { Dword(u32), Text(str) }
+
+priv struct MemEntry { key: str, name: str, value: MemValue }
+
+/// Reads back what a test left in `Registry.Memory`.
+pub service MemoryRegistry {
+    /// `HKCU\path\sub|name = value`, one per value, in the order they were first written.
+    fn dump() -> Vec<str>
+}
+
+priv fn mem_key(k: Key, sub: str) -> str {
+    let hive = match k.hive { .LocalMachine => "HKLM", .CurrentUser => "HKCU" }
+    if sub.is_empty() { "$hive\\${k.path}" } else { "$hive\\${k.path}\\$sub" }
+}
+
+priv fn same(a: str, b: str) -> bool { std.text.lower(a) == std.text.lower(b) }
+
+priv fn mem_find(entries: Vec<MemEntry>, key: str, name: str) -> Option<u64> {
+    for i in 0..entries.len() { if same(entries[i].key, key) && same(entries[i].name, name) { return .Some(i) } }
+    .None
+}
+
+priv fn mem_set(mut entries: Vec<MemEntry>, key: str, name: str, move value: MemValue) {
+    if mem_find(entries, key, name) is .Some(i) { entries[i].value = move value; return }
+    entries.push(MemEntry { key: key.clone(), name: name.clone(), value: move value })
+}
+
+/// Keys exist only while something below them has a value, so `delete_if_empty` has nothing to do.
+pub layer Registry.Memory: Registry, MemoryRegistry {
+    let state: Shared<Mutex<Vec<MemEntry>>> = Shared.new_mutex<Vec<MemEntry>>([])
+
+    fn subkeys(k: Key, sub: str) -> Vec<str> {
+        let base = "${std.text.lower(mem_key(k, sub))}\\"
+        state.with_mutex { mut st =>
+            let out: Vec<str> = []
+            for e in st {
+                if !std.text.lower(e.key).starts_with(base) { continue }
+                let rest = e.key[base.len()..e.key.len()].clone()
+                let first = rest.split("\\")[0].clone()
+                if !out.contains(first) { out.push(move first) }
+            }
+            out
+        }
+    }
+    fn value_names(k: Key, sub: str) -> Vec<str> {
+        let key = mem_key(k, sub)
+        state.with_mutex { mut st =>
+            let out: Vec<str> = []
+            for e in st { if same(e.key, key) { out.push(e.name.clone()) } }
+            out
+        }
+    }
+    fn get_dword(k: Key, sub: str, name: str) -> Option<u32> {
+        let key = mem_key(k, sub)
+        state.with_mutex { mut st =>
+            let out: Option<u32> = .None
+            if mem_find(st, key, name) is .Some(i) { if st[i].value is .Dword(d) { out = .Some(d) } }
+            out
+        }
+    }
+    fn get_str(k: Key, sub: str, name: str) -> Option<str> {
+        let key = mem_key(k, sub)
+        state.with_mutex { mut st =>
+            let out: Option<str> = .None
+            if mem_find(st, key, name) is .Some(i) { if st[i].value is .Text(t) { out = .Some(t.clone()) } }
+            out
+        }
+    }
+    fn set_dword(k: Key, sub: str, name: str, value: u32) {
+        let key = mem_key(k, sub)
+        state.with_mutex { mut st => mem_set(mut st, key, name, .Dword(value)) }
+    }
+    fn set_str(k: Key, sub: str, name: str, value: str) {
+        let key = mem_key(k, sub)
+        state.with_mutex { mut st => mem_set(mut st, key, name, .Text(value.clone())) }
+    }
+    fn delete_value(k: Key, sub: str, name: str) {
+        let key = mem_key(k, sub)
+        state.with_mutex { mut st => if mem_find(st, key, name) is .Some(i) { let _ = st.remove(i) ?? MemEntry { key: "", name: "", value: .Dword(0) } } }
+    }
+    fn delete_if_empty(_k: Key, _sub: str) {}
+
+    fn dump() -> Vec<str> {
+        state.with_mutex { mut st =>
+            let out: Vec<str> = []
+            for e in st {
+                let value = match e.value { .Dword(d) => "$d", .Text(t) => t.clone() }
+                out.push("${e.key}|${e.name} = $value")
+            }
+            out
+        }
+    }
+}
+
+/// A user who declines every UAC prompt.
+pub layer ElevatedWorker.Declined: ElevatedWorker {
+    fn run(_ops_file: str) -> Option<u32> { .None }
+}
+
+/// A user who always picks `path`, or always cancels.
+pub layer ExePicker.Fixed(move path: Option<str>): ExePicker {
+    fn pick(_folder: str) -> Option<str> { path.clone() }
+}

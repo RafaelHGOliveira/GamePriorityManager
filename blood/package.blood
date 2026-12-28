@@ -8,6 +8,12 @@ Package {
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
         Dep { name: "ui.tokens", source: .Blood },
     ]
+    // Icon group 1, which `ui` also gives the window and the taskbar.
+    windows: Windows {
+        icon: "gpm.ico"
+        product: "GPM"
+        description: "Game Priority Manager"
+    }
     ffi: Ffi {
         symbols: [
             "RegOpenKeyExW",
@@ -38,8 +44,12 @@ Package {
             "ReleaseDC",
             "GetDIBits",
             "DeleteObject",
-            "IsUserAnAdmin",
+            "MessageBoxW",
         ]
-        windows: Link { libs: ["advapi32", "shell32", "user32", "gdi32"] }
+        windows: Link {
+            libs: ["advapi32", "shell32", "user32", "gdi32"]
+            // No console window next to the app.
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
     }
 }

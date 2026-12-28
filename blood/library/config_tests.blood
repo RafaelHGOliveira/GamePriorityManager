@@ -1,0 +1,86 @@
+/// `games.json` stays readable by v1.2.0 and by this app, whichever wrote it.
+namespace gpm.library.config_tests
+
+const PATH: str = "C:\\GPM\\games.json"
+
+fn load(text: str) -> gpm.library.Config needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("C:\\GPM")?
+    std.sys.write_text(PATH, text)?
+    gpm.library.Config.load(PATH)?
+}
+
+test "a games.json written by v1.2.0 loads whole" {
+    provide { std.sys.MemFs } {
+        let c = load(V1_FILE)?
+        assert c.manual_games.len() == 2
+        assert c.manual_games[0].name == "Pokémon & <Friends>"
+        assert c.manual_games[0].store == .Manual
+        assert c.manual_games[0].exe_path == .Some("C:\\Jogos\\Pokémon\\Game.exe")
+        assert c.detected_games.len() == 6
+        let steam = c.detected_games[0].clone()
+        assert steam.store == .Steam && steam.store_id == .Some("1245620")
+        assert steam.needs_exe_confirmation
+        assert steam.exe_candidates == ["C:\\s\\eldenring.exe", "C:\\s\\start.exe"]
+        assert c.detected_games[1].store == .Epic && c.detected_games[1].exe_path == .None
+        assert c.detected_games[2].store == .Gog
+        assert c.detected_games[3].store == .Ea
+        assert c.detected_games[4].store == .Ubisoft
+        assert c.exe_choices.lookup("Steam:1245620") == .Some("C:\\g\\eldenring.exe")
+        assert c.managed_exes == ["eldenring.exe", "cs2.exe"]
+        assert c.show_io_column && c.show_windowed_column && c.beta_sources_enabled
+        assert c.theme == "dark"
+    }
+}
+
+test "what is saved has v1.2.0's names and values" {
+    provide { std.sys.MemFs } {
+        load(V1_FILE)?.save(PATH)?
+        let text = std.sys.Fs.read_text(PATH)?
+        // v1.2.0 derives exeName from exePath and ignores it when reading.
+        let expected: Vec<str> = []
+        for line in V1_FILE.split("\n") {
+            if !line.contains("\"exeName\"") { expected.push(line.clone()) }
+        }
+        assert std.json.decode<std.json.Value>(text)? == std.json.decode<std.json.Value>(std.text.join(expected, "\n").replace(",\n    }", "\n    }"))?
+    }
+}
+
+test "a missing or corrupt file gives defaults" {
+    provide { std.sys.MemFs } {
+        assert gpm.library.Config.load(PATH)? == gpm.library.Config {}
+        assert gpm.library.Config {}.theme == "auto"
+        for bad in ["", "{", "[]", "{\"manualGames\":[{\"name\":\"X\",\"store\":9}]}"] {
+            assert load(bad)? == gpm.library.Config {}
+        }
+    }
+}
+
+test "a byte order mark is not corruption" {
+    provide { std.sys.MemFs } { assert load("\u{feff}{\"theme\":\"light\"}")?.theme == "light" }
+}
+
+test "games.json sits next to the exe, or under APPDATA when that folder is read-only" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("C:\\GPM")?
+        assert gpm.library.config_path("C:\\GPM\\gpm.exe", "C:\\Users\\r\\AppData\\Roaming") == PATH
+        assert std.sys.Fs.list("C:\\GPM")?.is_empty()
+
+        // The in-memory disk has no permissions; a folder that is not there cannot be written either.
+        let fallback = gpm.library.config_path("Q:\\nope\\gpm.exe", "C:\\Users\\r\\AppData\\Roaming")
+        assert fallback == "C:\\Users\\r\\AppData\\Roaming\\GPM\\games.json"
+        gpm.library.Config { theme: "light" }.save(fallback)?
+        assert gpm.library.Config.load(fallback)?.theme == "light"
+    }
+}
+
+test "a chosen exe wins only while its file exists" {
+    provide { std.sys.MemFs } {
+        let c = gpm.library.Config {}
+        c.manual_games.push(gpm.library.Game { name: "X", store: .Manual, install_dir: .Some("C:\\x"), exe_path: .Some("C:\\x\\Launcher.exe") })
+        c.exe_choices.insert("Manual:C:\\x", "C:\\x\\Real.exe")
+        assert c.listed()[0].exe_name() == .Some("launcher.exe")
+        std.sys.Fs.make_dir_all("C:\\x")?
+        std.sys.write_text("C:\\x\\Real.exe", "MZ")?
+        assert c.listed()[0].exe_name() == .Some("real.exe")
+    }
+}

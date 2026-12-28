@@ -1,0 +1,103 @@
+/// A `games.json` as v1.2.0 itself wrote it (`JsonConfigStore.Save`), not typed by hand.
+namespace gpm.library.config_tests
+
+const V1_FILE: str = r#"{
+  "manualGames": [
+    {
+      "name": "Pok\u00E9mon \u0026 \u003CFriends\u003E",
+      "store": 5,
+      "storeId": null,
+      "installDir": "C:\\Jogos\\Pok\u00E9mon",
+      "exePath": "C:\\Jogos\\Pok\u00E9mon\\Game.exe",
+      "needsExeConfirmation": false,
+      "exeCandidates": [],
+      "exeName": "game.exe"
+    },
+    {
+      "name": "voicemeeterpro",
+      "store": 5,
+      "storeId": null,
+      "installDir": "C:\\tools",
+      "exePath": "C:\\tools\\voicemeeterpro.exe",
+      "needsExeConfirmation": false,
+      "exeCandidates": [],
+      "exeName": "voicemeeterpro.exe"
+    }
+  ],
+  "detectedGames": [
+    {
+      "name": "ELDEN RING",
+      "store": 0,
+      "storeId": "1245620",
+      "installDir": "C:\\s",
+      "exePath": "C:\\s\\eldenring.exe",
+      "needsExeConfirmation": true,
+      "exeCandidates": [
+        "C:\\s\\eldenring.exe",
+        "C:\\s\\start.exe"
+      ],
+      "exeName": "eldenring.exe"
+    },
+    {
+      "name": "Epic game",
+      "store": 1,
+      "storeId": "id1",
+      "installDir": "C:\\Epic",
+      "exePath": null,
+      "needsExeConfirmation": false,
+      "exeCandidates": [],
+      "exeName": null
+    },
+    {
+      "name": "Gog game",
+      "store": 2,
+      "storeId": "id2",
+      "installDir": "C:\\Gog",
+      "exePath": null,
+      "needsExeConfirmation": false,
+      "exeCandidates": [],
+      "exeName": null
+    },
+    {
+      "name": "Ea game",
+      "store": 3,
+      "storeId": "id3",
+      "installDir": "C:\\Ea",
+      "exePath": null,
+      "needsExeConfirmation": false,
+      "exeCandidates": [],
+      "exeName": null
+    },
+    {
+      "name": "Ubisoft game",
+      "store": 4,
+      "storeId": "id4",
+      "installDir": "C:\\Ubisoft",
+      "exePath": null,
+      "needsExeConfirmation": false,
+      "exeCandidates": [],
+      "exeName": null
+    },
+    {
+      "name": "CS2",
+      "store": 0,
+      "storeId": "730",
+      "installDir": "C:\\cs",
+      "exePath": "C:\\cs\\cs2.exe",
+      "needsExeConfirmation": false,
+      "exeCandidates": [],
+      "exeName": "cs2.exe"
+    }
+  ],
+  "exeChoices": {
+    "Steam:1245620": "C:\\g\\eldenring.exe"
+  },
+  "managedExes": [
+    "eldenring.exe",
+    "cs2.exe"
+  ],
+  "showIoColumn": true,
+  "showWindowedColumn": true,
+  "betaSourcesEnabled": true,
+  "theme": "dark"
+}"#

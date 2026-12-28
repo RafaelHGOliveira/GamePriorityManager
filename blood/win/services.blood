@@ -1,0 +1,48 @@
+/// What the app asks Windows for, as services a test can replace. The Win32 calls behind them
+/// (`Key`, `launch`) are tested against the real system.
+namespace gpm.win
+
+/// The registry. `sub` is relative to `k`; see `Key` for what missing keys and values read as.
+pub service Registry {
+    fn subkeys(k: Key, sub: str) -> Vec<str> fails { RegError }
+    fn value_names(k: Key, sub: str) -> Vec<str> fails { RegError }
+    fn get_dword(k: Key, sub: str, name: str) -> Option<u32> fails { RegError }
+    fn get_str(k: Key, sub: str, name: str) -> Option<str> fails { RegError }
+    fn set_dword(k: Key, sub: str, name: str, value: u32) fails { RegError }
+    fn set_str(k: Key, sub: str, name: str, value: str) fails { RegError }
+    fn delete_value(k: Key, sub: str, name: str) fails { RegError }
+    fn delete_if_empty(k: Key, sub: str) fails { RegError }
+}
+
+pub layer Registry.Live: Registry needs { Advapi } {
+    fn subkeys(k: Key, sub: str) -> Vec<str> fails { RegError } { k.subkeys(sub)? }
+    fn value_names(k: Key, sub: str) -> Vec<str> fails { RegError } { k.value_names(sub)? }
+    fn get_dword(k: Key, sub: str, name: str) -> Option<u32> fails { RegError } { k.get_dword(sub, name)? }
+    fn get_str(k: Key, sub: str, name: str) -> Option<str> fails { RegError } { k.get_str(sub, name)? }
+    fn set_dword(k: Key, sub: str, name: str, value: u32) fails { RegError } { k.set_dword(sub, name, value)? }
+    fn set_str(k: Key, sub: str, name: str, value: str) fails { RegError } { k.set_str(sub, name, value)? }
+    fn delete_value(k: Key, sub: str, name: str) fails { RegError } { k.delete_value(sub, name)? }
+    fn delete_if_empty(k: Key, sub: str) fails { RegError } { k.delete_if_empty(sub)? }
+}
+
+/// The Elevated Worker: this same exe with `--apply <ops file>`, run as administrator.
+pub service ElevatedWorker {
+    /// Waits for the worker and returns its exit code; `.None` when the user declined UAC.
+    fn run(ops_file: str) -> Option<u32> fails { LaunchError }
+}
+
+pub layer ElevatedWorker.Live: ElevatedWorker needs { Shell } {
+    fn run(ops_file: str) -> Option<u32> fails { LaunchError } {
+        match launch(.RunAs, own_path(), "--apply \"$ops_file\"")? {
+            .Some(p) => .Some(p.wait())
+            .None => .None
+        }
+    }
+}
+
+/// The dialog that asks for an exe. Its Win32 layer comes with the first screen that opens it:
+/// `ui.desktop` has one, but its C code does not link on Windows in Blood 0.0.26.
+pub service ExePicker {
+    /// Opens in `folder`; `.None` when the user cancels.
+    fn pick(folder: str) -> Option<str>
+}

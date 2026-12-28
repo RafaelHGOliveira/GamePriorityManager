@@ -1,0 +1,71 @@
+/// `games.json`: same place, names and values as v1.2.0, so users can move between the two.
+namespace gpm.library
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Config {
+    pub manual_games: Vec<Game> = []
+    /// The games of the last Store scan.
+    pub detected_games: Vec<Game> = []
+    /// `Game.choice_key` to the exe the user chose.
+    pub exe_choices: Map<str, str> = Map.new()
+    /// Lowercase exe names GPM has written overrides for.
+    pub managed_exes: Vec<str> = []
+    pub show_io_column: bool = false
+    pub show_windowed_column: bool = false
+    pub beta_sources_enabled: bool = false
+    /// `auto`, `dark` or `light`.
+    pub theme: str = "auto"
+}
+
+priv const PROBE: str = ".gpm-write-probe"
+priv const BOM: str = "\u{feff}"
+
+/// Next to the exe when that folder can be written (portable), otherwise under `%APPDATA%\GPM`.
+pub fn config_path(exe_path: str, appdata: str) -> str needs { std.sys.Fs } {
+    let dir = exe_path[0..exe_path.len() - file_name(exe_path).len()]
+    if is_writable(dir) { "${dir}games.json" } else { "$appdata\\GPM\\games.json" }
+}
+
+/// `dir` ends in a separator.
+priv fn is_writable(dir: str) -> bool needs { std.sys.Fs } {
+    let probe = "$dir$PROBE"
+    try {
+        std.sys.write_text(probe, "")?
+        std.sys.Fs.remove(probe)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Defaults when the file is missing or corrupt: a bad file must not lock the user out.
+pub fn Config.load(path: str) -> Config needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return Config {} }
+    let text = std.text.from_utf8_lossy(std.sys.Fs.read(path)?)
+    let json = if text.starts_with(BOM) { text[BOM.len()..text.len()] } else { text[0..text.len()] }
+    try { std.json.decode<Config>(json)? } catch { std.json.Bad { .. } => Config {} }
+}
+
+pub fn Config.save(c: Config, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = path[0..path.len() - file_name(path).len()].clone()
+    std.sys.Fs.make_dir_all(dir)?
+    let out = std.bytes.Bytes.new()
+    std.json.encode_pretty_into(c, std.json.PrettyOptions {}, mut out)
+    std.sys.Fs.write_atomic(path, out.view_of())?
+}
+
+/// The Manual Games. The exe a user chose wins over the stored one while its file exists.
+pub fn Config.listed(c: Config) -> Vec<Game> needs { std.sys.Fs } {
+    let out: Vec<Game> = []
+    for g in c.manual_games {
+        let game = g.clone()
+        if c.exe_choices.lookup(g.choice_key()) is .Some(chosen) {
+            if std.sys.Fs.exists(chosen) ?? false {
+                game.exe_path = .Some(chosen.clone())
+                game.needs_exe_confirmation = false
+                game.exe_candidates = []
+            }
+        }
+        out.push(move game)
+    }
+    out
+}

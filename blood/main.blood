@@ -1,0 +1,36 @@
+/// `gpm.exe`.
+namespace gpm
+
+extern service Dialogs {
+    fn message_box(owner: u64, @ptr text: [u16], @ptr title: [u16], kind: u32) -> i32 = "MessageBoxW"
+}
+
+const MB_ICONERROR: u32 = 0x10
+const WAIT_MS: u64 = 1000
+
+/// There is no console to print to, so what stops GPM from opening is said in a dialog.
+fn tell(text: str) needs { Dialogs } {
+    let wide = std.sys.utf8_to_utf16_nul(text)
+    let title = std.sys.utf8_to_utf16_nul(gpm.app.TITLE)
+    let _ = Dialogs.message_box(0, wide.view_of(), title.view_of(), MB_ICONERROR)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        provide { ui.WindowHost, gpm.win.Shell, Dialogs } {
+            let sh = ui.Window.open(gpm.app.WIDTH, gpm.app.HEIGHT, gpm.app.TITLE, .Dark, .Standard {})
+            if !sh.is_open() {
+                tell("GPM could not open its window. It needs Direct3D 12: update Windows and the graphics driver, then try again.")
+                return 2
+            }
+            let s = gpm.app.State.open(gpm.win.own_path(), std.sys.Env.var("APPDATA") ?? "")
+            let w = ui.Scene.open<gpm.app.Msg>(4096, gpm.app.WIDTH, gpm.app.HEIGHT)
+            sh.run_with(mut w, mut s, WAIT_MS, gpm.app.draw) { mut st, move msg, move cmds =>
+                gpm.app.on(mut st, move msg)
+                move cmds
+            }
+            sh.close()
+            0
+        }
+    }
+}
