@@ -63,3 +63,71 @@ test "the larp.exe that Vodka Continued keeps in its cache is not LarpMoreBetter
         assert found(known, "C:\\l\\larp-launcher.exe") == "GTA VI (LarpMoreBetter)|C:\\l|C:\\l\\larp.exe"
     }
 }
+
+test "every Known Program with a single exe is found by it" {
+    provide { std.sys.MemFs } {
+        for (kind, name, exe) in [
+            ("Port", "Ocarina of Time (Ship of Harkinian)", "soh.exe"), ("Port", "Majora's Mask (2 Ship 2 Harkinian)", "2ship.exe")
+            ("Port", "Majora's Mask (Zelda 64: Recompiled)", "Zelda64Recompiled.exe"), ("Port", "Mario Kart 64 (SpaghettiKart)", "Spaghettify.exe")
+            ("Port", "Twilight Princess (Dusklight)", "dusklight.exe"), ("Port", "Sonic Unleashed (Unleashed Recompiled)", "UnleashedRecomp.exe")
+            ("Port", "GTA VI (Darner)", "darner.exe")
+            ("Emulator", "shadPS4", "shadPS4.exe"), ("Emulator", "RPCS3", "rpcs3.exe"), ("Emulator", "PCSX2", "pcsx2-qt.exe")
+            ("Emulator", "DuckStation", "duckstation-qt-x64-ReleaseLTCG.exe"), ("Emulator", "PPSSPP", "PPSSPPWindows64.exe"), ("Emulator", "Cemu", "Cemu.exe")
+            ("Emulator", "Ryujinx", "Ryujinx.exe"), ("Emulator", "xemu", "xemu.exe"), ("Emulator", "Xenia", "xenia.exe"), ("Emulator", "RetroArch", "retroarch.exe")
+        ] {
+            let folder = "D:\\${name.replace(":", "")}"
+            put("$folder\\$exe")?
+            let .Some(g) = gpm.programs.identify(gpm.programs.known_programs(), "$folder\\$exe") else { assert false; return }
+            assert g.name == name && g.store.name() == kind && g.install_dir == .Some(folder.clone()) && g.exe_path == .Some("$folder\\$exe")
+        }
+    }
+}
+
+test "a Known Program with several exes is found from each of them, on the one that runs the game" {
+    provide { std.sys.MemFs } {
+        for file in [
+            "C:\\new\\larp-launcher.exe", "C:\\new\\larp.exe", "C:\\new\\bin\\larp.exe", "C:\\old\\larp-launcher.exe", "C:\\old\\bin\\larp.exe"
+            // A folder that happens to be called `bin`.
+            "C:\\bin\\larp-launcher.exe", "C:\\bin\\larp.exe"
+            "C:\\d\\darner.exe", "C:\\d\\native\\darner.exe"
+            "C:\\s\\Bloodborne.exe", "C:\\s\\Play Bloodborne.exe", "C:\\s\\bin\\bb-probe.exe", "C:\\s\\bin\\bb-probe-seamless.exe"
+            "C:\\l\\Bloodborne.exe", "C:\\l\\Bloodborne Launcher.exe", "C:\\l\\Lantern Engine.exe", "C:\\l\\engine\\out\\bb-probe.exe"
+        ] { put(file)? }
+        let known = gpm.programs.known_programs()
+        for (path, program) in [
+            ("C:\\new\\larp-launcher.exe", "GTA VI (LarpMoreBetter)|C:\\new|C:\\new\\larp.exe")
+            ("C:\\new\\larp.exe", "GTA VI (LarpMoreBetter)|C:\\new|C:\\new\\larp.exe")
+            // What an update left behind.
+            ("C:\\new\\bin\\larp.exe", "GTA VI (LarpMoreBetter)|C:\\new|C:\\new\\larp.exe")
+            ("C:\\old\\larp-launcher.exe", "GTA VI (LarpMoreBetter)|C:\\old|C:\\old\\bin\\larp.exe")
+            ("C:\\old\\bin\\larp.exe", "GTA VI (LarpMoreBetter)|C:\\old|C:\\old\\bin\\larp.exe")
+            ("C:\\bin\\larp.exe", "GTA VI (LarpMoreBetter)|C:\\bin|C:\\bin\\larp.exe")
+            ("C:\\d\\darner.exe", "GTA VI (Darner)|C:\\d|C:\\d\\darner.exe"), ("C:\\d\\native\\darner.exe", "GTA VI (Darner)|C:\\d|C:\\d\\darner.exe")
+            ("C:\\s\\Bloodborne.exe", "Bloodborne (Supermedo)|C:\\s|C:\\s\\bin\\bb-probe.exe")
+            ("C:\\s\\Play Bloodborne.exe", "Bloodborne (Supermedo)|C:\\s|C:\\s\\bin\\bb-probe.exe")
+            ("C:\\s\\bin\\bb-probe.exe", "Bloodborne (Supermedo)|C:\\s|C:\\s\\bin\\bb-probe.exe")
+            // Its co-op runs in another exe, which the row would not reach.
+            ("C:\\s\\bin\\bb-probe-seamless.exe", "nothing")
+            ("C:\\l\\Bloodborne.exe", "Bloodborne (Lantern Engine)|C:\\l|C:\\l\\engine\\out\\bb-probe.exe")
+            ("C:\\l\\Bloodborne Launcher.exe", "Bloodborne (Lantern Engine)|C:\\l|C:\\l\\engine\\out\\bb-probe.exe")
+            ("C:\\l\\Lantern Engine.exe", "Bloodborne (Lantern Engine)|C:\\l|C:\\l\\engine\\out\\bb-probe.exe")
+            ("C:\\l\\engine\\out\\bb-probe.exe", "Bloodborne (Lantern Engine)|C:\\l|C:\\l\\engine\\out\\bb-probe.exe")
+        ] { assert found(known, path) == program }
+    }
+}
+
+test "an exe name that other programs use counts only with the files of the Known Program" {
+    provide { std.sys.MemFs } {
+        for file in [
+            "C:\\kde\\bin\\Dolphin.exe", "C:\\wii\\Dolphin.exe", "C:\\wii\\Sys\\codehandler.bin"
+            "C:\\space\\Starship.exe", "C:\\fox\\Starship.exe", "C:\\fox\\starship.o2r"
+            "C:\\bb\\bin\\bb-probe.exe", "C:\\bb2\\engine\\out\\bb-probe.exe"
+        ] { put(file)? }
+        let known = gpm.programs.known_programs()
+        for (path, program) in [
+            ("C:\\kde\\bin\\Dolphin.exe", "nothing"), ("C:\\wii\\Dolphin.exe", "Dolphin|C:\\wii|C:\\wii\\Dolphin.exe")
+            ("C:\\space\\Starship.exe", "nothing"), ("C:\\fox\\Starship.exe", "Star Fox 64 (Starship)|C:\\fox|C:\\fox\\Starship.exe")
+            ("C:\\bb\\bin\\bb-probe.exe", "nothing"), ("C:\\bb2\\engine\\out\\bb-probe.exe", "nothing")
+        ] { assert found(known, path) == program }
+    }
+}

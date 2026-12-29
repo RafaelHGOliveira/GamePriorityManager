@@ -8,7 +8,7 @@ pub struct Resolved {
     pub programs: Vec<Game> = []
     /// `detected` or `programs` is not what `games.json` has.
     pub is_new: bool = false
-    /// The detected games, the Manual Games, then the Ports, with the exes the user chose.
+    /// The detected games, the Manual Games, then the Ports and Emulators, with the exes the user chose.
     pub games: Vec<Game> = []
 }
 
@@ -50,7 +50,7 @@ pub fn resolve(c: Config, scanned: Option<Vec<Game>>) -> Resolved needs { std.sy
     out
 }
 
-/// The Ports in `c` stay whether or not the scan found them again: a Trace can go before its Port.
+/// The Ports and Emulators in `c` stay whether or not the scan found them again: a Trace can go before its Port.
 priv fn Resolved.add_programs(mut out: Resolved, c: Config, scanned: Option<Vec<Game>>) needs { std.sys.Fs } {
     let known = c.found_programs.clone() ?? []
     if scanned is .Some(s) {
@@ -63,8 +63,19 @@ priv fn Resolved.add_programs(mut out: Resolved, c: Config, scanned: Option<Vec<
         if is_there || scanned.is_none() { out.programs.push(g.clone()) }
         if !is_there { continue }
         let game = chosen ?? g.clone()
+        // The Store's row can be on another exe of the folder.
+        if game.store == .Emulator && is_in_store_game(out.detected, game.exe_path) { continue }
         if !has_exe(out.games, game.exe_path) { out.games.push(move game) }
     }
+}
+
+/// Whether this exe is in the install folder of a Store game, or below it.
+priv fn is_in_store_game(detected: Vec<Game>, exe_path: Option<str>) -> bool {
+    let .Some(exe) = exe_path else { return false }
+    for g in detected {
+        if g.install_dir is .Some(folder) && !folder.is_empty() && path_key(exe).starts_with(path_key(join_path(folder, ""))) { return true }
+    }
+    false
 }
 
 /// A Manual Game has the exe the user added it with, so there is nothing to verify.

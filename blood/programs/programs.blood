@@ -1,4 +1,4 @@
-/// Finds the Ports, which no Store installs: from the Traces to the Known Programs.
+/// Finds the Ports and Emulators, which no Store installs: from the Traces to the Known Programs.
 namespace gpm.programs
 
 /// The same one can come more than once, from different Traces. A source that fails gives none, and
@@ -18,21 +18,25 @@ pub fn identify(known: Vec<KnownProgram>, path: str) -> Option<gpm.library.Game>
     let trace = path.replace("/", "\\")
     for k in known {
         // By name first: most Traces end here, without a look at the disk.
-        let .Some(folder) = k.folder_of(trace) else { continue }
-        if !gpm.library.is_file(trace) { return .None }
-        let exe = "$folder${k.exe}"
-        if gpm.library.is_file(exe) && has_all(folder, k.beside) {
-            return .Some(gpm.library.Game { name: k.name.clone(), store: k.kind, install_dir: .Some(gpm.library.without_last_separator(folder)), exe_path: .Some(move exe) })
+        for folder in k.folders_of(trace) {
+            if !gpm.library.is_file(trace) { return .None }
+            let exe = "$folder${k.exe}"
+            if gpm.library.is_file(exe) && has_all(folder, k.beside) {
+                return .Some(gpm.library.Game { name: k.name.clone(), store: k.kind, install_dir: .Some(gpm.library.without_last_separator(folder)), exe_path: .Some(move exe) })
+            }
         }
     }
     .None
 }
 
-/// The folder of the program, with its last separator, when `path` is one of its exes.
-priv fn KnownProgram.folder_of(k: KnownProgram, path: str) -> Option<str> {
-    if folder_before(path, k.exe) is .Some(folder) { return .Some(folder.clone()) }
-    for launcher in k.launchers { if folder_before(path, launcher) is .Some(folder) { return .Some(folder.clone()) } }
-    .None
+/// The folders the program can be in, with their last separator, when `path` is one of its exes. More
+/// than one when a launcher has the name of the game exe: `native\darner.exe` can be either. The one
+/// of the launcher is first.
+priv fn KnownProgram.folders_of(k: KnownProgram, path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for launcher in k.launchers { if folder_before(path, launcher) is .Some(folder) { out.push(folder.clone()) } }
+    if folder_before(path, k.exe) is .Some(folder) { out.push(folder.clone()) }
+    out
 }
 
 /// What comes before `file` in `path`; `.None` when `path` does not end in it.

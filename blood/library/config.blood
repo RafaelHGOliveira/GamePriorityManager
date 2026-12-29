@@ -7,7 +7,7 @@ pub struct Config {
     pub manual_games: Vec<Game> = []
     /// The games of the last Store scan.
     pub detected_games: Vec<Game> = []
-    /// The Ports found so far. Without the field nobody has looked for them yet.
+    /// The Ports and Emulators found so far. Without the field nobody has looked for them yet.
     @std.Json(omit_empty)
     pub found_programs: Option<Vec<Game>> = .None
     /// `Game.choice_key` to the exe the user chose.

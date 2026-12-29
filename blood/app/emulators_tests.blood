@@ -1,0 +1,82 @@
+/// Emulators through the running app, and the Ports that share an exe name.
+namespace gpm.app.app_tests
+
+const RPCS3_ROW: str = "RPCS3/Emulator/rpcs3.exe"
+const EMULATOR_NOTE: str = "The priority reaches every game this Emulator runs: Windows has no separate one for each game."
+
+test "an Emulator has one row, whose note is under the mouse and in what a screen reader says" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        for folder in ["C:\\GPM", "C:\\Temp"] { std.sys.Fs.make_dir_all(folder)? }
+        put_file("D:\\ps3\\rpcs3.exe")?
+        put_larp(LARP)?
+        recognise("ps3", "D:\\ps3\\rpcs3.exe")?
+        recognise("larp", "$LARP\\larp.exe")?
+        set_gpu_value("D:\\ps3\\rpcs3.exe", "GpuPreference=2;")?
+        for theme in ["dark", "light"] {
+            gpm.library.Config { theme: theme.clone() }.save(FILE)?
+            let r = open()
+            assert r.rows() == [LARP_ROW, RPCS3_ROW] && r.status() == ""
+            // Edited like any game, and nothing about it is unsure.
+            assert r.cpu(1) == .Some("Default") && r.text(gpm.app.choice_button(1, .Gpu)) == .Some("High performance") && !r.has_verify(1)
+            assert has_mark(r, 1, "emulator") && !has_mark(r, 0, "emulator")
+            assert r.scene.a11y.speak(cell(1, "exe").child("emulator")).contains(EMULATOR_NOTE)
+            assert r.hint_over(1, "emulator") == .Some(EMULATOR_NOTE)
+            // The next start takes it from `games.json`.
+            assert open().rows() == r.rows()
+        }
+        // v2.0.0 would take the file for corrupt with an Emulator in the other two lists (ADR 0006).
+        let saved = config()?
+        assert saved.detected_games.is_empty() && saved.manual_games.is_empty() && (saved.found_programs ?? []).len() == 2
+    }
+}
+
+test "an Emulator that a Store installed is listed once, as the Store's, whatever exe that row has" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_steam()?
+        install("1118310", "RetroArch")?
+        let folder = "C:\\Steam\\steamapps\\common\\RetroArch"
+        put_file("$folder\\retroarch.exe")?
+        recognise("retro", "$folder\\retroarch.exe")?
+        // Another copy, which Steam knows nothing about.
+        put_file("D:\\RetroArch\\retroarch.exe")?
+        recognise("own", "D:\\RetroArch\\retroarch.exe")?
+        let r = open()
+        assert r.rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/", "RetroArch/Steam/retroarch.exe", "RetroArch/Emulator/retroarch.exe"]
+        // Now GPM takes the larger exe for the Steam game.
+        std.sys.write_text("$folder\\tool.exe", "larger")?
+        r.rescan()
+        let with_tool = ["CS2/Steam/cs2.exe", "Hades/Steam/", "RetroArch/Steam/tool.exe", "RetroArch/Emulator/retroarch.exe"]
+        assert r.rows() == with_tool && open().rows() == with_tool
+        assert r.state.rows[3].game.exe_path == .Some("D:\\RetroArch\\retroarch.exe")
+    }
+}
+
+test "neither a Port Manifest nor a chosen exe turns an Emulator into a Port" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        std.sys.Fs.make_dir_all("C:\\GPM")?
+        put_file("D:\\ps3\\rpcs3.exe")?
+        put_file("D:\\ps3\\rpcs3-new.exe")?
+        std.sys.write_text("D:\\ps3\\recomplauncher.json", r#"{"format":1,"name":"Some Port","start":{"program":["rpcs3.exe"]}}"#)?
+        recognise("ps3", "D:\\ps3\\rpcs3.exe")?
+        let r = open()
+        assert r.rows() == [RPCS3_ROW]
+        gpm.library.Config.update(FILE) { mut c => c.choose_exe(r.state.rows[0].game, "D:\\ps3\\rpcs3-new.exe") }?
+        let again = open()
+        for _ in 0..2 {
+            assert again.rows() == ["RPCS3/Emulator/rpcs3-new.exe"] && has_mark(again, 0, "emulator")
+            again.rescan()
+        }
+    }
+}
+
+test "the two Bloodborne Ports are told apart, and are Linked Rows" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        std.sys.Fs.make_dir_all("C:\\GPM")?
+        for file in ["C:\\s\\Bloodborne.exe", "C:\\s\\bin\\bb-probe.exe", "D:\\l\\Bloodborne.exe", "D:\\l\\Lantern Engine.exe", "D:\\l\\engine\\out\\bb-probe.exe"] { put_file(file)? }
+        recognise("one", "C:\\s\\Bloodborne.exe")?
+        recognise("two", "D:\\l\\Bloodborne.exe")?
+        let r = open()
+        assert r.rows() == ["Bloodborne (Lantern Engine)/Port/bb-probe.exe", "Bloodborne (Supermedo)/Port/bb-probe.exe"]
+        assert has_mark(r, 0, "linked") && has_mark(r, 1, "linked")
+    }
+}
