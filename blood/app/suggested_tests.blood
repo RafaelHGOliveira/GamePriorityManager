@@ -136,9 +136,14 @@ test "shortcuts and Graphics Preferences offer nothing" {
         std.sys.Fs.make_dir_all("C:\\GPM")?
         put_file("D:\\tool\\tool.exe")?
         set_gpu_value("D:\\tool\\tool.exe", "GpuPreference=2;")?
-        put_file("C:\\Users\\me\\Desktop\\tool.lnk")?
+        put_file("D:\\other\\other.exe")?
+        // It is read: the Port that another one leads to is found.
+        put_darner("D:\\darner")?
+        gpm.programs.shortcuts_tests.set_folders()?
+        put_link(DESKTOP, "other.lnk", "D:\\other\\other.exe")?
+        put_link(DESKTOP, "GTA.lnk", "D:\\darner\\play.cmd")?
         let r = open()
-        assert r.suggestions().is_empty() && r.rows().is_empty()
+        assert r.suggestions().is_empty() && r.rows() == [DARNER_ROW]
     }
 }
 
