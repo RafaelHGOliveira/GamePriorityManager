@@ -39,6 +39,8 @@ pub enum Msg {
     /// Asks for the exe of a new Manual Game.
     Add
     Remove(u64)
+    /// Asks which exe the game in this row runs.
+    Verify(u64)
 }
 
 pub struct Row {
@@ -80,6 +82,8 @@ pub struct State {
     /// The file dialog is open, or about to: `wanted_pick` is the folder for one not opened yet.
     picking: bool = false
     wanted_pick: Option<str> = .None
+    /// The game to verify; `.None` when the dialog is to add a Manual Game. Not its row, which can move.
+    pick_for: Option<gpm.library.Game> = .None
     /// A Manual Game to remove, which `take_job` does because it touches `games.json`.
     wanted_removal: Option<gpm.library.Game> = .None
     /// Something changed that no message to the window caused, so nobody asked for a frame.
@@ -149,6 +153,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Rescan => if !s.loading { s.load(true) }
         .Add => s.ask_manual()
         .Remove(row) => s.wanted_removal = .Some(s.rows[row].game.clone())
+        .Verify(row) => s.ask_exe(row)
     }
 }
 
@@ -286,12 +291,15 @@ priv fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
             // `ui` wraps text that does not fit; one line of height and a clip keep rows equal.
             v.col("name", ui.Box { h: .Fixed(LINE_H), style: cell }) { mut v => v.text("text", row.game.name, name) }
             v.col("store", ui.Box { w: .Fixed(STORE_W) }) { mut v => ui.kit.badge(mut v, "text", row.game.store.name(), .Neutral, .Dark) }
-            // The button to remove it takes its place from this column, so a long name cannot push it out.
+            // The buttons take their place from this column, so a long name cannot push them out.
             let is_manual = row.game.store == .Manual
-            v.row("exe", ui.Box { w: .Fixed(if is_manual { EXE_W - REMOVE_W } else { EXE_W }), h: .Fixed(LINE_H), gap: 4.0, align: .Center, style: cell }) { mut v =>
+            let is_unsure = row.game.needs_exe_confirmation
+            let buttons_w = (if is_manual { REMOVE_W } else { 0.0 }) + (if is_unsure { VERIFY_W } else { 0.0 })
+            v.row("exe", ui.Box { w: .Fixed(EXE_W - buttons_w), h: .Fixed(LINE_H), gap: 4.0, align: .Center, style: cell }) { mut v =>
                 v.text("text", row.game.exe_name() ?? "", muted)
                 for mark in s.marks(i) { draw_mark(i, mark, mut v) }
             }
+            if is_unsure { draw_verify(i, mut v) }
             if is_manual { draw_remove(i, mut v) }
             v.col("cpu", ui.Box { w: .Fixed(CPU_W), h: .Fixed(BUTTON_H) }) { mut v =>
                 if row.edit is .Some(_) { draw_choice(s, i, mut v) }

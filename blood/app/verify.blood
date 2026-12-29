@@ -1,0 +1,36 @@
+/// Verify exe: GPM is not sure which exe a game runs, so the user picks it. The dialog is the one
+/// that adds a Manual Game, opened in the game's folder.
+namespace gpm.app
+
+fn State.ask_exe(mut s: State, row: u64) {
+    if s.picking { return }
+    s.picking = true
+    s.pick_for = .Some(s.rows[row].game.clone())
+    s.wanted_pick = .Some(s.rows[row].game.install_dir.clone() ?? "")
+}
+
+fn State.choose_exe(mut s: State, g: gpm.library.Game, exe: str) needs { std.sys.Fs } {
+    try {
+        let config = gpm.library.Config.load(s.config_path)?
+        config.choose_exe(g, exe)
+        config.save(s.config_path)?
+        s.load(false)
+    } catch { std.sys.IoError { path, kind } => s.status = "Could not save the exe: $path: $kind" }
+}
+
+/// The button and the gap after it.
+priv const VERIFY_W: f32 = 78.0
+priv const VERIFY_GAP: f32 = 8.0
+
+pub fn verify_button(i: u64) -> ui.Id { row_id(i).child("line").child("verify") }
+
+/// Next to the exe cell and not in it, so a long filename cannot push it out.
+priv fn draw_verify(i: u64, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let button = v.style(ui.Style {
+        bg: .Some(t.bg), hover_bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), pressed_border: .Some(t.text), radius: 4.0
+        font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), pad: ui.Insets.xy(4.0, 4.0)
+    })
+    v.button_box("verify", "Verify exe", .Fixed(VERIFY_W - VERIFY_GAP), .Fixed(REMOVE_W), button, .Verify(i))
+    v.spacer("verify_gap", .Fixed(VERIFY_GAP), .Hug)
+}

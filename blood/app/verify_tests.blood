@@ -1,0 +1,126 @@
+/// Verify exe through the running app. A test answers the dialog when it wants to.
+namespace gpm.app.app_tests
+
+const HADES: str = "C:\\Steam\\steamapps\\common\\Hades"
+
+/// Steam with CS2, whose exe is sure, and Hades, which has two exes and gets the larger one.
+fn install_unsure() needs { std.sys.Fs, gpm.win.Registry } fails { std.sys.IoError, gpm.win.RegError } {
+    install_steam()?
+    std.sys.Fs.make_dir_all("$HADES\\x64")?
+    std.sys.write_text("$HADES\\Editor.exe", "larger")?
+    std.sys.write_text("$HADES\\x64\\Hades.exe", "MZ")?
+}
+
+fn Running.has_verify(r: Running, i: u64) -> bool { r.text(gpm.app.verify_button(i)) == .Some("Verify exe") }
+
+test "an unsure pick asks to be verified, also from the cache, and a sure one does not" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_unsure()?
+        for _ in 0..2 {
+            let r = open()
+            assert r.rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/editor.exe"]
+            assert !r.has_verify(0) && r.has_verify(1)
+            // A guess can be used all the same.
+            assert r.cpu(1) == .Some("Default")
+        }
+    }
+}
+
+test "the exe picked for a game wins from then on, also after a restart and a rescan" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_unsure()?
+        let r = open()
+        r.choose(0, 5)
+        r.click(gpm.app.verify_button(1))
+        assert r.state.wanted_pick == .Some(HADES)
+        r.answer(.Some("$HADES\\x64\\Hades.exe"))
+        r.finish_load()
+        assert r.rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/hades.exe"] && !r.has_verify(1)
+        // It loads, which drops pending edits. No Manual Game is added.
+        assert r.count() == "0 pending" && config()?.manual_games.is_empty()
+        assert config()?.exe_choices.lookup("Steam:1145360") == .Some("$HADES\\x64\\Hades.exe")
+        let again = open()
+        assert again.rows() == r.rows() && !again.has_verify(1)
+        again.click(rescan_button())
+        again.finish_load()
+        assert again.rows() == r.rows() && !again.has_verify(1)
+        // Until its file is gone.
+        std.sys.Fs.remove("$HADES\\x64\\Hades.exe")?
+        std.sys.write_text("$HADES\\Tool.exe", "MZ")?
+        again.click(rescan_button())
+        again.finish_load()
+        assert again.rows()[1] == "Hades/Steam/editor.exe" && again.has_verify(1)
+    }
+}
+
+test "cancelling Verify exe changes nothing, and the next Add is an Add" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_unsure()?
+        let r = open()
+        r.choose(0, 5)
+        let before = std.sys.Fs.read_text(FILE)?
+        r.click(gpm.app.verify_button(1))
+        // One dialog at a time.
+        r.click(add_button())
+        r.answer(.None)
+        assert r.state.take_pick() is .None && r.state.take_job() is .None
+        assert r.count() == "1 pending" && r.has_verify(1) && r.status() == "" && std.sys.Fs.read_text(FILE)? == before
+        r.click(add_button())
+        assert r.state.wanted_pick == .Some("")
+        r.answer(.Some("C:\\b.exe"))
+        r.finish_load()
+        assert manual_exes()? == ["C:\\b.exe"] && config()?.exe_choices.len() == 0
+    }
+}
+
+test "the pick is for the game that asked, even if the rows moved meanwhile" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_unsure()?
+        let r = open()
+        r.click(gpm.app.verify_button(1))
+        install("5", "Aces")?
+        r.click(rescan_button())
+        // Not `finish_load`: the dialog is still open.
+        while r.state.take_job() is .Some(job) { r.end(job) }
+        assert r.rows().len() == 3
+        r.answer(.Some("$HADES\\x64\\Hades.exe"))
+        r.finish_load()
+        assert r.rows() == ["Aces/Steam/", "CS2/Steam/cs2.exe", "Hades/Steam/hades.exe"]
+        // Without any exe there is nothing to edit, but it can still be chosen.
+        assert r.has_verify(0) && r.cpu(0) == .None
+    }
+}
+
+test "a choice that cannot be saved is explained" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_unsure()?
+        let r = open()
+        std.sys.Fs.remove(FILE)?
+        std.sys.Fs.make_dir_all(FILE)?
+        r.click(gpm.app.verify_button(1))
+        r.answer(.Some("$HADES\\x64\\Hades.exe"))
+        assert r.status().starts_with("Could not save the exe: C:\\GPM\\games.json: ") && r.state.take_job() is .None
+        assert r.has_verify(1)
+    }
+}
+
+test "Verify exe works by keyboard, and stays whole next to a long exe name and the remove button" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        std.sys.Fs.make_dir_all("C:\\g\\m")?
+        std.sys.write_text("C:\\g\\m\\a very long name for an exe that does not fit.exe", "larger")?
+        std.sys.write_text("C:\\g\\m\\b.exe", "MZ")?
+        let r = start_with([manual("m", .None)])?
+        assert r.has_verify(0)
+        let .Some(verify) = r.scene.rect_of(gpm.app.verify_button(0)) else { assert false; return }
+        let .Some(remove) = r.scene.rect_of(gpm.app.remove_button(0)) else { assert false; return }
+        let .Some(cpu) = r.scene.rect_of(gpm.app.cpu_button(0)) else { assert false; return }
+        assert verify.w >= 60.0 && verify.x + verify.w + 6.0 <= remove.x && remove.x + remove.w <= cpu.x
+        for _ in 0..4 { r.press(.Tab) }
+        assert r.scene.focused() == gpm.app.verify_button(0)
+        r.press(.Enter)
+        assert r.state.wanted_pick == .Some("C:\\g\\m")
+        r.answer(.Some("C:\\g\\m\\b.exe"))
+        r.finish_load()
+        assert r.rows() == ["m/Manual/b.exe"] && !r.has_verify(0)
+    }
+}
