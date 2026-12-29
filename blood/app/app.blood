@@ -39,6 +39,8 @@ pub enum Msg {
     /// Asks for the exe of a new Manual Game.
     Add
     Remove(u64)
+    /// Asks which exe the game in this row runs.
+    Verify(u64)
     OpenSettings
     CloseSettings
     /// All of them, with the one that changes.
@@ -97,6 +99,8 @@ pub struct State {
     /// The file dialog is open, or about to: `wanted_pick` is the folder for one not opened yet.
     picking: bool = false
     wanted_pick: Option<str> = .None
+    /// The game to verify; `.None` when the dialog is to add a Manual Game. Not its row, which can move.
+    pick_for: Option<gpm.library.Game> = .None
     /// A Manual Game to remove, which `take_job` does because it touches `games.json`.
     wanted_removal: Option<gpm.library.Game> = .None
     /// Something changed that no message to the window caused, so nobody asked for a frame.
@@ -131,6 +135,7 @@ priv fn State.chosen(s: State, i: u64, column: Column) -> Option<u64> {
             for k in 0..CPU_CHOICES.len() { if CPU_CHOICES[k] == s.changes.overrides[e].cpu { return .Some(k) } }
             .None
         }
+        .Io => io_chosen(s.changes.overrides[e])
         .Gpu => s.gpu_chosen(i)
         .Windowed => s.windowed_chosen(i)
     }
@@ -141,6 +146,7 @@ priv fn State.chosen_label(s: State, i: u64, column: Column) -> str {
     let .Some(k) = s.chosen(i, column) else { return "" }
     match column {
         .Cpu => CPU_LABELS[k].clone()
+        .Io => IO_LABELS[k].clone()
         .Gpu => GPU_LABELS[k].clone()
         .Windowed => WINDOWED_LABELS[k].clone()
     }
@@ -155,6 +161,7 @@ pub fn choice_button(i: u64, column: Column) -> ui.Id {
     let line = row_id(i).child("line")
     let cell = match column {
         .Cpu => line.child("cpu")
+        .Io => line.child("io")
         .Gpu => line.child("gpu")
         .Windowed => line.child("windowed")
     }
@@ -177,6 +184,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let .Some(m) = s.menu else { return }
             let last = match m.column {
                 .Cpu => CPU_LABELS.len() - 1
+                .Io => IO_LABELS.len() - 1
                 .Gpu => GPU_LABELS.len() - 1
                 .Windowed => WINDOWED_LABELS.len() - 1
             }
@@ -189,6 +197,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.rows[m.row].edit is .Some(e) {
                 match m.column {
                     .Cpu => s.changes.overrides[e].cpu = CPU_CHOICES[option]
+                    .Io => s.changes.overrides[e].io = IO_CHOICES[option]
                     .Gpu => s.pick_gpu(m.row, option)
                     .Windowed => s.pick_windowed(m.row, option)
                 }
@@ -206,6 +215,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Rescan => if !s.loading { s.load(true) }
         .Add => s.ask_manual()
         .Remove(row) => s.wanted_removal = .Some(s.rows[row].game.clone())
+        .Verify(row) => s.ask_exe(row)
         .OpenSettings => s.open_settings(mut cmds)
         .CloseSettings => {
             s.settings_open = false
@@ -347,6 +357,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     v.text_box("store", "SOURCE", .Fixed(STORE_W), .Hug, head)
                     v.text_box("exe", "EXECUTABLE", .Fixed(EXE_W), .Hug, head)
                     v.text_box("cpu", "CPU", .Fixed(CPU_W), .Hug, head)
+                    if s.settings.io_column {
+                        v.spacer("io_gap", .Fixed(IO_GAP), .Hug)
+                        v.text_box("io", "I/O", .Fixed(IO_W), .Hug, head)
+                    }
                     draw_graphics_head(s, head, mut v)
                     v.spacer("dot", .Fixed(DOT_W), .Hug)
                 }
@@ -370,6 +384,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             let chosen = s.chosen(m.row, m.column)
             match m.column {
                 .Cpu => draw_menu(m, CPU_LABELS, chosen, p, mut v)
+                .Io => draw_menu(m, IO_LABELS, chosen, p, mut v)
                 .Gpu => draw_menu(m, GPU_LABELS, chosen, p, mut v)
                 .Windowed => draw_menu(m, WINDOWED_LABELS, chosen, p, mut v)
             }
@@ -407,16 +422,20 @@ priv fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
             // `ui` wraps text that does not fit; one line of height and a clip keep rows equal.
             v.col("name", ui.Box { h: .Fixed(LINE_H), style: cell }) { mut v => v.text("text", row.game.name, name) }
             v.col("store", ui.Box { w: .Fixed(STORE_W) }) { mut v => ui.kit.badge(mut v, "text", row.game.store.name(), .Neutral, p.kind) }
-            // The button to remove it takes its place from this column, so a long name cannot push it out.
+            // The buttons take their place from this column, so a long name cannot push them out.
             let is_manual = row.game.store == .Manual
-            v.row("exe", ui.Box { w: .Fixed(if is_manual { EXE_W - REMOVE_W } else { EXE_W }), h: .Fixed(LINE_H), gap: 4.0, align: .Center, style: cell }) { mut v =>
+            let is_unsure = row.game.needs_exe_confirmation
+            let buttons_w = (if is_manual { REMOVE_W } else { 0.0 }) + (if is_unsure { VERIFY_W } else { 0.0 })
+            v.row("exe", ui.Box { w: .Fixed(EXE_W - buttons_w), h: .Fixed(LINE_H), gap: 4.0, align: .Center, style: cell }) { mut v =>
                 v.text("text", row.game.exe_name() ?? "", muted)
                 for mark in s.marks(i) { draw_mark(i, mark, p, mut v) }
             }
+            if is_unsure { draw_verify(i, p, mut v) }
             if is_manual { draw_remove(i, p, mut v) }
             v.col("cpu", ui.Box { w: .Fixed(CPU_W), h: .Fixed(BUTTON_H) }) { mut v =>
                 if row.edit is .Some(_) { draw_choice(s, i, .Cpu, mut v) }
             }
+            if s.settings.io_column { draw_io(s, i, mut v) }
             draw_graphics(s, i, mut v)
             v.col("dot", ui.Box { w: .Fixed(DOT_W) }) { mut v =>
                 if s.is_pending(i) { v.text_box("text", "●", .Fill, .Hug, dot) }

@@ -298,3 +298,22 @@ test "with the Windowed column on, every column and its menu fit in the window" 
         assert item.x >= windowed.x && item.x + item.w <= windowed.x + windowed.w
     }
 }
+
+test "with the I/O and Windowed columns on, the I/O one is between CPU and GPU and a name still has room" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(["a"])?
+        r.toggle_io_column()
+        r.toggle_windowed_column()
+        let right: f32 = 0.0
+        let head = root().child("card").child("head")
+        for name in ["cpu", "io", "gpu", "windowed", "dot"] {
+            let .Some(at) = r.scene.rect_of(cell(0, name)) else { assert false; return }
+            let .Some(title) = r.scene.rect_of(head.child(name)) else { assert false; return }
+            assert at.x >= right && title.x == at.x
+            right = at.x + at.w
+        }
+        assert right <= gpm.app.WIDTH
+        let .Some(name) = r.scene.rect_of(cell(0, "name")) else { assert false; return }
+        assert name.w > 140.0
+    }
+}

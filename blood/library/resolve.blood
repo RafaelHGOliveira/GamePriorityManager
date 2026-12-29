@@ -41,9 +41,20 @@ pub fn resolve(c: Config, scanned: Option<Vec<Game>>) -> Resolved needs { std.sy
         out.detected.push(game.clone())
         out.games.push(move game)
     }
-    for g in c.manual_games { out.games.push(c.with_choice(g) ?? g.clone()) }
+    for g in c.manual_games { out.games.push(c.with_choice(g) ?? g.as_added()) }
     out
 }
+
+/// A Manual Game has the exe the user added it with, so there is nothing to verify.
+priv fn Game.as_added(g: Game) -> Game needs { std.sys.Fs } {
+    if g.exe_path.is_some() { return Game { needs_exe_confirmation: false, exe_candidates: [], ..g.clone() } }
+    let out = g.clone()
+    out.find_exe()
+    out
+}
+
+/// From now on `exe` is the one of this game, whatever GPM would pick.
+pub fn Config.choose_exe(mut c: Config, g: Game, exe: str) { c.exe_choices.insert(g.choice_key(), exe.clone()) }
 
 /// The game with the exe the user chose for it, while that file exists.
 priv fn Config.with_choice(c: Config, g: Game) -> Option<Game> needs { std.sys.Fs } {
@@ -52,17 +63,26 @@ priv fn Config.with_choice(c: Config, g: Game) -> Option<Game> needs { std.sys.F
     .Some(Game { exe_path: .Some(chosen.clone()), needs_exe_confirmation: false, exe_candidates: [], ..g.clone() })
 }
 
-/// Only the curated list so far; without it the exe stays unknown and is looked for on every load.
+/// For a game without an exe: the curated one, or what the heuristic picks in the install folder.
+/// One that stays without is looked for again on every load.
 priv fn Game.find_exe(mut g: Game) needs { std.sys.Fs } {
     g.needs_exe_confirmation = true
-    if g.store != .Steam { return }
-    let .Some(id) = g.store_id else { return }
+    g.exe_candidates = []
     let .Some(folder) = g.install_dir else { return }
-    let .Some(relative) = gpm.stores.known_steam_exe(id) else { return }
-    let exe = join_path(folder, relative)
-    if !is_there(exe) { return }
-    g.exe_path = .Some(move exe)
-    g.needs_exe_confirmation = false
+    if g.store == .Steam && g.store_id is .Some(id) && gpm.stores.known_steam_exe(id) is .Some(relative) {
+        let exe = join_path(folder, relative)
+        if is_there(exe) {
+            g.exe_path = .Some(move exe)
+            g.needs_exe_confirmation = false
+            return
+        }
+    }
+    let found = exes_below(folder)
+    let pick = pick_exe(found.files)
+    g.exe_path = pick.exe.clone()
+    // The right one may be in the part that could not be read.
+    g.needs_exe_confirmation = pick.unsure || found.partial
+    g.exe_candidates = pick.candidates.clone()
 }
 
 priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }

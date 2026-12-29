@@ -8,18 +8,21 @@ namespace gpm.app
 pub struct Settings {
     /// `auto`, `dark` or `light`.
     pub theme: str = "auto"
+    pub io_column: bool = false
     pub windowed_column: bool = false
 }
 
 fn Settings.of(c: gpm.library.Config) -> Settings {
     Settings {
         theme: c.theme.clone()
+        io_column: c.show_io_column
         windowed_column: c.show_windowed_column
     }
 }
 
 fn Settings.put(s: Settings, mut c: gpm.library.Config) {
     c.theme = s.theme.clone()
+    c.show_io_column = s.io_column
     c.show_windowed_column = s.windowed_column
 }
 
@@ -93,6 +96,7 @@ fn draw_settings(s: State, p: Palette, mut v: ui.View<Msg>) {
                         .Set(Settings { theme: THEMES[i].clone(), ..s.settings })
                     }
                 }
+                draw_check("io", "Show I/O column", s.settings.io_column, .Set(Settings { io_column: !s.settings.io_column, ..s.settings.clone() }), p, mut v)
                 draw_check("windowed", "Show windowed optimizations column", s.settings.windowed_column, .Set(Settings { windowed_column: !s.settings.windowed_column, ..s.settings.clone() }), p, mut v)
                 v.text_box("path", s.config_path, .Fill, .Hug, path)
             }
@@ -114,9 +118,10 @@ fn draw_check(key: str, label: str, checked: bool, move toggle: Msg, p: Palette,
         pad: ui.Insets { left: CHECK_SIDE + 8.0, top: 5.0, right: 8.0, bottom: 5.0 }
     })
     v.stack(key, ui.Box { h: .Fixed(CHECK_H) }) { mut v =>
+        let action_id = v.scope_id().child("action")
         let square = v.style(ui.Style {
             bg: .Some(if checked { p.pending } else { p.base.bg }), border_w: 1.0, border: .Some(if checked { p.pending } else { p.edge })
-            radius: 4.0, focus_for: v.scope_id().child("action")
+            radius: 4.0, focus_for: action_id
         })
         v.button_box("action", label, .Fill, .Fill, action, move toggle)
         v.describe_switch(checked)

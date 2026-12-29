@@ -1,0 +1,82 @@
+/// Which exe of an install folder is the game.
+namespace gpm.library.exes_tests
+
+fn file(path: str, size: u64) -> gpm.library.ExeFile { gpm.library.ExeFile { path: path.clone(), size } }
+
+test "one exe left without the excluded ones is a sure pick" {
+    let p = gpm.library.pick_exe([
+        file("C:\\g\\Game.exe", 50), file("C:\\g\\UnrealCrashHandler.exe", 5), file("C:\\g\\EasyAntiCheat_Setup.exe", 1)
+        file("C:\\g\\UEPrereqSetup_x64.exe", 1), file("C:\\g\\dxsetup.exe", 1)
+    ])
+    assert p == gpm.library.ExePick { exe: .Some("C:\\g\\Game.exe"), unsure: false, candidates: [] }
+}
+
+test "none of the eight words is ever picked, whatever the size and case" {
+    for junk in ["GameCrashHandler64", "Setup", "UEPrereq_x64", "EasyAntiCheat", "vconsole2", "vc_redist.x64", "DXSETUP", "unins000"] {
+        let p = gpm.library.pick_exe([file("C:\\g\\$junk.exe", 999), file("C:\\g\\real.exe", 1)])
+        assert p.exe == .Some("C:\\g\\real.exe") && !p.unsure
+    }
+}
+
+test "the list is not wider than v1.2.0's, and only the filename counts" {
+    for name in ["launcher.exe", "CrashReporter.exe", "EAAntiCheat.Installer.exe", "BEService.exe"] {
+        assert gpm.library.pick_exe([file("C:\\setup\\$name", 1)]).exe == .Some("C:\\setup\\$name")
+    }
+}
+
+test "the only Win64-Shipping exe wins even when smaller" {
+    let shipping = "C:\\g\\R\\Binaries\\Win64\\R-win64-SHIPPING.exe"
+    let p = gpm.library.pick_exe([file(shipping, 1), file("C:\\g\\Launcher.exe", 900)])
+    assert p == gpm.library.ExePick { exe: .Some(shipping.clone()), unsure: false, candidates: [] }
+    // Two of them decide nothing.
+    assert gpm.library.pick_exe([file(shipping, 1), file("C:\\g\\S-Win64-Shipping.exe", 2), file("C:\\g\\L.exe", 3)]).exe == .Some("C:\\g\\L.exe")
+}
+
+test "several exes give the largest, unsure, with all of them from large to small" {
+    let p = gpm.library.pick_exe([file("C:\\g\\tools.exe", 10), file("C:\\g\\wicked.exe", 80), file("C:\\g\\setup.exe", 99), file("C:\\g\\same.exe", 80)])
+    assert p == gpm.library.ExePick { exe: .Some("C:\\g\\wicked.exe"), unsure: true, candidates: ["C:\\g\\wicked.exe", "C:\\g\\same.exe", "C:\\g\\tools.exe"] }
+}
+
+test "only excluded exes, or none, is no pick" {
+    let p = gpm.library.pick_exe([file("C:\\g\\setup.exe", 1), file("C:\\g\\redist.exe", 2)])
+    assert p == gpm.library.ExePick { exe: .None, unsure: true, candidates: ["C:\\g\\setup.exe", "C:\\g\\redist.exe"] }
+    assert gpm.library.pick_exe([]) == gpm.library.ExePick { exe: .None, unsure: true, candidates: [] }
+}
+
+fn put(path: str, size: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = path[0..path.len() - gpm.library.file_name(path).len()].clone()
+    std.sys.Fs.make_dir_all(folder)?
+    let text = ""
+    for _ in 0..size { text.push("x") }
+    std.sys.write_text(path, text)?
+}
+
+test "exes are found at any depth, a folder's own before those below it" {
+    provide { std.sys.MemFs } {
+        for (path, size) in [("C:\\g\\bin\\deep\\a.exe", 1u64), ("C:\\g\\Zed.EXE", 2), ("C:\\g\\bin\\b.exe", 3), ("C:\\g\\apple.exe", 4), ("C:\\g\\a.exe.txt", 5), ("C:\\g\\x.exe\\readme.txt", 6)] {
+            put(path, size)?
+        }
+        let found = gpm.library.exes_below("C:\\g")
+        assert !found.partial && found.files == [
+            file("C:\\g\\apple.exe", 4), file("C:\\g\\Zed.EXE", 2), file("C:\\g\\bin\\b.exe", 3), file("C:\\g\\bin\\deep\\a.exe", 1)
+        ]
+    }
+}
+
+test "a linked folder is looked into, and a link to a folder above ends" {
+    provide { std.sys.MemFs } {
+        put("C:\\g\\a.exe", 1)?
+        put("C:\\other\\b.exe", 2)?
+        std.sys.Fs.symlink("..\\other", "C:\\g\\link")?
+        assert gpm.library.exes_below("C:\\g").files == [file("C:\\g\\a.exe", 1), file("C:\\g\\link\\b.exe", 2)]
+        std.sys.Fs.symlink("..\\g", "C:\\g\\up")?
+        assert gpm.library.exes_below("C:\\g").files == [file("C:\\g\\a.exe", 1), file("C:\\g\\link\\b.exe", 2), file("C:\\g\\up\\a.exe", 1)]
+    }
+}
+
+test "a folder that is not there has no exes, and says it was not read" {
+    provide { std.sys.MemFs } {
+        let found = gpm.library.exes_below("C:\\gone")
+        assert found.partial && found.files.is_empty()
+    }
+}
