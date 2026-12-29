@@ -104,8 +104,9 @@ fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.
             // Windows can refuse a frame that comes too soon after another. It stays pending, and has to
             // be presented again or the screen shows the one before until the next event.
             if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() { let _ = sh.present(mut w, kind, w.wants_frame()) }
-            // Only a new frame can bring other rows into view.
+            // Only a new frame can bring other rows into view or change how tall a list is.
             if !(kind is ui.engine.FrameKind.Idle) {
+                s.follow_scrolls(mut w)
                 let exes = s.wanted_icons(w)
                 if !exes.is_empty() {
                     busy += 1

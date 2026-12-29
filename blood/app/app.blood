@@ -46,6 +46,9 @@ pub enum Msg {
     FocusRow { row: u64, column: Column }
     Hover { row: u64, mark: Option<Mark> }
     ToggleOthers
+    /// The thumb of a scroll bar was moved this far from where it was taken.
+    DragBar { list: List, dy: f32, ended: bool }
+    WheelOnBar { list: List, dy: f32 }
     Discard
     Apply
     Rescan
@@ -81,6 +84,7 @@ pub struct State {
     /// Sorted by name.
     pub rows: Vec<Row> = []
     drawn: DrawnRows = DrawnRows {}
+    bars: ScrollBars = ScrollBars {}
     pub others: Vec<Other> = []
     pub others_open: bool = false
     pub changes: gpm.changes.PendingChanges = gpm.changes.PendingChanges {}
@@ -193,7 +197,7 @@ priv fn copied(options: [str]) -> Vec<str> {
     out
 }
 
-pub fn list_id() -> ui.Id { ui.key("window").child("root").child("card").child("rows") }
+pub fn list_id() -> ui.Id { List.Games.id() }
 
 pub fn row_id(i: u64) -> ui.Id { list_id().index(i) }
 
@@ -254,6 +258,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .FocusRow { row, column } => cmds.focus(choice_button(row, column))
         .Hover { row, mark } => s.hint = if mark is .Some(m) { .Some(Hint { row, mark: m, anchor: nowhere() }) } else { .None }
+        .DragBar { list, dy, ended } => s.drag_bar(list, dy, ended)
+        .WheelOnBar { list, dy } => s.wheel_on_bar(list, dy)
         .ToggleOthers => {
             s.others_open = !s.others_open
             s.hint = .None
@@ -352,7 +358,9 @@ pub fn State.prepare(mut s: State, mut w: ui.Scene<Msg>) {
             if w.eph.scroll_by(to.list, by, w.scroll_of(to.list) + std.num.max(by, 0.0), w.now_ns) { w.invalidate() }
         }
     }
+    s.scroll_from_bars(mut w)
     s.prepare_rows(mut w)
+    s.follow_scrolls(mut w)
     if s.menu is .Some(m) && w.rect_of(choice_button(m.row, m.column)) is .Some(anchor) && anchor != m.anchor {
         s.menu = .Some(Menu { anchor, ..m })
         w.invalidate()
@@ -423,7 +431,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     v.spacer("dot", .Fixed(DOT_W), .Hug)
                 }
                 v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule })
-                v.scroll("rows", ui.Box { h: .Fill, gap: ROW_GAP }) { mut v => draw_rows(s, mut v) }
+                draw_list(s, .Games, .Fill, p, mut v) { mut v => draw_rows(s, mut v) }
             }
             draw_others(s, p, mut v)
             v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v =>

@@ -58,8 +58,13 @@ fn just_opened_at(exe_path: str) -> Running needs { std.sys.Fs } {
 }
 
 fn Running.frame(mut r: Running) {
-    r.state.prepare(mut r.scene)
-    let _ = r.scene.step_with(r.state, mut r.window, ui.OutlineText { advance: 6.0 }, gpm.app.draw)
+    // The loop draws again at once when the frame it just drew asks for it.
+    for _ in 0..2 {
+        r.state.prepare(mut r.scene)
+        let _ = r.scene.step_with(r.state, mut r.window, ui.OutlineText { advance: 6.0 }, gpm.app.draw)
+        r.state.follow_scrolls(mut r.scene)
+        if !r.scene.wants_frame_now() { return }
+    }
 }
 
 fn Running.input(mut r: Running, ev: ui.Input) {
@@ -288,7 +293,7 @@ fn many() -> Vec<str> {
 
 /// The open menu is whole inside the window, on every row that is whole on screen.
 fn check_menus(mut r: Running) -> u64 {
-    let .Some(list) = r.scene.rect_of(root().child("card").child("rows")) else { assert false; return 0 }
+    let .Some(list) = r.scene.rect_of(gpm.app.list_id()) else { assert false; return 0 }
     let seen: u64 = 0
     for i in 0..r.state.rows.len() {
         let .Some(row) = r.scene.rect_of(gpm.app.row_id(i)) else { continue }
