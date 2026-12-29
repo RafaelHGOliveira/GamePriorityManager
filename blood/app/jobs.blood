@@ -46,6 +46,24 @@ pub fn State.take_job(mut s: State) -> Option<Job> needs { std.sys.Fs } {
 /// in the middle of an Apply.
 pub fn Job.is_search(j: Job) -> bool { j is .Find { .. } }
 
+/// The jobs asked for go to the threads that run `work` on these. Answers how many there were.
+pub fn State.send_jobs(mut s: State, jobs: std.sync.Channel<Job>, searches: std.sync.Channel<Job>) -> u64 needs { std.sys.Fs } {
+    let sent: u64 = 0
+    while s.take_job() is .Some(job) {
+        sent += 1
+        let _ = if job.is_search() { searches.try_send(move job) } else { jobs.try_send(move job) }
+    }
+    sent
+}
+
+/// A background thread: runs what comes in `jobs`, one at a time, until it is closed.
+pub fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker } {
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed {} => break }
+        let _ = done.try_send(job.run())
+    }
+}
+
 pub fn Job.run(j: Job) -> Done needs { std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker } {
     match j {
         .WriteGraphics { writes, is_last } => .GraphicsWritten { results: gpm.changes.write_graphics(gpm.graphics.key(), writes), is_last }

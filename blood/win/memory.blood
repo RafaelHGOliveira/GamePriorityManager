@@ -136,6 +136,15 @@ pub enum Launch {
     HideReport
     /// It writes, and its report is cut short.
     CutReport
+    /// The prompt stays up until another one of these is set, which is then what happens.
+    Wait
+}
+
+/// A millisecond, on a channel that gets nothing: sleeping needs a service threads cannot share.
+priv fn pause() {
+    let nothing: std.sync.Channel<u8> = std.sync.Channel.new(0)
+    let _ = nothing.recv_timeout(1_000_000)
+    std.sync.Channel.release(move nothing)
 }
 
 priv struct Launches { next: Launch, count: u64 }
@@ -157,9 +166,14 @@ pub layer ElevatedWorker.InProcess: ElevatedWorker, WorkerControl needs { std.sy
             l.count += 1
             l.next
         }
+        while launch == .Wait {
+            pause()
+            launch = state.with_mutex { mut l => l.next }
+        }
         match launch {
             .Decline => .None
-            .Fail => fail LaunchError { code: 2 }
+            // `Wait` is over by now.
+            .Fail | .Wait => fail LaunchError { code: 2 }
             .Accept => .Some(gpm.worker.run(ops_file, gpm.priority.ifeo()).to_u32())
             .Die => {
                 let _ = gpm.worker.run(ops_file, gpm.priority.ifeo())

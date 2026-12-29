@@ -234,6 +234,54 @@ test "a registry read asked for during an Apply comes after it" {
     }
 }
 
+/// What the background threads finish next, given to the UI loop.
+fn Running.take_done(mut r: Running, done: std.sync.Channel<gpm.app.Done>) -> str needs { std.sys.Fs } {
+    let .Ok(result) = done.recv_timeout(5_000_000_000) else { return "nothing" }
+    let kind = match result { .Found { .. } => "found", .Applied(_) => "applied", .Read { .. } => "read", _ => "other" }
+    r.state.finish(result)
+    r.scene.invalidate()
+    r.frame()
+    kind
+}
+
+test "a load asked for while the worker runs ends after it, and shows what it wrote" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess, std.tasks.PoolTasks } {
+        install_steam()?
+        let r = open()
+        r.choose(0, 5)
+        gpm.win.WorkerControl.next(.Wait)
+        r.click_apply()
+        let jobs: std.sync.Channel<gpm.app.Job> = std.sync.Channel.new(0)
+        let searches: std.sync.Channel<gpm.app.Job> = std.sync.Channel.new(0)
+        let done: std.sync.Channel<gpm.app.Done> = std.sync.Channel.new(0)
+        let order: Vec<str> = []
+        // The threads of `main`, and what its loop does in each turn.
+        scope {
+            let background = fork { gpm.app.work(jobs, done) }
+            let searching = fork { gpm.app.work(searches, done) }
+            let _ = r.state.send_jobs(jobs, searches)
+            r.click(rescan_button())
+            let _ = r.state.send_jobs(jobs, searches)
+            order.push(r.take_done(done))
+            // Now the registry read is asked for too, and the prompt is still up.
+            let _ = r.state.send_jobs(jobs, searches)
+            order.push(if done.recv_timeout(200_000_000).is_ok() { "too early" } else { "waits" })
+            gpm.win.WorkerControl.next(.Accept)
+            order.push(r.take_done(done))
+            order.push(r.take_done(done))
+            std.sync.Channel.close(jobs)
+            std.sync.Channel.close(searches)
+            let _ = background.join()
+            let _ = searching.join()
+        }
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move searches)
+        std.sync.Channel.release(move done)
+        assert order == ["found", "waits", "applied", "read"]
+        assert r.cpu(0) == .Some("High") && r.count() == "0 pending" && !r.state.applying && !r.state.loading
+    }
+}
+
 test "an Apply asked for during the registry read waits, and finds nothing left to apply" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
         install_steam()?
