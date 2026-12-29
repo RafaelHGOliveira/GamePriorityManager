@@ -13,7 +13,7 @@
 | Windows version, display scaling, graphics card | |
 | `ConsentPromptBehaviorAdmin` where part 3 ran | |
 
-Parts 1 to 8 can be done on different days, but in order: some use what an earlier one left.
+Parts 1 to 9 can be done on different days, but in order: some use what an earlier one left.
 Use the probe and its copies for every Apply. Leave the rows of your own games as they are.
 
 ## Part 0: Prepare
@@ -62,12 +62,18 @@ standard account on this PC. The other parts can stay here. The default of Windo
       sorted by name, each with its icon, Store and exe.
 - [ ] Compare with the Stores themselves. **See:** no game missing, and no tool, runtime or
       redistributable listed as a game. Write which Stores are installed here: `__`
+- [ ] Look for your ports and emulators, and for the Battle.net games. **See:** one row for each port ("Port") and
+      emulator ("Emulator"), on the exe that runs the game and not its launcher, and one for each installed edition
+      of a Battle.net game, without the Battle.net client. Installed here: `__`
 - [ ] Look in the folder. **See:** `games.json` next to `gpm.exe`.
 - [ ] Close and start again. **See:** the list at once, without "Scanning stores...".
 - [ ] Press Rescan. **See:** "Scanning stores..." again, Rescan faded until it ends, the same list.
 - [ ] Type part of a name in the search. **See:** only the names with it. Clear it: all of them again.
-- [ ] Settings: turn on "Beta sources (EA, Ubisoft)", then Rescan. **See:** games of these Stores if they
-      are installed, otherwise the same list and no error. EA/Ubisoft installed here: yes / no
+- [ ] Settings: turn on "Beta sources (EA, Ubisoft, Rockstar)", then Rescan. **See:** games of these Stores
+      if they are installed, otherwise the same list and no error. EA/Ubisoft/Rockstar installed here: yes / no
+- [ ] If there is "Suggested games" below the list, open it. **See:** games that Windows recognised and that are not
+      in the list, each with its path. Dismiss one: it stays away after a Rescan and a restart. Add another: it is in
+      the list with the Store "Manual" and an x. Without any left the section is gone. None here: write "none".
 - [ ] Close the window. **See:** `Get-Process gpm*` lists nothing, and there is no tray icon.
 
 ## Part 2: The exe dialog, with a real mouse
@@ -87,7 +93,19 @@ standard account on this PC. The other parts can stay here. The default of Windo
 - [ ] Press "Verify exe" on a row that has it. **See:** the dialog opens in that game's folder. Pick an
       exe. The button goes away and the row shows that exe, also after a Rescan and after a restart.
       No row has the button: write "none".
+- [ ] Add the launcher of a Port that is not in the list yet. **See:** a panel with its name, the keyboard on
+      "Use <game exe>", readable in both themes. Escape adds nothing. Again, and Enter: one row, with the
+      Store "Port". Add the launcher and press Enter again: "... is already in the list" at the bottom.
+- [ ] Press the x of that Port. **See:** it goes away, also after a Rescan and after a restart. Add its game exe:
+      it is back.
 - [ ] Press the x of one "game" row. **See:** it goes away and the other one loses its link. Add it again.
+- [ ] Click "Search folder". **See:** the Windows dialog in front of GPM, showing only folders. Cancel it: no
+      message. Open it again and pick `C:\gpm-test`. **See:** "No Port or Emulator found in ...".
+- [ ] Copy the folder of a Port that is in the list to `C:\gpm-test\copy`, and search `C:\gpm-test`. **See:** a panel
+      with both folders, the one in the list marked, readable in both themes. Escape adds nothing. Again, and
+      pick the copy: two rows, each with a link. Remove the copy with its x.
+- [ ] Search a whole drive. **See:** the count of folders goes up at the bottom, and the list scrolls and a dropdown
+      opens meanwhile. Press "Cancel search". **See:** "Search cancelled, nothing was added", at once.
 
 ## Part 3: Apply, where the UAC prompt appears
 
@@ -157,10 +175,8 @@ If it is not honoured, the option goes away:
 2. `blood/app/io_tests.blood`: in "each row shows the I/O priority Windows has now" the value 3 now
    shows as `""`; in "each I/O option writes its value" the pair `(4, 3)` goes away. Then fix
    whatever other test still picks option 4.
-3. C#, while it is maintained: `PriorityOptions.Io` in `src/GPM.App/ViewModels/PriorityOptions.cs`, and
-   `PriorityOptionsTests.io_options_match_spec` becomes `[null, 0, 1, 2]`.
-4. `README.md`: the priority table, and the paragraph that says it is not confirmed.
-5. Run the tests, rehearse again, and repeat this part with the new exe.
+3. `README.md`: the priority table, and the paragraph that says it is not confirmed.
+4. Run the tests, rehearse again, and repeat this part with the new exe.
 
 If it is honoured, only the paragraph in the README changes.
 
@@ -203,8 +219,8 @@ $k = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Op
 Put the mouse away. In every step, **see** at all times which control has the focus.
 
 - [ ] **Main window.** Start GPM and press Tab again and again. **See:** the focus goes through search,
-      Settings, Rescan, "+ Add game", then in each row on screen Verify exe, x, CPU, I/O, GPU, Windowed
-      (those it has), then "Other overrides", Discard, Apply, and starts over. It never disappears.
+      Settings, Rescan, "+ Add game", "Search folder", then in each row on screen Verify exe, x, CPU, I/O,
+      GPU, Windowed (those it has), then "Other overrides", Discard, Apply, and starts over. It never disappears.
       Shift+Tab goes the other way.
 - [ ] **Search.** Type a name, clear it. **See:** the list follows, and the focus stays in the field.
 - [ ] **List.** On a CPU dropdown, hold Down. **See:** the focus goes row by row in the same column to the
@@ -222,6 +238,8 @@ Put the mouse away. In every step, **see** at all times which control has the fo
       Enter on the x of "other-probe" removes the row.
 - [ ] **Other Overrides.** Enter opens the section; Tab goes into its rows; Down goes to the last one,
       scrolling. Enter on "Find exe..." opens the dialog; Escape leaves it. Enter on the header closes.
+- [ ] **Suggested games**, if there are any. Enter opens the section; Tab goes to "Add" and "Dismiss"; Up and Down go
+      through the rows. Enter on "Dismiss". **See:** the focus on the next one, or on "Other overrides" after the last.
 - [ ] **Discard and Apply.** Change gpm-probe's GPU, reach Discard, Enter. **See:** "0 pending". Change it
       again, reach Apply, Enter. **See:** applied, and the focus still on Apply. Put it back the same way.
 - [ ] **UAC prompt** (where it appears). Apply a CPU change and answer No with the keyboard. **See:** GPM
@@ -243,12 +261,15 @@ is fine.
 | Focus on search, a button, a dropdown, a checkbox | Tab | [ ] | [ ] |
 | Pending dot, count, Apply button | change a GPU, then Discard | [ ] | [ ] |
 | Link and triangle, and their explanations | the "game" rows | [ ] | [ ] |
+| Emulator's "i", and its explanation | the row of an Emulator, if one is installed | [ ] | [ ] |
 | Debugger mark, which must not look like the triangle | see below | [ ] | [ ] |
 | Verify exe, x | a row that has them | [ ] | [ ] |
 | Name that is cut | a long name, or a narrower window | [ ] | [ ] |
 | Open dropdown: CPU, I/O, GPU, Windowed; the chosen option, and the one under the mouse | click | [ ] | [ ] |
 | Settings panel, checkboxes on and off, the path at the bottom | Settings | [ ] | [ ] |
 | Other Overrides, closed and open, "Find exe...", the "i" | part 5 | [ ] | [ ] |
+| Suggested games, closed and open, "Add", "Dismiss" | the section, if there is one | [ ] | [ ] |
+| Panel with the copies of a program | "Search folder" with two copies, see part 2 | [ ] | [ ] |
 | Message at the bottom | "Find exe..." with the wrong exe, or a declined Apply | [ ] | [ ] |
 | Search that finds nothing | type `zzzz` | [ ] | [ ] |
 | Scroll bars | both lists | [ ] | [ ] |
@@ -321,7 +342,41 @@ Never have both open at once: each writes `games.json`.
       each from there, normally. **See:** in both, Settings shows `%APPDATA%\GPM\games.json` as the path; a
       Manual Game added in one is in the other; no `games.json` in `Program Files`.
 
-## Part 9: Clean up
+## Part 9: Update
+
+With the two throwaway builds and the server of "Try an update" in [release.md](release.md). Nothing here needs an
+Apply. Before each step without "again": server on, `2.1.0.exe` copied as `GPM.exe` to an empty folder, and a game
+added by hand. "What's new" opens a page that GitHub does not have, because no such release exists.
+
+- [ ] Open `GPM.exe`, server with `slow`. **See:** below the list "GPM 2.2.0 is available. This is 2.1.0.", with "Update",
+      "What's new" and "Close". No other button moved when it came.
+- [ ] Look at the notice, and at the steps below, in both themes. **See:** all of it easy to read, also the faded
+      button and the text of a failure. Dark: `__` Light: `__`
+- [ ] Press Update. **See:** the percentage goes up for about 15 s, and meanwhile the list scrolls, the search works
+      and a dropdown opens. Then "Restarting as GPM 2.2.0...", the window closes and a new one opens in front.
+- [ ] Look at the new one. **See:** no notice, the same theme and list, "2.2.0" in the properties of `GPM.exe`, and after
+      a few seconds only `GPM.exe` and `games.json` in the folder.
+- [ ] Pick a CPU for the game, do not Apply. **See:** "To update, Apply or Discard your changes.", and the faded button
+      does nothing. Discard. **See:** the button is back.
+- [ ] Press Update and pick a CPU while it downloads. **See:** at the end no restart, the change is still there, and
+      "GPM 2.2.0 is downloaded. To restart, Apply or Discard your changes." Discard, press "Restart". **See:** 2.2.0.
+- [ ] Press Update and leave Settings open until the download ends. **See:** Settings stays open. Close it and press
+      "Restart".
+- [ ] Press Update and close GPM while it downloads. **See:** it closes at once, and the folder has no new file.
+      Open it again: still 2.1.0, and the update works.
+- [ ] Server with `wrong`, then with `cut`: press Update. **See:** each time "GPM 2.2.0 was not installed: the download is
+      damaged. Try again. This is still 2.1.0.", and GPM goes on. End the server and press Update. **See:** another reason.
+- [ ] By keyboard: Tab to Update, Enter. **See:** the focus stays on the button while it downloads. With a screen reader
+      (Windows+Ctrl+Enter), the button says "downloading", or why it is unavailable.
+- [ ] Open `GPM.exe` twice and press Update in one. **See:** 2.2.0 opens. Press it in the other. **See:** "another window of
+      GPM already updated it". Close that one, and open GPM again. **See:** only `GPM.exe` and `games.json` in the folder.
+- [ ] Copy `2.1.0.exe` to `C:\Program Files\gpm-test\GPM.exe`, as administrator, and open it normally. **See:** no Update
+      button, only "What's new" and why. Nothing new in the folder.
+
+After the release that follows, open the one before it and update. **See:** the same, now from GitHub. SmartScreen
+or the antivirus said: `__`
+
+## Part 10: Clean up
 
 - [ ] In GPM, set everything of the probes back to Default and Apply.
 - [ ] Remove the test keys and the copies in `Program Files`, as administrator:
@@ -342,12 +397,13 @@ Never have both open at once: each writes `games.json`.
   ```
 
 - [ ] Put `%APPDATA%\GPM` back as it was (`$dir\backup\appdata`; if that does not exist, the folder was not
-      there before). Then delete `C:\gpm-test`.
+      there before). Then delete `C:\gpm-test` and `C:\gpm-update`.
 
 ## Not covered by this test
 
-- Stores that are not installed where it ran. Epic, GOG, EA and Ubisoft were never tried on real
+- Stores that are not installed where it ran. Epic, GOG, EA, Ubisoft and Rockstar were never tried on real
   installs: if one of them is installed here, say so in part 1.
+- Emulators and ports that are not installed where it ran.
 - A PC without Direct3D 12, where GPM should say why it cannot open.
 - A processor without AVX2.
 - Whether a game really runs on the chosen GPU: GPM only tells Windows.

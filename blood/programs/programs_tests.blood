@@ -1,0 +1,136 @@
+/// Which exes belong to which Known Program. What becomes of them in the list is in `app/ports_tests.blood`.
+namespace gpm.programs.programs_tests
+
+fn put(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(path[0..path.len() - gpm.library.file_name(path).len() - 1].clone())?
+    std.sys.write_text(path, "MZ")?
+}
+
+/// `name|folder|exe` of the program this exe belongs to.
+fn found(known: Vec<gpm.programs.KnownProgram>, path: str) -> str needs { std.sys.Fs } {
+    let .Some(g) = gpm.programs.identify(known, path) else { return "nothing" }
+    "${g.name}|${g.install_dir ?? "-"}|${g.exe_path ?? "-"}"
+}
+
+/// One whose exe is in a subfolder, and two that share the name `game.exe`.
+fn examples() -> Vec<gpm.programs.KnownProgram> {
+    [
+        gpm.programs.KnownProgram { name: "Deep", kind: .Port, exe: "bin\\deep.exe", launchers: ["open.exe"] }
+        gpm.programs.KnownProgram { name: "One", kind: .Port, exe: "game.exe", beside: ["one.dll"] }
+        gpm.programs.KnownProgram { name: "Two", kind: .Port, exe: "game.exe", beside: ["data\\two.dll"] }
+    ]
+}
+
+test "an exe leads to its program from any of its files, wherever the folder is" {
+    provide { std.sys.MemFs } {
+        for file in [
+            "C:\\d\\bin\\deep.exe", "C:\\d\\open.exe", "D:\\bin\\deep.exe", "C:\\1\\game.exe", "C:\\1\\one.dll", "C:\\2\\game.exe", "C:\\2\\data\\two.dll"
+            // Windows does not tell these two apart; the files of a test are told apart by case.
+            "C:\\c\\game.exe", "C:\\c\\GAME.EXE", "C:\\c\\one.dll"
+        ] { put(file)? }
+        for (path, program) in [
+            ("C:\\d\\bin\\deep.exe", "Deep|C:\\d|C:\\d\\bin\\deep.exe"), ("C:\\d\\open.exe", "Deep|C:\\d|C:\\d\\bin\\deep.exe")
+            ("C:/d/bin/deep.exe", "Deep|C:\\d|C:\\d\\bin\\deep.exe"), ("D:\\bin\\deep.exe", "Deep|D:\\|D:\\bin\\deep.exe")
+            ("C:\\1\\game.exe", "One|C:\\1|C:\\1\\game.exe"), ("C:\\2\\game.exe", "Two|C:\\2|C:\\2\\game.exe")
+            ("C:\\c\\GAME.EXE", "One|C:\\c|C:\\c\\game.exe")
+        ] { assert found(examples(), path) == program }
+    }
+}
+
+test "what is not a Known Program, or is not whole, leads nowhere" {
+    provide { std.sys.MemFs } {
+        for file in [
+            "C:\\other\\deep.exe", "C:\\bin\\notdeep.exe", "C:\\3\\game.exe", "C:\\setup\\open.exe", "C:\\gone\\bin\\deep.exe", "C:\\x\\bin\\deep.exe.bak"
+        ] { put(file)? }
+        std.sys.Fs.make_dir_all("C:\\folder\\bin\\deep.exe")?
+        for path in [
+            "C:\\other\\deep.exe", "C:\\bin\\notdeep.exe", "C:\\3\\game.exe", "C:\\x\\bin\\deep.exe.bak", "C:\\folder\\bin\\deep.exe"
+            // Its game exe is still to be made.
+            "C:\\setup\\open.exe"
+            // The launcher that the Trace points to is gone.
+            "C:\\gone\\open.exe"
+            "", "\\", "deep.exe", "bin\\deep.exe", "game.exe", "DirectXUserGlobalSettings", "C:\\", "\u{212a}\\bin\\deep.exe", "https://x/bin/deep.exe"
+        ] { assert found(examples(), path) == "nothing" }
+    }
+}
+
+test "the larp.exe that Vodka Continued keeps in its cache is not LarpMoreBetter" {
+    provide { std.sys.MemFs } {
+        for file in ["C:\\v\\vodka-continued.exe", "C:\\v\\cache\\native\\0f\\larp.exe", "C:\\l\\larp.exe", "C:\\l\\larp-launcher.exe"] { put(file)? }
+        let known = gpm.programs.known_programs()
+        assert found(known, "C:\\v\\cache\\native\\0f\\larp.exe") == "nothing"
+        assert found(known, "C:\\v\\vodka-continued.exe") == "GTA VI (Vodka Continued)|C:\\v|C:\\v\\vodka-continued.exe"
+        assert found(known, "C:\\l\\larp-launcher.exe") == "GTA VI (LarpMoreBetter)|C:\\l|C:\\l\\larp.exe"
+    }
+}
+
+/// An entry can be hidden by one before it, or have a path that is not relative to the folder of the program.
+test "every Known Program is found by the exe that runs the game and by its launchers" {
+    provide { std.sys.MemFs } {
+        let known = gpm.programs.known_programs()
+        for i in 0..known.len() {
+            let k = known[i]
+            // One for each entry: two can be layouts of the same program.
+            let folder = "D:\\$i"
+            put("$folder\\${k.exe}")?
+            for file in k.beside { put("$folder\\$file")? }
+            let program: Option<gpm.library.Game> = .Some(gpm.library.Game {
+                name: k.name.clone(), store: k.kind, install_dir: .Some(folder.clone()), exe_path: .Some("$folder\\${k.exe}")
+            })
+            assert k.kind.is_program() && gpm.programs.identify(known, "$folder\\${k.exe}") == program
+            for launcher in k.launchers {
+                put("$folder\\$launcher")?
+                assert gpm.programs.identify(known, "$folder\\$launcher") == program
+            }
+        }
+    }
+}
+
+test "a Known Program with several exes is found from each of them, on the one that runs the game" {
+    provide { std.sys.MemFs } {
+        for file in [
+            "C:\\new\\larp-launcher.exe", "C:\\new\\larp.exe", "C:\\new\\bin\\larp.exe", "C:\\old\\larp-launcher.exe", "C:\\old\\bin\\larp.exe"
+            // A folder that happens to be called `bin`.
+            "C:\\bin\\larp-launcher.exe", "C:\\bin\\larp.exe"
+            "C:\\d\\darner.exe", "C:\\d\\native\\darner.exe"
+            "C:\\s\\Bloodborne.exe", "C:\\s\\Play Bloodborne.exe", "C:\\s\\bin\\bb-probe.exe", "C:\\s\\bin\\bb-probe-seamless.exe"
+            "C:\\l\\Bloodborne.exe", "C:\\l\\Bloodborne Launcher.exe", "C:\\l\\Lantern Engine.exe", "C:\\l\\engine\\out\\bb-probe.exe"
+        ] { put(file)? }
+        let known = gpm.programs.known_programs()
+        for (path, program) in [
+            ("C:\\new\\larp-launcher.exe", "GTA VI (LarpMoreBetter)|C:\\new|C:\\new\\larp.exe")
+            ("C:\\new\\larp.exe", "GTA VI (LarpMoreBetter)|C:\\new|C:\\new\\larp.exe")
+            // What an update left behind.
+            ("C:\\new\\bin\\larp.exe", "GTA VI (LarpMoreBetter)|C:\\new|C:\\new\\larp.exe")
+            ("C:\\old\\larp-launcher.exe", "GTA VI (LarpMoreBetter)|C:\\old|C:\\old\\bin\\larp.exe")
+            ("C:\\old\\bin\\larp.exe", "GTA VI (LarpMoreBetter)|C:\\old|C:\\old\\bin\\larp.exe")
+            ("C:\\bin\\larp.exe", "GTA VI (LarpMoreBetter)|C:\\bin|C:\\bin\\larp.exe")
+            ("C:\\d\\darner.exe", "GTA VI (Darner)|C:\\d|C:\\d\\darner.exe"), ("C:\\d\\native\\darner.exe", "GTA VI (Darner)|C:\\d|C:\\d\\darner.exe")
+            ("C:\\s\\Bloodborne.exe", "Bloodborne (Supermedo)|C:\\s|C:\\s\\bin\\bb-probe.exe")
+            ("C:\\s\\Play Bloodborne.exe", "Bloodborne (Supermedo)|C:\\s|C:\\s\\bin\\bb-probe.exe")
+            ("C:\\s\\bin\\bb-probe.exe", "Bloodborne (Supermedo)|C:\\s|C:\\s\\bin\\bb-probe.exe")
+            // Its co-op runs in another exe, which the row would not reach.
+            ("C:\\s\\bin\\bb-probe-seamless.exe", "nothing")
+            ("C:\\l\\Bloodborne.exe", "Bloodborne (Lantern Engine)|C:\\l|C:\\l\\engine\\out\\bb-probe.exe")
+            ("C:\\l\\Bloodborne Launcher.exe", "Bloodborne (Lantern Engine)|C:\\l|C:\\l\\engine\\out\\bb-probe.exe")
+            ("C:\\l\\Lantern Engine.exe", "Bloodborne (Lantern Engine)|C:\\l|C:\\l\\engine\\out\\bb-probe.exe")
+            ("C:\\l\\engine\\out\\bb-probe.exe", "Bloodborne (Lantern Engine)|C:\\l|C:\\l\\engine\\out\\bb-probe.exe")
+        ] { assert found(known, path) == program }
+    }
+}
+
+test "an exe name that other programs use counts only with the files of the Known Program" {
+    provide { std.sys.MemFs } {
+        for file in [
+            "C:\\kde\\bin\\Dolphin.exe", "C:\\wii\\Dolphin.exe", "C:\\wii\\Sys\\codehandler.bin"
+            "C:\\space\\Starship.exe", "C:\\fox\\Starship.exe", "C:\\fox\\starship.o2r"
+            "C:\\bb\\bin\\bb-probe.exe", "C:\\bb2\\engine\\out\\bb-probe.exe"
+        ] { put(file)? }
+        let known = gpm.programs.known_programs()
+        for (path, program) in [
+            ("C:\\kde\\bin\\Dolphin.exe", "nothing"), ("C:\\wii\\Dolphin.exe", "Dolphin|C:\\wii|C:\\wii\\Dolphin.exe")
+            ("C:\\space\\Starship.exe", "nothing"), ("C:\\fox\\Starship.exe", "Star Fox 64 (Starship)|C:\\fox|C:\\fox\\Starship.exe")
+            ("C:\\bb\\bin\\bb-probe.exe", "nothing"), ("C:\\bb2\\engine\\out\\bb-probe.exe", "nothing")
+        ] { assert found(known, path) == program }
+    }
+}

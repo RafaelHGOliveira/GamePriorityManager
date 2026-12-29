@@ -1,0 +1,57 @@
+/// The Known Programs. This file is only the list: to add one, copy an entry of `known_programs`.
+/// Checking it against the projects is a step of each release.
+namespace gpm.programs
+
+/// Paths are relative to the folder of the program, with `\\` between folders. Case does not matter.
+pub struct KnownProgram {
+    /// As the list shows it: "Game (Project)", or the name of the Emulator.
+    pub name: str
+    /// `.Port` or `.Emulator`.
+    pub kind: gpm.library.Store
+    /// The one that runs the game, which is what the row is for.
+    pub exe: str
+    /// Other exes that lead to it, such as the launcher the user opens.
+    pub launchers: Vec<str> = []
+    /// Files that have to be there as well. For an exe name that other programs use too.
+    pub beside: Vec<str> = []
+}
+
+/// The first entry that fits wins.
+pub fn known_programs() -> Vec<KnownProgram> {
+    [
+        // Vodka Continued has a `larp.exe` too, in its cache, but no `larp-launcher.exe` next to it.
+        // The game was in `bin` up to about v0.8: one that an update left there leads to the current one.
+        KnownProgram { name: "GTA VI (LarpMoreBetter)", kind: .Port, exe: "larp.exe", launchers: ["larp-launcher.exe", "bin\\larp.exe"], beside: ["larp-launcher.exe"] }
+        KnownProgram { name: "GTA VI (LarpMoreBetter)", kind: .Port, exe: "bin\\larp.exe", launchers: ["larp-launcher.exe"], beside: ["larp-launcher.exe"] }
+        KnownProgram { name: "GTA VI (Vodka Continued)", kind: .Port, exe: "vodka-continued.exe", launchers: ["vodka-continued-launcher.exe"] }
+        KnownProgram { name: "GTA VI (Darner)", kind: .Port, exe: "darner.exe", launchers: ["native\\darner.exe"] }
+        // Both are opened by a `Bloodborne.exe` and run a `bb-probe.exe`: the folder of that one tells them apart.
+        // In Supermedo's co-op the game is `bin\bb-probe-seamless.exe`, which has no row.
+        KnownProgram { name: "Bloodborne (Supermedo)", kind: .Port, exe: "bin\\bb-probe.exe", launchers: ["Bloodborne.exe", "Play Bloodborne.exe"], beside: ["Bloodborne.exe"] }
+        KnownProgram {
+            name: "Bloodborne (Lantern Engine)", kind: .Port, exe: "engine\\out\\bb-probe.exe"
+            launchers: ["Lantern Engine.exe", "Bloodborne Launcher.exe", "Bloodborne.exe"], beside: ["Lantern Engine.exe"]
+        }
+        KnownProgram { name: "Ocarina of Time (Ship of Harkinian)", kind: .Port, exe: "soh.exe" }
+        KnownProgram { name: "Majora's Mask (2 Ship 2 Harkinian)", kind: .Port, exe: "2ship.exe" }
+        KnownProgram { name: "Majora's Mask (Zelda 64: Recompiled)", kind: .Port, exe: "Zelda64Recompiled.exe" }
+        // An ordinary word. The other file comes in the same zip.
+        KnownProgram { name: "Star Fox 64 (Starship)", kind: .Port, exe: "Starship.exe", beside: ["starship.o2r"] }
+        KnownProgram { name: "Mario Kart 64 (SpaghettiKart)", kind: .Port, exe: "Spaghettify.exe" }
+        KnownProgram { name: "Twilight Princess (Dusklight)", kind: .Port, exe: "dusklight.exe" }
+        KnownProgram { name: "Sonic Unleashed (Unleashed Recompiled)", kind: .Port, exe: "UnleashedRecomp.exe" }
+
+        KnownProgram { name: "shadPS4", kind: .Emulator, exe: "shadPS4.exe" }
+        KnownProgram { name: "RPCS3", kind: .Emulator, exe: "rpcs3.exe" }
+        KnownProgram { name: "PCSX2", kind: .Emulator, exe: "pcsx2-qt.exe" }
+        KnownProgram { name: "DuckStation", kind: .Emulator, exe: "duckstation-qt-x64-ReleaseLTCG.exe" }
+        KnownProgram { name: "PPSSPP", kind: .Emulator, exe: "PPSSPPWindows64.exe" }
+        // KDE's file manager is a `dolphin.exe` too. The build of the Emulator puts its `Data/Sys` next to the exe.
+        KnownProgram { name: "Dolphin", kind: .Emulator, exe: "Dolphin.exe", beside: ["Sys\\codehandler.bin"] }
+        KnownProgram { name: "Cemu", kind: .Emulator, exe: "Cemu.exe" }
+        KnownProgram { name: "Ryujinx", kind: .Emulator, exe: "Ryujinx.exe" }
+        KnownProgram { name: "xemu", kind: .Emulator, exe: "xemu.exe" }
+        KnownProgram { name: "Xenia", kind: .Emulator, exe: "xenia.exe" }
+        KnownProgram { name: "RetroArch", kind: .Emulator, exe: "retroarch.exe" }
+    ]
+}

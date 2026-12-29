@@ -27,7 +27,7 @@ pub fn scan_ea() -> Vec<gpm.library.Game> needs { gpm.win.Registry } fails { gpm
     let k = gpm.win.Key.new(.LocalMachine, EA)
     for name in gpm.win.Registry.subkeys(k, "")? {
         let .Some(folder) = game_text(k, name, "Install Dir") else { continue }
-        games.push(gpm.library.Game { name: name.clone(), store: .Ea, install_dir: .Some(without_last_separator(folder)) })
+        games.push(gpm.library.Game { name: name.clone(), store: .Ea, install_dir: .Some(gpm.library.without_last_separator(folder)) })
     }
     games
 }
@@ -38,7 +38,7 @@ pub fn scan_ubisoft() -> Vec<gpm.library.Game> needs { gpm.win.Registry } fails 
     let k = gpm.win.Key.new(.LocalMachine, UBISOFT)
     for id in gpm.win.Registry.subkeys(k, "")? {
         let .Some(written) = game_text(k, id, "InstallDir") else { continue }
-        let folder = without_last_separator(written.replace("/", "\\"))
+        let folder = gpm.library.without_last_separator(written.replace("/", "\\"))
         games.push(gpm.library.Game { name: gpm.library.file_name(folder), store: .Ubisoft, store_id: .Some(id.clone()), install_dir: .Some(move folder) })
     }
     games
@@ -47,9 +47,4 @@ pub fn scan_ubisoft() -> Vec<gpm.library.Game> needs { gpm.win.Registry } fails 
 /// `.None` also when Windows refuses to read it, so that only this game is lost.
 priv fn game_text(k: gpm.win.Key, sub: str, name: str) -> Option<str> needs { gpm.win.Registry } {
     gpm.win.Registry.get_str(k, sub, name) catch { gpm.win.RegError { .. } => .None }
-}
-
-/// The drive keeps its separator: `C:` alone is not its root.
-priv fn without_last_separator(folder: str) -> str {
-    if folder.len() > 3 && (folder.ends_with("\\") || folder.ends_with("/")) { folder[0..folder.len() - 1].clone() } else { folder.clone() }
 }

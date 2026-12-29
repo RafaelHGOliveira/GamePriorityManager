@@ -1,0 +1,37 @@
+/// The programs in Windows' own list of installed programs, for the Stores that put their games there.
+namespace gpm.stores
+
+priv const UNINSTALL: str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+/// Where 32-bit installers write on the machine. The user has only one list.
+priv const UNINSTALL_32: str = "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+
+pub struct InstalledProgram {
+    pub name: str
+    /// Without its last separator.
+    pub folder: str
+    /// The command that removes it, which tells whose program it is.
+    pub uninstall: str
+}
+
+/// Only the programs that say all three. A list, or a program, that Windows refuses to read is left out.
+pub fn installed_programs() -> Vec<InstalledProgram> needs { gpm.win.Registry } {
+    let out: Vec<InstalledProgram> = []
+    for k in [gpm.win.Key.new(.LocalMachine, UNINSTALL), gpm.win.Key.new(.LocalMachine, UNINSTALL_32), gpm.win.Key.new(.CurrentUser, UNINSTALL)] {
+        let ids = gpm.win.Registry.subkeys(k, "") catch { gpm.win.RegError { .. } => continue }
+        for id in ids {
+            // First, because most programs do not have it.
+            let .Some(folder) = given(game_text(k, id, "InstallLocation")) else { continue }
+            let .Some(name) = given(game_text(k, id, "DisplayName")) else { continue }
+            let .Some(uninstall) = given(game_text(k, id, "UninstallString")) else { continue }
+            // Some installers write the quotes too.
+            let plain = folder.replace("\"", "").replace("/", "\\")
+            out.push(InstalledProgram { name: name.clone(), folder: gpm.library.without_last_separator(plain), uninstall: uninstall.clone() })
+        }
+    }
+    out
+}
+
+/// Its exes are searched for in all of it, so never a whole drive, a network or a relative path.
+priv fn can_be_game_folder(folder: str) -> bool {
+    folder.len() > 3 && folder.byte(1) == ':' && folder.byte(2) == '\\' && !"$folder\\".contains("\\..\\")
+}

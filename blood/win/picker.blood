@@ -57,6 +57,8 @@ priv const COINIT_DISABLE_OLE1DDE: u32 = 0x4
 priv const CLSCTX_INPROC_SERVER: u32 = 0x1
 /// The process must not stay in the folder of the game, or Windows cannot remove that folder.
 priv const FOS_NOCHANGEDIR: u32 = 0x8
+/// Asks for a folder. Such a dialog has no file types, and refuses them.
+priv const FOS_PICKFOLDERS: u32 = 0x20
 priv const FOS_FORCEFILESYSTEM: u32 = 0x40
 priv const FOS_PATHMUSTEXIST: u32 = 0x800
 priv const FOS_FILEMUSTEXIST: u32 = 0x1000
@@ -65,7 +67,8 @@ priv const CANCELLED: u32 = 0x8007_04c7
 
 /// `window` is the title of the window the dialog belongs to: it takes no input meanwhile.
 pub layer ExePicker.Live(move window: str): ExePicker needs { Dialogs, Methods, Shell } {
-    fn pick(folder: str) -> Option<str> fails { PickError } { pick_exe(own_window(window), folder)? }
+    fn pick(folder: str) -> Option<str> fails { PickError } { show_dialog(own_window(window), folder, false)? }
+    fn pick_folder() -> Option<str> fails { PickError } { show_dialog(own_window(window), "", true)? }
 }
 
 /// The top level window of this process with that title, or 0.
@@ -94,7 +97,8 @@ priv fn method(object: u64, at: u64) -> u64 needs { Dialogs } {
 
 priv fn release(object: u64) needs { Dialogs, Methods } { let _ = Methods.call(method(object, RELEASE), object) }
 
-priv fn pick_exe(owner: u64, folder: str) -> Option<str> needs { Dialogs, Methods, Shell } fails { PickError } {
+/// `folder` is where it opens. It asks for an exe, or else for a folder.
+priv fn show_dialog(owner: u64, folder: str, for_folder: bool) -> Option<str> needs { Dialogs, Methods, Shell } fails { PickError } {
     check_com(Dialogs.enter(0, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))?
     defer Dialogs.leave()
     let dialog: u64 = 0
@@ -102,13 +106,14 @@ priv fn pick_exe(owner: u64, folder: str) -> Option<str> needs { Dialogs, Method
     defer release(dialog)
     let options: u32 = 0
     check_com(Methods.number_out(method(dialog, GET_OPTIONS), dialog, mut options))?
-    let wanted = options | FOS_NOCHANGEDIR | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST
+    let kind = if for_folder { FOS_PICKFOLDERS } else { FOS_FILEMUSTEXIST }
+    let wanted = options | FOS_NOCHANGEDIR | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | kind
     check_com(Methods.with_number(method(dialog, SET_OPTIONS), dialog, wanted))?
     let name = hold("Programs (*.exe)")
     defer { let _ = Shell.free(name) }
     let spec = hold("*.exe")
     defer { let _ = Shell.free(spec) }
-    check_com(Methods.with_filters(method(dialog, SET_FILE_TYPES), dialog, 1, FilterSpec { name, spec }))?
+    if !for_folder { check_com(Methods.with_filters(method(dialog, SET_FILE_TYPES), dialog, 1, FilterSpec { name, spec }))? }
     open_at(dialog, folder)
     let shown = Methods.with_address(method(dialog, SHOW), dialog, owner)
     if shown == CANCELLED { return .None }

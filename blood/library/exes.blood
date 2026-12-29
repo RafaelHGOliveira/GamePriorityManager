@@ -91,12 +91,18 @@ pub fn exes_below(folder: str) -> FolderExes needs { std.sys.Fs } {
 }
 
 /// What identifies the folder a link leads to; `.None` when it leads to a file or nowhere.
-priv fn linked_folder(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+pub fn linked_folder(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
     let target = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => return .None }
     if target.kind is .Dir { target.file_id() } else { .None }
 }
 
-priv fn size_of(path: str) -> u64 needs { std.sys.Fs } {
+/// What identifies the file at `path`, under any path it has.
+pub fn file_id(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    let file = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => return .None }
+    file.file_id()
+}
+
+pub fn size_of(path: str) -> u64 needs { std.sys.Fs } {
     let s = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return 0 }
     s.len
 }

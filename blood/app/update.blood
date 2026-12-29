@@ -1,0 +1,253 @@
+/// Says that there is a newer GPM, and updates to it when the user asks. GitHub is asked once, when GPM opens; whatever
+/// goes wrong with that is not said, because the user asked for nothing. What goes wrong after a click is.
+///
+/// The download stays in memory: the folder of GPM has nothing of it until `Own.install`, which takes a moment, so GPM
+/// can be closed at any time before that. From the start of that step on, the window takes no input and `games.json`
+/// is the new GPM's.
+namespace gpm.app
+
+/// The latest release that is out: GitHub leaves drafts and pre-releases out of it.
+priv const LATEST_RELEASE: str = "https://api.github.com/repos/Rafaelh9siX/GamePriorityManager/releases/latest"
+/// The answer has a few KB, and the text of the release.
+priv const MAX_ANSWER: u64 = 1048576
+priv const CHECK_MS: u32 = 10_000
+/// For about 3 MB: also for a line of 30 kbit/s.
+priv const DOWNLOAD_MS: u32 = 900_000
+/// How often to look whether the old GPM has ended, and how many times.
+priv const CLEAN_UP_MS: i64 = 500
+priv const CLEAN_UPS: u64 = 20
+
+/// Work for the thread that reaches the web, which the network can hold for long: nothing else waits for it.
+pub enum WebAsk {
+    /// Is there a release newer than this one?
+    Check(gpm.update.Version)
+    /// Opens a page in the browser.
+    Browse(str)
+    Download { own: gpm.update.Own, exe: gpm.update.Exe }
+    /// Puts what was downloaded in the place of this exe, and starts it.
+    Install { own: gpm.update.Own, exe: gpm.update.Exe, content: Vec<u8> }
+    /// Deletes what the last update left. `tries` is how many came before: only the first one is at once.
+    CleanUp { own: gpm.update.Own, tries: u64 }
+}
+
+/// How far the update on offer is.
+enum UpdateStep {
+    Offered
+    /// So many bytes are here.
+    Downloading(u64)
+    /// All of it is here. With `go`, GPM restarts as soon as nothing is in the way; otherwise the user has to say so.
+    Ready { content: Vec<u8>, go: bool }
+    /// From here on the window takes no input, so that nothing can be lost.
+    Installing
+}
+
+/// Call it once, after `State.open`. `version` is that of the running exe; without one there is nothing to compare.
+pub fn State.check_update(mut s: State, version: str) needs { std.sys.Fs } {
+    let exe = gpm.update.Own.of(s.exe_path)
+    s.wanted_web.push(.CleanUp { own: exe.clone(), tries: 0 })
+    s.own_exe = .Some(move exe)
+    let .Some(own) = gpm.update.Version.parse(version) else { return }
+    s.own_version = .Some(own)
+    s.wanted_web.push(.Check(own))
+}
+
+/// The next thing asked for, once. Call it until there is none, after `take_job`.
+pub fn State.take_web(mut s: State) -> Option<WebAsk> needs { std.sys.Fs } {
+    s.start_install()
+    let ask = s.wanted_web.remove(0) catch { std.NotFound { .. } => return .None }
+    .Some(move ask)
+}
+
+/// `told` takes what there is to say before the end.
+pub fn WebAsk.run(a: WebAsk, told: |Done| -> ()) -> Done needs { std.sys.Fs, std.sys.Clock, gpm.win.Web } {
+    match a {
+        .Check(own) => .UpdateChecked(newer_than(own))
+        .Browse(address) => try {
+            gpm.win.Web.browse(address)?
+            .Browsed
+        } catch { gpm.win.LaunchError { code } => .BrowseFailed { address: address.clone(), code } }
+        .Download { own, exe } => try { .Downloaded(download(own, exe, told)?) } catch { gpm.update.NotInstalled { why } => .UpdateFailed(why) }
+        .Install { own, exe, content } => try {
+            own.install(exe, content)?
+            .Installed
+        } catch { gpm.update.NotInstalled { why } => .UpdateFailed(why) }
+        .CleanUp { own, tries } => {
+            if tries > 0 { std.sys.Clock.sleep(std.time.millis(CLEAN_UP_MS)) }
+            .CleanedUp { is_left: own.clean_up(), tries: tries + 1 }
+        }
+    }
+}
+
+priv fn newer_than(own: gpm.update.Version) -> Option<gpm.update.Release> needs { gpm.win.Web } {
+    let .Ok(answer) = try gpm.win.Web.get(LATEST_RELEASE, MAX_ANSWER, CHECK_MS) { _so_far => } else { return .None }
+    let .Some(latest) = gpm.update.Release.read(answer.view_of()) else { return .None }
+    if latest.version.is_newer(own) { .Some(move latest) } else { .None }
+}
+
+priv fn download(own: gpm.update.Own, exe: gpm.update.Exe, told: |Done| -> ()) -> Vec<u8> needs { std.sys.Fs, gpm.win.Web } fails { gpm.update.NotInstalled } {
+    own.check_in_place()?
+    try {
+        let content = gpm.win.Web.get(exe.address, exe.size, DOWNLOAD_MS) { so_far => told(.Downloading(so_far)) }?
+        if !exe.is_whole(content) { fail gpm.update.NotInstalled { why: "the download is damaged. Try again" } }
+        move content
+    } catch {
+        gpm.update.NotInstalled { why } => fail gpm.update.NotInstalled { why }
+        gpm.win.WebError.Windows(code) => fail gpm.update.NotInstalled { why: "the download failed: error $code" }
+        gpm.win.WebError.Status(code) => fail gpm.update.NotInstalled { why: "the download failed: GitHub answered $code" }
+        gpm.win.WebError.TooSlow => fail gpm.update.NotInstalled { why: "the download took too long" }
+        gpm.win.WebError.TooLong => fail gpm.update.NotInstalled { why: "the download is larger than it should be" }
+        gpm.win.WebError.BadAddress => fail gpm.update.NotInstalled { why: "the download has no good address" }
+    }
+}
+
+fn State.browse_update(mut s: State) { if s.update is .Some(r) { s.wanted_web.push(.Browse(r.page.clone())) } }
+
+/// Until GPM is opened again, and a download that runs comes to nothing. The keyboard goes on from where the notice was.
+fn State.close_update(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.update = .None
+    s.update_step = .Offered
+    cmds.focus(if s.suggested.is_empty() { others_toggle() } else { suggested_toggle() })
+}
+
+/// The new exe, when GPM can put it in its own folder. That folder is where `games.json` is whenever it can be written.
+priv fn State.new_exe(s: State) -> Option<gpm.update.Exe> {
+    if !s.has_own_folder() { return .None }
+    if s.update is .Some(r) { r.exe.clone() } else { .None }
+}
+
+priv fn State.has_own_folder(s: State) -> bool {
+    let dir = s.exe_path[0..s.exe_path.len() - gpm.library.file_name(s.exe_path).len()]
+    s.config_path == "${dir}games.json"
+}
+
+/// What the user has to do, or wait for, before GPM can restart; "" for nothing.
+priv fn State.update_wait(s: State) -> str {
+    if s.applying || s.apply_waits { return "wait for the Apply to end" }
+    if s.changes.count() > 0 { return "Apply or Discard your changes" }
+    if s.picking { return "answer the file dialog" }
+    if s.folder_search.is_some() || !s.searched.is_empty() || !s.found_in_folder.is_empty() { return "wait for the folder search, or cancel it" }
+    if s.loading { return "wait for the list to load" }
+    ""
+}
+
+/// The user is in the middle of something that covers the window.
+priv fn State.has_panel(s: State) -> bool { s.menu.is_some() || s.settings_open || s.proposal.is_some() || !s.copies.is_empty() }
+
+/// The button: starts the download, or restarts with what was downloaded.
+fn State.press_update(mut s: State) {
+    if !s.update_wait().is_empty() { return }
+    let .Some(exe) = s.new_exe() else { return }
+    let .Some(own) = s.own_exe.clone() else { return }
+    s.update_error = ""
+    match s.update_step {
+        .Offered => {
+            s.update_step = .Downloading(0)
+            s.wanted_web.push(.Download { own: move own, exe: move exe })
+        }
+        .Ready { content, .. } => s.update_step = .Ready { content: content.clone(), go: true }
+        .Downloading(_) | .Installing => {}
+    }
+}
+
+fn State.finish_download(mut s: State, content: Vec<u8>) {
+    // Else the user closed the notice.
+    if !(s.update_step is .Downloading(_)) { return }
+    // What went wrong meanwhile would go away with this window, before the user reads it.
+    s.update_step = .Ready { content: content.clone(), go: s.status.is_empty() && s.failures.is_empty() }
+}
+
+/// Part of `take_web`. The user may have done anything during the download, so this looks again, and what is in the
+/// way makes them press the button once more: GPM never restarts by surprise later on.
+priv fn State.start_install(mut s: State) needs { std.sys.Fs } {
+    let .Ready { content, go: true } = s.update_step else { return }
+    let .Some(exe) = s.new_exe() else { return }
+    let .Some(own) = s.own_exe.clone() else { return }
+    s.stale = true
+    if s.has_panel() || !s.update_wait().is_empty() {
+        s.update_step = .Ready { content: content.clone(), go: false }
+        return
+    }
+    // The new GPM reads them.
+    s.save_settings()
+    s.wanted_web.push(.Install { own: move own, exe: move exe, content: content.clone() })
+    s.update_step = .Installing
+}
+
+fn State.fail_update(mut s: State, why: str) {
+    if s.update.is_none() { return }
+    s.update_step = .Offered
+    s.update_error = why.clone()
+}
+
+fn State.finish_clean_up(mut s: State, is_left: bool, tries: u64) {
+    let .Some(own) = s.own_exe.clone() else { return }
+    if is_left && tries < CLEAN_UPS { s.wanted_web.push(.CleanUp { own: move own, tries }) }
+}
+
+/// The files are being swapped: do not end the process before `Done.ends_install`.
+pub fn State.is_installing(s: State) -> bool { s.update_step is .Installing && !s.is_replaced }
+
+/// The new GPM has started, and this one has to close.
+pub fn State.is_over(s: State) -> bool { s.is_replaced }
+
+pub fn Done.ends_install(d: Done) -> bool { d is .Installed || d is .UpdateFailed(_) }
+
+/// Whether the work goes on, and gives another result.
+pub fn Done.is_progress(d: Done) -> bool { d is .Downloading(_) }
+
+priv const PAGE_W: f32 = 104.0
+
+pub fn update_notice() -> ui.Id { ui.key("window").child("root").child("update") }
+
+pub fn update_button() -> ui.Id { update_notice().child("install") }
+
+pub fn update_page_button() -> ui.Id { update_notice().child("page") }
+
+pub fn update_close_button() -> ui.Id { update_notice().child("close") }
+
+/// `wait` is `State.update_wait`.
+priv fn State.update_text(s: State, r: gpm.update.Release, own: gpm.update.Version, wait: str) -> str {
+    let new = "GPM ${r.version.text()}"
+    match s.update_step {
+        .Installing => "Restarting as $new..."
+        .Downloading(so_far) => {
+            let size = if r.exe is .Some(e) { e.size } else { 1 }
+            "Downloading $new: ${std.num.min(so_far, size) * 100 / size}%"
+        }
+        .Ready { .. } => if wait.is_empty() { "$new is downloaded. Restart GPM to use it." } else { "$new is downloaded. To restart, $wait." }
+        .Offered => {
+            let first = if s.update_error.is_empty() { "$new is available. This is ${own.text()}." } else { "$new was not installed: ${s.update_error}. This is still ${own.text()}." }
+            if r.exe.is_none() { first }
+            else if !s.has_own_folder() { "$first GPM cannot write to its folder, so download it from \"What's new\"." }
+            else if wait.is_empty() { first }
+            else { "$first To update, $wait." }
+        }
+    }
+}
+
+/// Right below the list, which gives it the place: nothing the user may be about to click moves.
+fn draw_update(s: State, p: Palette, plain: ui.StyleId, mut v: ui.View<Msg>) {
+    let .Some(r) = s.update else { return }
+    let .Some(own) = s.own_version else { return }
+    let wait = s.update_wait()
+    let is_off = !wait.is_empty() || s.update_step is .Downloading(_) || s.update_step is .Installing
+    let card = v.style(ui.Style { bg: .Some(p.base.surface), radius: 8.0, border_w: 1.0, border: .Some(p.pending), pad: ui.Insets { left: 16.0, top: 4.0, right: 8.0, bottom: 4.0 } })
+    let text = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: if s.update_error.is_empty() { .None } else { .Some(p.warning) } })
+    let install = v.style(main_button(p, if is_off { 0.4 } else { 1.0 }))
+    v.row("update", ui.Box { gap: 8.0, align: .Center, style: card }) { mut v =>
+        v.text_box("text", s.update_text(r, own, wait), .Fill, .Hug, text)
+        if s.new_exe().is_some() {
+            // Not `ui.DISABLED` while it is off: that takes the keyboard focus away.
+            v.button_box("install", if s.update_step is .Ready { .. } { "Restart" } else { "Update" }, .Fixed(APPLY_W), .Fixed(BUTTON_H), install, .InstallUpdate)
+            v.describe(0, match s.update_step {
+                .Downloading(_) => "downloading"
+                .Installing => "restarting"
+                .Offered | .Ready { .. } => if wait.is_empty() { "" } else { "unavailable: $wait" }
+            })
+        }
+        v.button_box("page", "What's new", .Fixed(PAGE_W), .Fixed(BUTTON_H), plain, .BrowseUpdate)
+        v.describe_label("What's new in GPM ${r.version.text()}, in the browser")
+        v.button_box("close", "Close", .Fixed(APPLY_W), .Fixed(BUTTON_H), plain, .CloseUpdate)
+        v.describe_label("Close the notice of GPM ${r.version.text()}")
+    }
+}

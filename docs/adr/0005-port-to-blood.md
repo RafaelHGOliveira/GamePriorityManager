@@ -8,4 +8,4 @@ The C# app remains the official version, taking fixes only, until the port does 
 
 A prototype decides whether this goes ahead. The port is abandoned if any of these fails on Windows: a smooth list of about 200 games, working select and search, exe icons in the list, registry reads and writes, or launching the Elevated Worker through UAC. It passed on 2026-12-28, on a PC that elevates without prompting; the prompt itself and declining it are left to the manual smoke test.
 
-Since 2026-12-29 the Blood app is the official version, released as v2.0.0 on the maintainer's order, before the manual smoke test. The C# code is still in the repository, for a fix to v1 if one is needed, and is to be removed later.
+Since 2026-12-29 the Blood app is the official version, released as v2.0.0 on the maintainer's order, before the manual smoke test. On the same day the maintainer had the C# app archived: v1 gets no more fixes, its code left the repository for v2.1.0, and the tag `csharp-final` keeps its last state, with the fixes that v1.2.0 does not have. The v1.2.0 download stays, for PCs without Direct3D 12.

@@ -1,0 +1,586 @@
+/// The update itself through the running app: what the folder has, what starts and what the notice says. A test runs
+/// each step of it, so it decides what comes between them. The exes are texts, and GitHub and the shell are not there.
+namespace gpm.app.app_tests
+
+const EXE: str = "C:\\GPM\\gpm.exe"
+const DOWNLOAD: str = "https://github.com/Rafaelh9siX/GamePriorityManager/releases/download/v2.2.0/GPM.exe"
+const RUNNING: str = "the running gpm"
+const NEW: str = "the new gpm"
+/// From `sha256sum`, not from GPM.
+const NEW_SHA: str = "9204f9ade3d9c17b4705bc09cc1ce5b00a0eed4e1b262cecc80c228e967710ed"
+
+/// GitHub has v2.2.0 as the latest, with this as its exe.
+fn publish_exe(content: str) needs { gpm.win.WebControl } {
+    gpm.win.WebControl.put(LATEST, "{\"tag_name\":\"v2.2.0\",\"html_url\":\"${page_of("v2.2.0")}\",\"assets\":[{\"name\":\"GPM.exe\",\"size\":${NEW.len()},\"digest\":\"sha256:$NEW_SHA\",\"browser_download_url\":\"$DOWNLOAD\"}]}")
+    gpm.win.WebControl.put(DOWNLOAD, content)
+}
+
+/// GPM 2.1.0 with one game, and GitHub's answer on screen.
+fn offered() -> Running needs { std.sys.Fs, gpm.win.Registry, gpm.win.Web } fails { std.sys.IoError } {
+    let r = start(["a"])?
+    std.sys.write_text(EXE, RUNNING)?
+    r.state.check_update("2.1.0")
+    r.reach_web()
+    r
+}
+
+/// Every file in the folder of GPM, with what it has.
+fn folder() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list("C:\\GPM")? {
+        if e.name == "games.json" { continue }
+        out.push("${e.name}: ${std.text.from_utf8_lossy(std.sys.Fs.read("C:\\GPM\\${e.name}")?)}")
+    }
+    out
+}
+
+test "one click puts the new exe in the place of the old one and starts it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish_exe(NEW)
+        let r = offered()?
+        let games = std.sys.Fs.read_text(FILE)?
+        assert r.text(gpm.app.update_button()) == .Some("Update")
+        r.click(gpm.app.update_button())
+        r.reach_web()
+        assert std.sys.Fs.read_text(EXE)? == NEW && std.sys.Fs.read_text(FILE)? == games
+        assert gpm.win.WebControl.started() == [EXE.clone()] && r.state.is_over()
+        // The old exe is still running, so it can only be put aside. The new GPM clears it.
+        assert folder()?.len() == 2
+        let next = just_opened()
+        next.state.check_update("2.2.0")
+        next.reach_web()
+        assert folder()? == ["gpm.exe: $NEW"] && next.notice() == .None
+        assert !next.state.is_over() && std.sys.Fs.read_text(FILE)? == games
+    }
+}
+
+/// A disk where one thing goes wrong: `write` is full, `damage` gives back other bytes than were written, `aside` and
+/// `name` refuse one of the two renames, `lost` refuses the second one and the way back, and `delete` keeps the old exe.
+layer Fs.Breaking(move what: str): std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        if what == "write" { fail std.sys.IoError { kind: .Other { code: 28 }, path: "C:\\GPM" } }
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        if what == "damage" && path.ends_with(".new") { return std.bytes.of_str("the new gqm") }
+        std.sys.Fs.read(path)?
+    }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        let is_refused = match what {
+            "aside" => to.ends_with(".old")
+            "name" => from.ends_with(".new")
+            "lost" => from.ends_with(".new") || from.ends_with(".old")
+            _ => false
+        }
+        if is_refused { fail std.sys.IoError { kind: .Denied, path: from.clone() } }
+        std.sys.Fs.rename(from, to)?
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        if what == "delete" && path.ends_with(".old") { fail std.sys.IoError { kind: .Denied, path: path.clone() } }
+        std.sys.Fs.remove(path)?
+    }
+    ..
+}
+
+/// The update failed for this reason, and nothing came of it but that.
+fn Running.check_failed(r: Running, why: str) needs { std.sys.Fs, gpm.win.WebControl } fails { std.sys.IoError } {
+    assert folder()? == ["gpm.exe: $RUNNING"] && gpm.win.WebControl.started().is_empty()
+    let said = r.notice() ?? ""
+    assert said.starts_with("GPM 2.2.0 was not installed: ") && said.contains(why) && said.ends_with("This is still 2.1.0.")
+    assert !r.state.is_over() && !r.state.is_installing() && r.rows() == ["a/Manual/a.exe"] && r.count() == "0 pending"
+}
+
+test "a download that fails or is not the right file leaves everything as it was, and says why" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish_exe("")
+        let r = offered()?
+        for (content, why) in [("the new gqm", "damaged"), ("the new g", "damaged"), ("", "damaged"), ("$NEW, and more", "larger")] {
+            gpm.win.WebControl.put(DOWNLOAD, content)
+            r.click(gpm.app.update_button())
+            r.reach_web()
+            r.check_failed(why)?
+        }
+        for (refusal, why) in [(gpm.win.WebError.Windows(12030), "error 12030"), (.Status(404), "GitHub answered 404"), (.TooSlow, "too long")] {
+            gpm.win.WebControl.refuse(DOWNLOAD, refusal)
+            r.click(gpm.app.update_button())
+            r.reach_web()
+            r.check_failed(why)?
+        }
+        // Trying again is all it takes, and the reason goes away with it.
+        gpm.win.WebControl.put(DOWNLOAD, NEW)
+        r.click(gpm.app.update_button())
+        assert !(r.notice() ?? "").contains("not installed")
+        r.reach_web()
+        assert std.sys.Fs.read_text(EXE)? == NEW && r.state.is_over()
+    }
+}
+
+test "a full disk, a damaged file and a refused rename leave the old exe under its name, and say why" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish_exe(NEW)
+        let r = offered()?
+        for (what, why) in [("write", "No space left"), ("damage", "not what was downloaded"), ("aside", "Permission denied"), ("name", "Permission denied")] {
+            r.click(gpm.app.update_button())
+            provide { Fs.Breaking(what.clone()) } { r.reach_web() }
+            r.check_failed(why)?
+        }
+        gpm.win.WebControl.break_start(225)
+        r.click(gpm.app.update_button())
+        r.reach_web()
+        r.check_failed("error 225")?
+        gpm.win.WebControl.break_start(0)
+        r.click(gpm.app.update_button())
+        r.reach_web()
+        assert std.sys.Fs.read_text(EXE)? == NEW && r.state.is_over()
+    }
+}
+
+test "an exe that cannot get its name back is whole, and the notice says what it is called" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish_exe(NEW)
+        let r = offered()?
+        r.click(gpm.app.update_button())
+        provide { Fs.Breaking("lost") } { r.reach_web() }
+        let left = folder()?
+        assert left.len() == 1 && left[0].ends_with(".old: $RUNNING")
+        let name = left[0][0..left[0].len() - ": $RUNNING".len()].clone()
+        assert (r.notice() ?? "").contains("GPM is now called $name: rename it to gpm.exe") && gpm.win.WebControl.started().is_empty()
+    }
+}
+
+/// The Update button says that it is off, and why, to eyes and to a screen reader; and it is.
+fn Running.check_waits(mut r: Running, why: str) needs { std.sys.Fs } {
+    assert (r.notice() ?? "").ends_with(" To update, $why.")
+    assert r.scene.a11y.speak(gpm.app.update_button()).contains("unavailable: $why")
+    let i = r.scene.slab.v.decl.find(gpm.app.update_button())
+    let .Some(at) = i else { assert false; return }
+    assert r.scene.slab.v.decl.styles[r.scene.slab.v.decl.style[at.to_u64()].to_u64()].opacity < 1.0
+    r.click(gpm.app.update_button())
+    assert r.state.take_web() is .None
+}
+
+/// The Update button works, and is not pressed.
+fn Running.check_ready(r: Running) {
+    assert !(r.notice() ?? "To update").contains("To update") && !r.scene.a11y.speak(gpm.app.update_button()).contains("unavailable")
+}
+
+test "Pending Changes and a running Apply make the update wait, and it says so" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory, gpm.win.ElevatedWorker.InProcess } {
+        publish_exe(NEW)
+        let r = offered()?
+        r.check_ready()
+        r.choose(0, 5)
+        r.check_waits("Apply or Discard your changes")
+        r.click_apply()
+        r.check_waits("wait for the Apply to end")
+        r.work()
+        r.check_ready()
+        assert cpu_of("a.exe")? == .Some(3) && gpm.win.WebControl.asked() == [LATEST.clone()]
+        r.click(gpm.app.update_button())
+        r.reach_web()
+        assert r.state.is_over()
+    }
+}
+
+test "a scan, an open file dialog and the search of a folder make the update wait, and it says so" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish_exe(NEW)
+        put_file("D:\\Ports\\rpcs3.exe")?
+        let r = offered()?
+        r.click(rescan_button())
+        r.check_waits("wait for the list to load")
+        r.finish_load()
+        r.click(gpm.app.folder_button())
+        r.check_waits("answer the file dialog")
+        r.answer(.Some("D:\\Ports"))
+        r.check_waits("wait for the folder search, or cancel it")
+        r.click(gpm.app.folder_button())
+        r.check_ready()
+        r.click(add_button())
+        r.check_waits("answer the file dialog")
+        r.answer(.None)
+        r.check_ready()
+        assert folder()? == ["gpm.exe: $RUNNING"]
+    }
+}
+
+/// Presses the button and stops where the new exe is here and nothing is done with it yet.
+fn Running.download(mut r: Running) needs { std.sys.Fs, gpm.win.Web } {
+    r.click(gpm.app.update_button())
+    let .Some(ask) = r.state.take_web() else { assert false; return }
+    r.end_web(ask)
+}
+
+test "edits made during the download stay, and GPM restarts only when the user says so again" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory, gpm.win.ElevatedWorker.InProcess } {
+        publish_exe(NEW)
+        let r = offered()?
+        r.click(gpm.app.update_button())
+        let .Some(download) = r.state.take_web() else { assert false; return }
+        r.choose(0, 5)
+        r.end_web(download)
+        r.reach_web()
+        assert r.count() == "1 pending" && r.cpu(0) == .Some("High") && !r.state.is_over()
+        assert r.notice() == .Some("GPM 2.2.0 is downloaded. To restart, Apply or Discard your changes.") && r.text(gpm.app.update_button()) == .Some("Restart")
+        assert folder()? == ["gpm.exe: $RUNNING"]
+        r.click(gpm.app.update_button())
+        r.reach_web()
+        assert !r.state.is_over()
+        r.apply()
+        r.reach_web()
+        // No surprise either once nothing is in the way.
+        assert cpu_of("a.exe")? == .Some(3) && !r.state.is_over() && r.notice() == .Some("GPM 2.2.0 is downloaded. Restart GPM to use it.")
+        r.click(gpm.app.update_button())
+        r.reach_web()
+        assert r.state.is_over() && std.sys.Fs.read_text(EXE)? == NEW
+        // It was downloaded once.
+        assert gpm.win.WebControl.asked() == [LATEST.clone(), DOWNLOAD.clone()]
+    }
+}
+
+test "what went wrong during the download stays to be read" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish_exe(NEW)
+        let r = offered()?
+        r.click(gpm.app.update_button())
+        let .Some(download) = r.state.take_web() else { assert false; return }
+        r.state.finish(.BrowseFailed { address: "https://github.com/", code: 5 })
+        r.end_web(download)
+        r.reach_web()
+        assert r.status().contains("Could not open https://github.com/") && !r.state.is_over()
+        assert r.notice() == .Some("GPM 2.2.0 is downloaded. Restart GPM to use it.") && folder()? == ["gpm.exe: $RUNNING"]
+        r.click(gpm.app.update_button())
+        r.reach_web()
+        assert r.state.is_over() && std.sys.Fs.read_text(EXE)? == NEW
+    }
+}
+
+test "what is open when the download ends stays open" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish_exe(NEW)
+        let r = offered()?
+        r.click(gpm.app.update_button())
+        let .Some(download) = r.state.take_web() else { assert false; return }
+        r.click(gpm.app.cpu_button(0))
+        r.end_web(download)
+        r.reach_web()
+        assert r.state.menu.is_some() && !r.state.is_over()
+        r.click(gpm.app.menu_item(5))
+        assert r.cpu(0) == .Some("High") && r.count() == "1 pending"
+        r.click(root().child("bar").child("discard"))
+        r.click(gpm.app.settings_button())
+        r.reach_web()
+        assert r.state.settings_open && !r.state.is_over()
+        r.press(.Escape)
+        r.click(gpm.app.update_button())
+        r.reach_web()
+        assert r.state.is_over()
+    }
+}
+
+test "a setting changed right before the swap is saved for the new GPM, which gets no input of the old one" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish_exe(NEW)
+        let r = offered()?
+        r.click(gpm.app.update_button())
+        let .Some(download) = r.state.take_web() else { assert false; return }
+        r.click(gpm.app.settings_button())
+        r.click(gpm.app.theme_choice("light"))
+        r.press(.Escape)
+        r.end_web(download)
+        assert config()?.theme == "auto"
+        let .Some(install) = r.state.take_web() else { assert false; return }
+        // Before the new one can read it.
+        assert config()?.theme == "light" && r.state.is_installing()
+        r.frame()
+        assert r.notice() == .Some("Restarting as GPM 2.2.0...")
+        let before = std.sys.Fs.read_text(FILE)?
+        r.choose_nothing()
+        r.end_web(install)
+        r.state.save_settings()
+        assert r.state.take_job() is .None && r.state.take_web() is .None
+        assert r.state.is_over() && !r.state.is_installing() && r.count() == "0 pending" && std.sys.Fs.read_text(FILE)? == before
+    }
+}
+
+/// Presses what would change something.
+fn Running.choose_nothing(mut r: Running) {
+    for id in [gpm.app.remove_button(0), gpm.app.cpu_button(0), gpm.app.settings_button(), rescan_button(), add_button(), gpm.app.update_close_button()] { r.click(id) }
+    assert r.state.menu.is_none() && !r.state.settings_open && r.notice().is_some()
+}
+
+test "when the swap fails after all, the window takes input again" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish_exe(NEW)
+        gpm.win.WebControl.break_start(5)
+        let r = offered()?
+        r.click(gpm.app.update_button())
+        r.reach_web()
+        r.choose(0, 5)
+        assert r.count() == "1 pending" && r.text(gpm.app.update_button()) == .Some("Update")
+    }
+}
+
+test "the download shows how far it is, and the window goes on under it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish_exe(NEW)
+        let r = offered()?
+        r.click(gpm.app.update_button())
+        assert r.notice() == .Some("Downloading GPM 2.2.0: 0%") && r.scene.a11y.speak(gpm.app.update_button()).contains("downloading")
+        let .Some(download) = r.state.take_web() else { assert false; return }
+        // A second click asks for nothing.
+        r.click(gpm.app.update_button())
+        assert r.state.take_web() is .None
+        r.state.finish(.Downloading(5))
+        r.scene.invalidate()
+        r.frame()
+        assert r.notice() == .Some("Downloading GPM 2.2.0: 45%")
+        r.input(.Focus { id: search_field() })
+        r.input(.Commit { text: "zzz" })
+        assert r.rows().is_empty()
+        r.end_web(download)
+        assert r.notice() == .Some("GPM 2.2.0 is downloaded. Restart GPM to use it.")
+    }
+}
+
+test "a notice closed during the download ends the update, and nothing is left" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        for content in [NEW, "the new gqm"] {
+            publish_exe(content)
+            let r = offered()?
+            r.click(gpm.app.update_button())
+            let .Some(download) = r.state.take_web() else { assert false; return }
+            r.click(gpm.app.update_close_button())
+            r.end_web(download)
+            r.reach_web()
+            assert r.notice() == .None && r.status() == "" && !r.state.is_over() && !r.state.is_installing()
+            assert folder()? == ["gpm.exe: $RUNNING"] && gpm.win.WebControl.started().is_empty()
+        }
+    }
+}
+
+test "in a folder that cannot be written there is only the link, and nothing is left there" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish_exe(NEW)
+        std.sys.Fs.make_dir_all("C:\\Temp")?
+        // As in `config_tests.blood`: a folder that is not there cannot be written.
+        let r = just_opened_at("Q:\\nope\\gpm.exe")
+        r.finish_load()
+        r.state.check_update("2.1.0")
+        r.reach_web()
+        assert r.text(gpm.app.update_button()) == .None && r.text(gpm.app.update_page_button()).is_some()
+        assert (r.notice() ?? "").contains("GPM cannot write to its folder")
+        r.click(gpm.app.update_page_button())
+        r.reach_web()
+        assert gpm.win.WebControl.browsed() == [page_of("v2.2.0")]
+        // The folder of the first test, which can be written, is left clean.
+        let other = offered()?
+        assert other.text(gpm.app.update_button()).is_some() && folder()? == ["gpm.exe: $RUNNING"]
+    }
+}
+
+test "a release without an exe to check has only the link" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish("v2.2.0")
+        let r = offered()?
+        assert r.notice() == .Some("GPM 2.2.0 is available. This is 2.1.0.")
+        assert r.text(gpm.app.update_button()) == .None && r.text(gpm.app.update_page_button()).is_some()
+    }
+}
+
+test "a game removed right before the download ends is gone for the new GPM too" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory, gpm.win.ElevatedWorker.InProcess } {
+        publish_exe(NEW)
+        let r = offered()?
+        r.click(gpm.app.update_button())
+        let .Some(download) = r.state.take_web() else { assert false; return }
+        r.click(gpm.app.remove_button(0))
+        r.end_web(download)
+        // The UI loop hands out the jobs first.
+        let find = r.job()
+        r.reach_web()
+        assert !r.state.is_over() && config()?.manual_games.is_empty()
+        r.end(find)
+        r.finish_load()
+        r.click(gpm.app.update_button())
+        r.reach_web()
+        assert r.state.is_over() && config()?.manual_games.is_empty()
+    }
+}
+
+/// Another copy of GPM, opened from the same exe: a window, a state and a process of its own.
+fn open_other() -> Running needs { std.sys.Fs, gpm.win.Registry, gpm.win.Web } {
+    let r = open()
+    r.state.check_update("2.1.0")
+    r.reach_web()
+    r
+}
+
+test "two copies download at once, one updates, and the other neither undoes that nor stops working" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory, gpm.win.ElevatedWorker.InProcess } {
+        publish_exe(NEW)
+        let a = offered()?
+        let b = open_other()
+        a.click(gpm.app.update_button())
+        b.click(gpm.app.update_button())
+        let .Some(download_b) = b.state.take_web() else { assert false; return }
+        a.reach_web()
+        assert a.state.is_over() && gpm.win.WebControl.started() == [EXE.clone()]
+        b.end_web(download_b)
+        b.reach_web()
+        let after = folder()?
+        assert !b.state.is_over() && gpm.win.WebControl.started().len() == 1 && std.sys.Fs.read_text(EXE)? == NEW && after.len() == 2
+        assert (b.notice() ?? "").contains("another window of GPM already updated it. Close this one and open GPM again")
+        // It says so again, without another download.
+        let asked = gpm.win.WebControl.asked().len()
+        b.click(gpm.app.update_button())
+        b.reach_web()
+        assert folder()? == after && gpm.win.WebControl.asked().len() == asked && (b.notice() ?? "").contains("already updated it")
+        // The rest of it works as before.
+        b.choose(0, 5)
+        b.apply()
+        assert cpu_of("a.exe")? == .Some(3) && b.count() == "0 pending"
+    }
+}
+
+test "while another copy swaps its files, this one touches none of them" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish_exe(NEW)
+        let r = offered()?
+        std.sys.write_text("$EXE.gpm-77-1.new", "of the other copy")?
+        let before = folder()?
+        {
+            let other = std.sys.Fs.open(EXE, .Read)?
+            defer std.sys.Fs.close_quiet(move other)
+            std.sys.Fs.lock(other, .ExclusiveNonBlocking)?
+            r.click(gpm.app.update_button())
+            r.reach_web()
+            assert (r.notice() ?? "").contains("another window of GPM is updating it") && folder()? == before
+            // Opened just now, it also clears what is left.
+            let third = open_other()
+            assert folder()? == before && third.notice().is_some()
+        }
+        let last = open_other()
+        assert folder()? == ["gpm.exe: $RUNNING"] && last.notice().is_some()
+    }
+}
+
+test "the next start waits for the old GPM to end before it clears, and gives up in the end" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish_exe(NEW)
+        let r = offered()?
+        r.click(gpm.app.update_button())
+        r.reach_web()
+        let next = open()
+        next.state.check_update("2.2.0")
+        provide { Fs.Breaking("delete") } {
+            // The window needs nothing of it, and the check is not held back.
+            for _ in 0..5 {
+                let .Some(ask) = next.state.take_web() else { assert false; return }
+                next.end_web(ask)
+            }
+            assert folder()?.len() == 2 && next.status() == ""
+        }
+        next.reach_web()
+        assert folder()? == ["gpm.exe: $NEW"]
+        // One that never ends, as a second copy that stays open. The next start tries again.
+        std.sys.write_text("$EXE.gpm-1-2.old", RUNNING)?
+        let long = open()
+        long.state.check_update("2.2.0")
+        provide { Fs.Breaking("delete") } { long.reach_web() }
+        assert folder()?.len() == 2 && long.state.take_web() is .None && long.status() == ""
+        let later = open()
+        later.state.check_update("2.2.0")
+        later.reach_web()
+        assert folder()? == ["gpm.exe: $NEW"]
+    }
+}
+
+test "only the files of an update of this exe are cleared" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        let r = start(["a"])?
+        std.sys.write_text(EXE, RUNNING)?
+        let kept = [
+            "gpm.exe.old", "gpm.exe.new", "gpm.exe.gpm-1-2.old.txt", "gpm.exe.gpm-1.old", "gpm.exe.gpm-1-2-3.old", "gpm.exe.gpm--2.old"
+            "gpm.exe.gpm-a-2.old", "gpm.exe.gpm-1-2.bak", "gpm.exe.gpm-.old", "other.exe.gpm-1-2.old", "my gpm.exe.gpm-1-2.new", "GPM-v2.0.0.exe"
+        ]
+        for name in kept { std.sys.write_text("C:\\GPM\\$name", "of the user")? }
+        std.sys.Fs.make_dir_all("C:\\GPM\\gpm.exe.gpm-5-6.old")?
+        for name in ["gpm.exe.gpm-1-2.old", "gpm.exe.gpm-34567-890123456789.new"] { std.sys.write_text("C:\\GPM\\$name", "of gpm")? }
+        r.state.check_update("2.1.0")
+        r.reach_web()
+        for name in kept { assert std.sys.Fs.exists("C:\\GPM\\$name")? }
+        assert std.sys.Fs.exists("C:\\GPM\\gpm.exe.gpm-5-6.old")?
+        assert !std.sys.Fs.exists("$EXE.gpm-1-2.old")? && !std.sys.Fs.exists("$EXE.gpm-34567-890123456789.new")?
+    }
+}
+
+test "the exe keeps the name and the capitals that the user gave it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish_exe(NEW)
+        std.sys.Fs.make_dir_all("C:\\GPM")?
+        std.sys.write_text("C:\\GPM\\My GPM (new).exe", RUNNING)?
+        // As typed in a console: Windows does not mind.
+        let r = just_opened_at("C:\\GPM\\my gpm (NEW).EXE")
+        r.finish_load()
+        r.state.check_update("2.1.0")
+        r.reach_web()
+        r.click(gpm.app.update_button())
+        r.reach_web()
+        assert std.sys.Fs.read_text("C:\\GPM\\My GPM (new).exe")? == NEW
+        assert gpm.win.WebControl.started() == ["C:\\GPM\\My GPM (new).exe"] && !std.sys.Fs.exists("C:\\GPM\\GPM.exe")?
+    }
+}
+
+test "the update works by keyboard alone, and the focus stays on its button" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish_exe(NEW)
+        let r = offered()?
+        r.input(.Focus { id: gpm.app.choice_button(0, .Gpu) })
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.update_button()
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.update_page_button()
+        r.input(.Focus { id: gpm.app.update_button() })
+        r.press(.Enter)
+        assert r.scene.focused() == gpm.app.update_button()
+        gpm.win.WebControl.put(DOWNLOAD, "the new gqm")
+        r.reach_web()
+        assert r.scene.focused() == gpm.app.update_button() && (r.notice() ?? "").contains("damaged")
+        gpm.win.WebControl.put(DOWNLOAD, NEW)
+        r.press(.Space)
+        r.reach_web()
+        assert r.state.is_over()
+    }
+}
+
+test "the notice of a failure has the colours of the theme and stays inside the window, however long it is" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish_exe(NEW)
+        for theme in ["dark", "light"] {
+            let r = start_themed(theme)?
+            std.sys.write_text(EXE, RUNNING)?
+            r.state.check_update("2.1.0")
+            r.reach_web()
+            r.click(gpm.app.update_button())
+            let long = ""
+            for _ in 0..12 { long.push("a long folder name\\") }
+            r.state.finish(.UpdateFailed(long))
+            r.scene.invalidate()
+            r.frame()
+            let p = gpm.app.Palette.of(theme == "light")
+            let d = r.scene.slab.v.decl
+            for (id, color) in [(gpm.app.update_notice().child("text"), p.warning), (gpm.app.update_button(), p.base.bg)] {
+                let .Some(i) = d.find(id) else { assert false; return }
+                assert d.styles[d.style[i.to_u64()].to_u64()].color == .Some(color)
+            }
+            let .Some(notice) = r.scene.rect_of(gpm.app.update_notice()) else { assert false; return }
+            let .Some(text) = r.scene.rect_of(gpm.app.update_notice().child("text")) else { assert false; return }
+            let .Some(button) = r.scene.rect_of(gpm.app.update_button()) else { assert false; return }
+            let .Some(close) = r.scene.rect_of(gpm.app.update_close_button()) else { assert false; return }
+            let .Some(apply) = r.scene.rect_of(root().child("bar").child("apply")) else { assert false; return }
+            assert text.x + text.w <= button.x && text.y >= notice.y && text.y + text.h <= notice.y + notice.h
+            assert close.x + close.w <= gpm.app.WIDTH && apply.y + apply.h <= gpm.app.HEIGHT
+        }
+    }
+}

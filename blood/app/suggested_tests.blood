@@ -1,0 +1,314 @@
+/// Suggested Games through the running app: what Windows recognised goes in, what is offered comes out.
+namespace gpm.app.app_tests
+
+const ROCKET: str = "D:\\rocketleague\\Binaries\\Win64\\RocketLeague.exe"
+const ROCKET_OFFER: str = "Rocket League | D:\\rocketleague\\Binaries\\Win64\\RocketLeague.exe"
+const ROCKET_ROW: str = "Rocket League/Manual/rocketleague.exe"
+
+/// A game on the disk that Windows recognised and no Store has.
+fn put_recognised(id: str, path: str) needs { std.sys.Fs, gpm.win.Registry } fails { std.sys.IoError, gpm.win.RegError } {
+    std.sys.Fs.make_dir_all("C:\\GPM")?
+    put_file(path)?
+    recognise(id, path)?
+}
+
+/// The rows of the section, opened if it is there, as `name | path`.
+fn Running.suggestions(mut r: Running) -> Vec<str> {
+    let out: Vec<str> = []
+    if r.scene.rect_of(gpm.app.suggested_toggle()).is_none() { return out }
+    if !r.state.suggested_open { r.click(gpm.app.suggested_toggle()) }
+    for i in 0..r.state.suggested.len() {
+        let line = gpm.app.suggested_id(i).child("line")
+        if r.text(line.child("name").child("text")) is .Some(name) { out.push("$name | ${r.text(line.child("path").child("text")) ?? "?"}") }
+    }
+    out
+}
+
+/// Presses "Add" or else "Dismiss" and lets what follows end.
+fn Running.answer_offer(mut r: Running, i: u64, add: bool) needs { std.sys.Fs, gpm.win.Registry } {
+    r.click(gpm.app.suggested_button(i, add))
+    r.finish_load()
+}
+
+/// What is offered after a Rescan, and after GPM is opened again. The same in both, or the test fails.
+fn Running.suggestions_later(mut r: Running) -> Vec<str> needs { std.sys.Fs, gpm.win.Registry } {
+    r.rescan()
+    let again = open()
+    let offered = again.suggestions()
+    assert offered == r.suggestions()
+    offered
+}
+
+test "a game that Windows recognised and no Store has is offered apart from the list" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_steam()?
+        put_recognised("rl", ROCKET)?
+        let before = gpm.win.MemoryRegistry.dump()
+        let r = open()
+        assert r.rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/"] && r.status() == ""
+        // The title says how many before the section is opened.
+        assert r.text(gpm.app.suggested_toggle()) == .Some("Suggested games (1)") && r.scene.rect_of(gpm.app.suggested_id(0)).is_none()
+        assert r.suggestions() == [ROCKET_OFFER] && r.suggestions_later() == [ROCKET_OFFER]
+        assert gpm.win.MemoryRegistry.dump() == before && r.count() == "0 pending"
+    }
+}
+
+test "with nothing to offer nothing is shown" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_steam()?
+        // Windows still knows it, and it is gone from the disk.
+        recognise("gone", "D:\\old\\old.exe")?
+        let r = open()
+        assert r.scene.rect_of(gpm.app.suggested_toggle()).is_none() && r.rows().len() == 2
+        assert !std.sys.Fs.read_text(FILE)?.contains("dismissedExes")
+    }
+}
+
+test "an accepted one is a Manual Game, and once removed it is not offered again" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_recognised("rl", ROCKET)?
+        let r = open()
+        assert r.suggestions() == [ROCKET_OFFER]
+        r.answer_offer(0, true)
+        assert r.rows() == [ROCKET_ROW] && r.suggestions().is_empty() && manual_exes()? == [ROCKET.clone()] && r.status() == ""
+        assert r.suggestions_later().is_empty() && r.rows() == [ROCKET_ROW] && open().rows() == [ROCKET_ROW]
+        r.remove(0)
+        assert r.rows().is_empty() && r.suggestions().is_empty()
+        assert r.suggestions_later().is_empty() && r.rows().is_empty()
+    }
+}
+
+test "a dismissed one stays away, the others stay, and pending edits are kept" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_recognised("rl", ROCKET)?
+        put_recognised("other", "D:\\Games\\Some Game\\sg.exe")?
+        gpm.library.Config { manual_games: [manual("a", .Some("C:\\g\\a.exe"))] }.save(FILE)?
+        let r = open()
+        r.choose(0, 5)
+        assert r.suggestions() == [ROCKET_OFFER, "Some Game | D:\\Games\\Some Game\\sg.exe"]
+        r.answer_offer(0, false)
+        let left = ["Some Game | D:\\Games\\Some Game\\sg.exe"]
+        assert r.suggestions() == left && r.rows() == ["a/Manual/a.exe"] && r.count() == "1 pending"
+        assert r.suggestions_later() == left
+        // Written in another way it is the same path.
+        recognise("rl", "d:/RocketLeague/Binaries/Win64/rocketleague.exe")?
+        assert r.suggestions_later() == left
+    }
+}
+
+test "a dismissal that cannot be saved is said after a failed Apply, not in its place" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        put_recognised("rl", ROCKET)?
+        let r = start(["a"])?
+        r.refuse_apply()
+        assert r.suggestions() == [ROCKET_OFFER]
+        std.sys.Fs.remove(FILE)?
+        std.sys.Fs.make_dir_all(FILE)?
+        r.answer_offer(0, false)
+        assert r.status().starts_with("$REFUSED — Could not dismiss the game: C:\\GPM\\games.json: ") && r.suggestions() == [ROCKET_OFFER]
+    }
+}
+
+test "adding a dismissed one by hand undoes that, and removing it then is a removal" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_recognised("rl", ROCKET)?
+        let r = open()
+        assert r.suggestions().len() == 1
+        r.answer_offer(0, false)
+        assert config()?.dismissed_exes == [ROCKET.clone()]
+        r.add(ROCKET)
+        assert r.rows() == ["RocketLeague/Manual/rocketleague.exe"] && config()?.dismissed_exes.is_empty()
+        r.remove(0)
+        assert r.suggestions_later().is_empty() && r.rows().is_empty()
+    }
+}
+
+test "an answer given while a scan runs holds when it ends" {
+    for add in [true, false] {
+        for scan_ends_first in [false, true] {
+            provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+                put_recognised("rl", ROCKET)?
+                let r = open()
+                assert r.suggestions().len() == 1
+                r.click(rescan_button())
+                let find = r.job()
+                // It found the game, before the user answers or after.
+                let late: Option<gpm.app.Done> = if scan_ends_first { .Some(find.run()) } else { .None }
+                r.answer_offer(0, add)
+                r.state.finish(late ?? find.run())
+                r.scene.invalidate()
+                r.finish_load()
+                assert r.suggestions().is_empty() && !r.state.loading && r.status() == ""
+                assert r.rows().len() == (if add { 1 } else { 0 }) && r.suggestions_later().is_empty()
+            }
+        }
+    }
+}
+
+test "shortcuts and Graphics Preferences offer nothing" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        std.sys.Fs.make_dir_all("C:\\GPM")?
+        put_file("D:\\tool\\tool.exe")?
+        set_gpu_value("D:\\tool\\tool.exe", "GpuPreference=2;")?
+        put_file("D:\\other\\other.exe")?
+        // It is read: the Port that another one leads to is found.
+        put_darner("D:\\darner")?
+        gpm.programs.shortcuts_tests.set_folders()?
+        put_link(DESKTOP, "other.lnk", "D:\\other\\other.exe")?
+        put_link(DESKTOP, "GTA.lnk", "D:\\darner\\play.cmd")?
+        let r = open()
+        assert r.suggestions().is_empty() && r.rows() == [DARNER_ROW]
+    }
+}
+
+/// The fake files answer at once, so what this says is that GPM does not even look there.
+test "a game on another PC is not offered" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_recognised("name", "\\\\NAS\\Games\\One\\one.exe")?
+        put_recognised("letter", "Z:\\Second Game\\two.exe")?
+        // Windows connects this drive again at each start.
+        let drive = gpm.win.Key.new(.CurrentUser, "Network")
+        gpm.win.Registry.set_str(drive, "Z", "RemotePath", "\\\\NAS\\Games")?
+        let r = open()
+        assert r.suggestions().is_empty() && config()?.unidentified_exes.is_empty()
+        gpm.win.Registry.delete_value(drive, "Z", "RemotePath")?
+        assert r.suggestions_later() == ["Second Game | Z:\\Second Game\\two.exe"]
+    }
+}
+
+test "nothing of a listed game is offered" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_steam()?
+        // Hades has no exe that GPM can pick yet, and it is in the list all the same.
+        put_recognised("store", "$HADES\\setup\\setup.exe")?
+        put_recognised("below", "C:\\Steam\\steamapps\\common\\CS2\\tools\\editor.exe")?
+        install_larp()?
+        put_recognised("cache", "$LARP\\cache\\0f\\larp-fast.exe")?
+        put_recognised("beside", "D:\\mine\\launcher.exe")?
+        put_recognised("ps3", "D:\\roms\\rpcs3.exe")?
+        put_recognised("next", "D:\\roms\\tool.exe")?
+        // An Emulator can be in the folder with all the games.
+        put_recognised("game", "D:\\roms\\Some Game\\sg.exe")?
+        gpm.library.Config { manual_games: [manual("Mine", .Some("D:\\mine\\game.exe"))] }.save(FILE)?
+        let r = open()
+        assert r.rows().len() == 5
+        assert r.suggestions() == ["Some Game | D:\\roms\\Some Game\\sg.exe"]
+    }
+}
+
+test "nothing of a removed Port is offered" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_larp()?
+        put_recognised("cache", "$LARP\\cache\\0f\\larp-fast.exe")?
+        let r = open()
+        assert r.rows() == [LARP_ROW]
+        r.remove(0)
+        assert r.suggestions().is_empty() && r.suggestions_later().is_empty() && r.rows().is_empty()
+    }
+}
+
+test "installers, and a Port whose setup has not ended, are not offered" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_recognised("setup", "D:\\new\\GameSetup.exe")?
+        put_recognised("unins", "D:\\new\\unins000.exe")?
+        put_recognised("larp", "$LARP\\larp-launcher.exe")?
+        let r = open()
+        assert r.suggestions().is_empty() && r.rows().is_empty()
+    }
+}
+
+test "when Windows cannot be asked, what was offered stays" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_recognised("rl", ROCKET)?
+        let r = open()
+        gpm.win.MemoryRegistry.lock("HKCU\\System\\GameConfigStore\\Children")
+        assert r.suggestions_later() == [ROCKET_OFFER]
+    }
+}
+
+test "an answer that cannot be saved is said, and the game is still offered" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_recognised("rl", ROCKET)?
+        let r = open()
+        assert r.suggestions() == [ROCKET_OFFER]
+        std.sys.Fs.remove(FILE)?
+        std.sys.Fs.make_dir_all(FILE)?
+        r.click(gpm.app.suggested_button(0, false))
+        r.finish_load()
+        assert r.status().starts_with("Could not dismiss the game: ") && r.suggestions() == [ROCKET_OFFER]
+    }
+}
+
+test "the section works by keyboard alone, also the rows that are scrolled out" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        for i in 0..6 { put_recognised("g$i", "D:\\Games\\Game $i\\g.exe")? }
+        for theme in ["dark", "light"] {
+            gpm.library.Config { theme: theme.clone() }.save(FILE)?
+            let r = open()
+            // Search, Settings, Rescan, "+ Add game", "Search folder", and no rows.
+            for _ in 0..6 { r.press(.Tab) }
+            assert r.scene.focused() == gpm.app.suggested_toggle()
+            r.press(.Enter)
+            r.press(.Tab)
+            assert r.scene.focused() == gpm.app.suggested_button(0, true)
+            assert r.scene.a11y.speak(gpm.app.suggested_button(0, true)).contains("Add Game 0")
+            r.press(.Tab)
+            assert r.scene.focused() == gpm.app.suggested_button(0, false)
+            for _ in 0..9 { r.step(.Down) }
+            assert r.scene.focused() == gpm.app.suggested_button(5, false)
+            // Dismissing the last one leaves the keyboard on the one before.
+            r.press(.Enter)
+            r.finish_load()
+            assert r.state.suggested.len() == 5 && r.scene.focused() == gpm.app.suggested_button(4, false)
+            for _ in 0..5 {
+                r.press(.Enter)
+                r.finish_load()
+            }
+            assert r.state.suggested.is_empty() && r.scene.focused() == gpm.app.others_toggle()
+        }
+    }
+}
+
+test "a long name and a deep path keep the row whole, and the path keeps its end" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let deep = "D:"
+        for i in 0..20 { deep.push("\\folder number $i") }
+        put_recognised("deep", "$deep\\a game with a name that is a good deal longer than its column\\g.exe")?
+        let r = open()
+        let offered = r.suggestions()
+        assert offered.len() == 1 && offered[0].contains("… | …\\") && offered[0].ends_with("\\g.exe")
+        let .Some(list) = r.scene.rect_of(gpm.app.List.Suggested.id()) else { assert false; return }
+        let .Some(button) = r.scene.rect_of(gpm.app.suggested_button(0, false)) else { assert false; return }
+        assert button.x + button.w <= list.x + list.w && button.y + button.h <= list.y + list.h
+    }
+}
+
+test "v2.0.0 reads the file with a dismissed one and keeps the Manual Games" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_recognised("rl", ROCKET)?
+        gpm.library.Config { manual_games: [manual("Mine", .Some("C:\\m\\mine.exe"))] }.save(FILE)?
+        let r = open()
+        assert r.suggestions().len() == 1
+        r.answer_offer(0, false)
+        let text = std.sys.Fs.read_text(FILE)?
+        assert text.contains("\"dismissedExes\"") && text.contains("\"unidentifiedExes\"")
+        let old = std.json.decode<V2Config>(text)?
+        assert old.manual_games.len() == 1 && old.manual_games[0].store == 5 && old.detected_games.is_empty()
+    }
+}
+
+test "the name of a suggestion comes from its path" {
+    for (path, name) in [
+        (ROCKET.clone(), "Rocket League")
+        ("D:\\Games\\The Witcher 3\\bin\\x64\\witcher3.exe", "The Witcher 3")
+        ("D:\\Bodycam\\Bodycam\\Binaries\\Win64\\Bodycam-Win64-Shipping.exe", "Bodycam")
+        ("D:\\hollow_knight\\Hollow Knight.exe", "Hollow Knight")
+        ("d:/elden ring/Game/eldenring.exe", "elden ring")
+        // Loose in a folder that is no game's own.
+        ("D:\\Games\\DeadCells.exe", "Dead Cells"), ("C:\\Users\\someone\\game.exe", "game")
+        ("C:\\Users\\someone\\Downloads\\quake.exe", "quake"), ("D:\\bin\\doom.exe", "doom"), ("D:\\doom.exe", "doom")
+    ] {
+        let g = gpm.library.Game.suggested(path)
+        assert g.name == name && g.store == .Manual && g.exe_path == .Some(path.clone())
+    }
+}

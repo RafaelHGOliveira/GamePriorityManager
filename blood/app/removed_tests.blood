@@ -1,0 +1,272 @@
+/// Removing Ports and Emulators through the running app: what the user removed does not come back.
+namespace gpm.app.app_tests
+
+/// Presses the x of row `i` and lets what follows end.
+fn Running.remove(mut r: Running, i: u64) needs { std.sys.Fs, gpm.win.Registry } {
+    r.click(gpm.app.remove_button(i))
+    r.finish_load()
+}
+
+/// The rows after a Rescan, and after GPM is opened again. The same in both, or the test fails.
+fn Running.rows_later(mut r: Running) -> Vec<str> needs { std.sys.Fs, gpm.win.Registry } {
+    r.rescan()
+    assert open().rows() == r.rows()
+    r.rows()
+}
+
+test "a removed Port or Emulator stays away, and a Store game has no x" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_steam()?
+        install_larp()?
+        put_file("D:\\ps3\\rpcs3.exe")?
+        recognise("ps3", "D:\\ps3\\rpcs3.exe")?
+        let r = open()
+        assert r.rows() == ["CS2/Steam/cs2.exe", LARP_ROW, "Hades/Steam/", RPCS3_ROW]
+        for i in [0u64, 2] { assert r.scene.rect_of(gpm.app.remove_button(i)).is_none() }
+        r.remove(3)
+        assert r.rows() == ["CS2/Steam/cs2.exe", LARP_ROW, "Hades/Steam/"]
+        r.remove(1)
+        assert r.rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/"] && r.status() == ""
+        assert r.rows_later() == ["CS2/Steam/cs2.exe", "Hades/Steam/"]
+    }
+}
+
+test "adding a removed one by hand brings it back for good" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_larp()?
+        put_file("D:\\ps3\\rpcs3.exe")?
+        let r = open()
+        r.add("D:\\ps3\\rpcs3.exe")
+        r.remove(1)
+        r.remove(0)
+        assert r.rows_later().is_empty()
+        r.add("$LARP\\larp.exe")
+        assert r.rows() == [LARP_ROW] && r.status() == "" && r.rows_later() == [LARP_ROW]
+        // The other one is still remembered.
+        recognise("ps3", "D:\\ps3\\rpcs3.exe")?
+        assert r.rows_later() == [LARP_ROW]
+        r.add("D:\\ps3\\rpcs3.exe")
+        assert r.rows_later() == [LARP_ROW, RPCS3_ROW] && config()?.removed_games.is_empty()
+    }
+}
+
+test "removing one of two Linked Rows leaves the other, also when its copy is inside the first" {
+    for copy in ["D:\\larp", "$LARP\\old"] {
+        provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+            install_larp()?
+            put_larp(copy)?
+            recognise("copy", "$copy\\larp.exe")?
+            for removed in 0..2 {
+                let r = open()
+                assert r.rows() == [LARP_ROW, LARP_ROW]
+                let other = r.state.rows[1 - removed].game.exe_path.clone()
+                r.remove(removed)
+                assert r.rows() == [LARP_ROW] && !has_mark(r, 0, "linked")
+                assert r.rows_later() == [LARP_ROW] && r.state.rows[0].game.exe_path == other
+                std.sys.Fs.remove(FILE)?
+            }
+        }
+    }
+}
+
+test "of two Emulators in one folder only the removed one goes" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        std.sys.Fs.make_dir_all("C:\\GPM")?
+        for name in ["xemu", "xenia"] {
+            put_file("D:\\emulators\\$name.exe")?
+            recognise(name, "D:\\emulators\\$name.exe")?
+        }
+        let r = open()
+        assert r.rows() == ["xemu/Emulator/xemu.exe", "Xenia/Emulator/xenia.exe"]
+        r.remove(0)
+        assert r.rows() == ["Xenia/Emulator/xenia.exe"] && r.rows_later() == ["Xenia/Emulator/xenia.exe"]
+    }
+}
+
+test "a removed Port does not come back when an update moves its exe" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        std.sys.Fs.make_dir_all("C:\\GPM")?
+        put_file("$LARP\\larp-launcher.exe")?
+        put_file("$LARP\\bin\\larp.exe")?
+        recognise("larp", "$LARP\\larp-launcher.exe")?
+        let r = open()
+        assert r.rows() == [LARP_ROW]
+        r.remove(0)
+        put_file("$LARP\\larp.exe")?
+        recognise("new", "$LARP\\larp.exe")?
+        assert r.rows_later().is_empty()
+    }
+}
+
+test "a Port whose update left the old exe behind is one row, and once removed it can be added back" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        std.sys.Fs.make_dir_all("C:\\GPM")?
+        put_file("$LARP\\larp-launcher.exe")?
+        put_file("$LARP\\bin\\larp.exe")?
+        recognise("larp", "$LARP\\larp-launcher.exe")?
+        let r = open()
+        assert r.rows() == [LARP_ROW] && r.state.rows[0].game.exe_path == .Some("$LARP\\bin\\larp.exe")
+        put_file("$LARP\\larp.exe")?
+        assert r.rows_later() == [LARP_ROW] && r.state.rows[0].game.exe_path == .Some("$LARP\\larp.exe")
+        r.remove(0)
+        assert r.rows_later().is_empty()
+        r.add("$LARP\\larp.exe")
+        assert r.rows_later() == [LARP_ROW]
+    }
+}
+
+test "a removed Port does not come back when its guess becomes a sure exe, nor the other way around" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_new_port()?
+        set_gpu_value("$NEW_PORT\\launcher.exe", "GpuPreference=2;")?
+        let r = open()
+        assert r.rows() == ["Zelda Recomp/Port/launcher.exe"] && r.has_verify(0)
+        r.remove(0)
+        recognise("zelda", "$NEW_PORT\\bin\\zelda.exe")?
+        assert r.rows_later().is_empty()
+    }
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_new_port()?
+        set_gpu_value("$NEW_PORT\\launcher.exe", "GpuPreference=2;")?
+        recognise("zelda", "$NEW_PORT\\bin\\zelda.exe")?
+        let r = open()
+        assert r.rows() == ["Zelda Recomp/Port/zelda.exe"]
+        r.remove(0)
+        forget("zelda")?
+        std.sys.Fs.remove("$NEW_PORT\\bin\\zelda.exe")?
+        assert r.rows_later().is_empty()
+    }
+}
+
+test "the exe chosen for a removed Port goes with it: added back, it has the exe the user picks then" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_larp()?
+        let fast = "$LARP\\bin\\larp-fast.exe"
+        put_file(fast)?
+        let first = open()
+        gpm.library.Config.update(FILE) { mut c => c.choose_exe(first.state.rows[0].game, fast) }?
+        let r = open()
+        assert r.rows() == ["GTA VI (LarpMoreBetter)/Port/larp-fast.exe"]
+        r.remove(0)
+        assert r.rows_later().is_empty() && config()?.exe_choices.len() == 0
+        assert config()?.was_removed(fast)
+        r.add("$LARP\\larp.exe")
+        assert r.rows_later() == [LARP_ROW]
+        r.remove(0)
+        r.add("$LARP\\larp-launcher.exe")
+        r.settle("keep")
+        assert r.rows_later() == ["GTA VI (LarpMoreBetter)/Port/larp-launcher.exe"]
+    }
+}
+
+test "a scan does not bring back what is removed while it runs, or before the list shows its result" {
+    for scan_ends_first in [false, true] {
+        provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+            install_larp()?
+            let r = open()
+            r.click(rescan_button())
+            let late = r.job()
+            if scan_ends_first {
+                r.end(late)
+                late = r.job()
+            }
+            r.remove(0)
+            assert r.rows().is_empty()
+            r.end(late)
+            r.finish_load()
+            assert r.rows().is_empty() && r.status() == "" && !r.state.loading && r.rows_later().is_empty()
+        }
+    }
+}
+
+test "answering Verify exe for a Port removed meanwhile does not bring it back" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_new_port()?
+        set_gpu_value("$NEW_PORT\\launcher.exe", "GpuPreference=2;")?
+        let r = open()
+        r.click(gpm.app.verify_button(0))
+        r.remove(0)
+        r.answer(.Some("$NEW_PORT\\bin\\zelda.exe"))
+        r.finish_load()
+        assert r.rows().is_empty() && r.rows_later().is_empty()
+    }
+}
+
+test "the Priority Override of a removed Port stays in Windows as an Orphaned Override" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        std.sys.Fs.make_dir_all("C:\\Temp")?
+        install_larp()?
+        put_larp("D:\\larp")?
+        recognise("copy", "D:\\larp\\larp.exe")?
+        let r = open()
+        r.click(gpm.app.others_toggle())
+        r.choose(0, 5)
+        r.apply()
+        r.remove(0)
+        // The other copy still has it.
+        assert r.others().is_empty() && r.cpu(0) == .Some("High")
+        r.remove(0)
+        assert r.others() == ["larp.exe/High*"] && r.rows().is_empty() && cpu_of("larp.exe")? == .Some(3)
+    }
+}
+
+test "a removed Manual Game does not come back as the Port that was under it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_larp()?
+        gpm.library.Config { manual_games: [manual("My larp", .Some("c:/ports/larp/LARP.exe"))] }.save(FILE)?
+        let r = open()
+        assert r.rows() == ["My larp/Manual/larp.exe"]
+        r.remove(0)
+        assert r.rows().is_empty() && r.rows_later().is_empty()
+        r.add("$LARP\\larp.exe")
+        assert r.rows_later() == [LARP_ROW]
+    }
+    // Nor as a guess in the folder it was in.
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_new_port()?
+        set_gpu_value("$NEW_PORT\\launcher.exe", "GpuPreference=2;")?
+        gpm.library.Config { manual_games: [manual("Mine", .Some("$NEW_PORT\\bin\\zelda.exe"))] }.save(FILE)?
+        let r = open()
+        assert r.rows() == ["Mine/Manual/zelda.exe"]
+        r.remove(0)
+        assert r.rows().is_empty() && r.rows_later().is_empty()
+    }
+}
+
+test "removing a Manual Game leaves the Port that the user added next to it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_new_port()?
+        gpm.library.Config { manual_games: [manual("Mine", .Some("$NEW_PORT\\bin\\zelda.exe"))] }.save(FILE)?
+        let r = open()
+        r.add("$NEW_PORT\\launcher.exe")
+        assert r.rows() == ["Mine/Manual/zelda.exe", "Zelda Recomp/Port/launcher.exe"]
+        r.remove(0)
+        assert r.rows() == ["Zelda Recomp/Port/launcher.exe"] && r.rows_later() == ["Zelda Recomp/Port/launcher.exe"]
+    }
+}
+
+test "v2.0.0 reads the file with a removed Port and keeps the Manual Games" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_larp()?
+        gpm.library.Config { manual_games: [manual("Mine", .Some("C:\\m\\mine.exe"))] }.save(FILE)?
+        let r = open()
+        assert !std.sys.Fs.read_text(FILE)?.contains("removedGames")
+        r.remove(0)
+        assert r.rows() == ["Mine/Manual/mine.exe"]
+        let text = std.sys.Fs.read_text(FILE)?
+        assert text.contains("\"removedGames\"")
+        let old = std.json.decode<V2Config>(text)?
+        assert old.manual_games.len() == 1 && old.manual_games[0].store == 5 && old.detected_games.is_empty()
+    }
+}
+
+test "whether a path was removed: its exe, and for a Port or Emulator what is next to it" {
+    let c = gpm.library.Config {}
+    c.remove(gpm.library.Game { name: "P", store: .Port, install_dir: .Some("D:\\p"), exe_path: .Some("D:\\p\\bin\\game.exe") })
+    c.remove(manual("m", .Some("D:\\m\\m.exe")))
+    c.remove(gpm.library.Game { name: "S", store: .Steam, install_dir: .Some("D:\\s"), exe_path: .Some("D:\\s\\s.exe") })
+    for (path, expected) in [
+        ("d:/P/bin/GAME.exe", true), ("D:\\p\\launcher.exe", true), ("D:\\p\\bin\\coop.exe", true), ("D:\\p\\other\\game.exe", false)
+        ("D:\\p2\\game.exe", false), ("D:\\game.exe", false), ("D:\\m\\M.exe", true), ("D:\\m\\n.exe", false), ("D:\\s\\s.exe", false)
+    ] { assert c.was_removed(path) == expected }
+}

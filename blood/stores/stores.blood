@@ -1,8 +1,8 @@
 /// The Stores GPM finds games in.
 namespace gpm.stores
 
-/// The installed games of every Store, the Beta Sources (EA and Ubisoft) only with `beta`. One that
-/// fails has none, and the others still count. Reads many files: never call it on the UI loop.
+/// The installed games of every Store, the Beta Sources (EA, Ubisoft and Rockstar) only with `beta`. One
+/// that fails has none, and the others still count. Reads many files: never call it on the UI loop.
 pub fn scan(beta: bool) -> Vec<gpm.library.Game> needs { std.sys.Fs, gpm.win.Registry } {
     let games = try { scan_steam()? } catch {
         std.sys.IoError { .. } => []
@@ -10,7 +10,11 @@ pub fn scan(beta: bool) -> Vec<gpm.library.Game> needs { std.sys.Fs, gpm.win.Reg
     }
     games.append_move(scan_epic() catch { std.sys.IoError { .. } => [] })
     games.append_move(scan_gog() catch { gpm.win.RegError { .. } => [] })
+    // To make it one of the Beta Sources, move this line into the block below.
+    games.append_move(scan_battlenet())
     if beta {
+        // Rockstar lists its games that another Store sold too, and they are that Store's.
+        for g in scan_rockstar() { if !gpm.library.is_in_store_game(games, g.install_dir) { games.push(g.clone()) } }
         games.append_move(scan_ea() catch { gpm.win.RegError { .. } => [] })
         games.append_move(scan_ubisoft() catch { gpm.win.RegError { .. } => [] })
     }

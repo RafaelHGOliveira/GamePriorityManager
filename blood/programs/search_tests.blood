@@ -1,0 +1,136 @@
+/// Which programs the search of a folder finds. What becomes of them in the list is in `app/folder_tests.blood`.
+namespace gpm.programs.search_tests
+
+fn put(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(path[0..path.len() - gpm.library.file_name(path).len() - 1].clone())?
+    std.sys.write_text(path, "MZ")?
+}
+
+fn put_larp(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("$folder\\larp-launcher.exe")?
+    put("$folder\\larp.exe")?
+}
+
+/// Searches to the end, `most` folders at a time.
+fn search(folder: str, most: u64) -> gpm.programs.FolderSearch needs { std.sys.Fs, gpm.win.Registry } {
+    let s = gpm.programs.FolderSearch.new(folder)
+    // Far more than any of these tests has folders: a search without an end fails, instead of hanging.
+    for _ in 0..1000 { if !s.is_over() { s.step(most) } }
+    assert s.is_over()
+    s
+}
+
+/// The exes found, sorted.
+fn exes(s: gpm.programs.FolderSearch) -> Vec<str> {
+    let out: Vec<str> = []
+    for g in s.found { out.push(g.exe_path.clone() ?? "none") }
+    out.sort()
+    out
+}
+
+test "programs are found at any depth, whatever the size of the steps" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_larp("D:\\x\\a\\b\\c\\larp")?
+        put("D:\\x\\RPCS3\\rpcs3.exe")?
+        put("D:\\x\\Lantern\\Lantern Engine.exe")?
+        put("D:\\x\\Lantern\\engine\\out\\bb-probe.exe")?
+        put("D:\\x\\new\\bin\\zelda.exe")?
+        std.sys.write_text("D:\\x\\new\\recomplauncher.json", r#"{"format":1,"name":"Zelda Recomp"}"#)?
+        // None of these is one: another program, KDE's file manager, a setup that has not ended, and one outside.
+        put("D:\\x\\tool\\tool.exe")?
+        put("D:\\x\\kde\\Dolphin.exe")?
+        put("D:\\x\\unfinished\\larp-launcher.exe")?
+        put_larp("D:\\other")?
+        for most in [1u64, 3, 500] {
+            let s = search("D:\\x", most)
+            assert exes(s) == [
+                "D:\\x\\Lantern\\engine\\out\\bb-probe.exe", "D:\\x\\RPCS3\\rpcs3.exe", "D:\\x\\a\\b\\c\\larp\\larp.exe", "D:\\x\\new\\bin\\zelda.exe"
+            ]
+            assert s.unread == 0 && !s.is_refused()
+        }
+    }
+}
+
+test "a step looks in no more folders than it was asked to" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        for name in ["a", "b", "c"] { std.sys.Fs.make_dir_all("D:\\x\\$name")? }
+        let s = gpm.programs.FolderSearch.new("D:\\x")
+        s.step(2)
+        assert s.looked == 2 && !s.is_over()
+        s.step(2)
+        assert s.looked == 4 && s.is_over()
+    }
+}
+
+test "the folder of the program itself, and a whole drive, can be the one searched" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_larp("D:\\larp")?
+        for folder in ["D:\\larp", "D:\\"] { assert exes(search(folder, 500)) == ["D:\\larp\\larp.exe"] }
+    }
+}
+
+test "below a Port only its own copies are found, also through a link" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_larp("D:\\larp")?
+        put_larp("D:\\larp\\backup-1\\files")?
+        put("D:\\larp\\tools\\ps3\\rpcs3.exe")?
+        put_larp("D:\\store\\backup-2")?
+        put("D:\\store\\ps3\\rpcs3.exe")?
+        // The file system in memory follows only relative links.
+        std.sys.Fs.symlink("..\\store", "D:\\larp\\more")?
+        assert exes(search("D:\\larp", 500)) == ["D:\\larp\\backup-1\\files\\larp.exe", "D:\\larp\\larp.exe", "D:\\larp\\more\\backup-2\\larp.exe"]
+    }
+}
+
+test "an Emulator loose in the folder with all the games hides none of them" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put("D:\\Games\\xenia.exe")?
+        put_larp("D:\\Games\\larp")?
+        assert exes(search("D:\\Games", 500)) == ["D:\\Games\\larp\\larp.exe", "D:\\Games\\xenia.exe"]
+    }
+}
+
+test "a launcher with the name of the game exe is no copy" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put("D:\\darner\\darner.exe")?
+        put("D:\\darner\\native\\darner.exe")?
+        for folder in ["D:\\", "D:\\darner\\native"] { assert exes(search(folder, 500)) == ["D:\\darner\\darner.exe"] }
+    }
+}
+
+test "what was deleted is not found" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_larp("D:\\$$RECYCLE.BIN\\S-1-5-21\\old")?
+        assert search("D:\\", 500).found.is_empty()
+    }
+}
+
+test "links are followed, end, and make no copies" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_larp("C:\\elsewhere\\larp")?
+        put("C:\\g\\ps3\\rpcs3.exe")?
+        std.sys.Fs.symlink("..\\elsewhere", "C:\\g\\link")?
+        // To the folder above, from two places, to one that is found without it, and to nothing.
+        std.sys.Fs.symlink("..\\g", "C:\\g\\up")?
+        std.sys.Fs.symlink("..\\..\\g", "C:\\g\\ps3\\up")?
+        std.sys.Fs.symlink("ps3", "C:\\g\\a")?
+        std.sys.Fs.symlink("nowhere", "C:\\g\\broken")?
+        assert exes(search("C:\\g", 1)) == ["C:\\g\\link\\larp\\larp.exe", "C:\\g\\ps3\\rpcs3.exe"]
+    }
+}
+
+test "folders that cannot be read are counted, and the others still searched" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let gone = search("D:\\gone", 500)
+        assert gone.is_refused() && gone.found.is_empty()
+
+        put_larp("D:\\x\\larp")?
+        std.sys.Fs.make_dir_all("D:\\x\\locked")?
+        let s = gpm.programs.FolderSearch.new("D:\\x")
+        s.step(1)
+        // Listed by the first step, and refused in the next.
+        std.sys.Fs.remove_tree("D:\\x\\locked")?
+        s.step(500)
+        assert s.is_over() && s.unread == 1 && !s.is_refused() && exes(s) == ["D:\\x\\larp\\larp.exe"]
+    }
+}

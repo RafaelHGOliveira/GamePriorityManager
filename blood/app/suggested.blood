@@ -1,0 +1,114 @@
+/// Suggested Games: exes that Windows recognised as games and GPM cannot identify, in a section between
+/// the list and the Other Overrides that starts collapsed, and is not there with nothing to offer. They come
+/// with a load, and an answer is by path, because a load can replace them meanwhile.
+namespace gpm.app
+
+struct SuggestedAnswer { path: str, add: bool }
+
+/// What a load found to offer. `now` is what `games.json` has since: the user may have dismissed one after
+/// the load began.
+fn State.show_suggested(mut s: State, paths: Vec<str>, now: gpm.library.Config) {
+    s.suggested = []
+    for path in paths { if !now.is_dismissed(path) { s.suggested.push(gpm.library.Game.suggested(path)) } }
+    s.suggested.sort_by { a, b => std.Ord.cmp(std.text.upper(a.name), std.text.upper(b.name)) }
+}
+
+priv fn State.suggested_row(s: State, path: str) -> Option<u64> {
+    for i in 0..s.suggested.len() { if s.suggested[i].is_on(path) { return .Some(i) } }
+    .None
+}
+
+/// The exe has its answer, so it is not offered until a load says otherwise.
+fn State.drop_suggested(mut s: State, path: str) {
+    let kept: Vec<gpm.library.Game> = []
+    for g in s.suggested { if !g.is_on(path) { kept.push(g.clone()) } }
+    s.suggested = move kept
+}
+
+/// One whose answer cannot be saved stays, and the status bar says why. Dismissing asks for no load, which
+/// would drop the pending edits and make a scan that is running void.
+fn State.answer_suggested(mut s: State, a: SuggestedAnswer) needs { std.sys.Fs } {
+    let .Some(row) = s.suggested_row(a.path) else { return }
+    s.stale = true
+    if a.add { let _ = s.add_game(s.suggested[row].clone(), a.path) } else {
+        try {
+            gpm.library.Config.update(s.config_path) { mut c => c.dismiss(a.path) }?
+            s.drop_suggested(a.path)
+        } catch { std.sys.IoError { path, kind } => s.add_failure("Could not dismiss the game: $path: $kind") }
+    }
+    if s.suggested_row(a.path).is_some() { return }
+    // The button with the keyboard may be gone with its row.
+    let n = s.suggested.len()
+    s.wanted_focus = .Some(if n == 0 { others_toggle() } else { suggested_button(std.num.min(row, n - 1), a.add) })
+}
+
+/// More rows than this scroll.
+priv const SUGGESTED_SHOWN: u64 = 3
+priv const SUGGESTED_NAME_W: f32 = 260.0
+
+fn suggested_section() -> ui.Id { ui.key("window").child("root").child("suggested") }
+
+/// What shows and hides the section.
+pub fn suggested_toggle() -> ui.Id { suggested_section().child("head").child("toggle") }
+
+pub fn suggested_id(i: u64) -> ui.Id { List.Suggested.id().index(i) }
+
+/// "Add" or else "Dismiss".
+pub fn suggested_button(i: u64, add: bool) -> ui.Id { suggested_id(i).child("line").child(if add { "add" } else { "dismiss" }) }
+
+fn draw_suggested(s: State, p: Palette, mut v: ui.View<Msg>) {
+    if s.suggested.is_empty() { return }
+    draw_section("suggested", "Suggested games (${s.suggested.len()})", s.suggested_open, .ToggleSuggested, p, mut v) { mut v =>
+        let shown = std.num.min(s.suggested.len(), SUGGESTED_SHOWN).to_f32()
+        draw_list(s, .Suggested, .Fixed(shown * (ROW_H + ROW_GAP) - ROW_GAP), p, mut v) { mut v =>
+            for i in 0..s.suggested.len() { draw_suggestion(s.suggested[i], i, s.suggested.len(), p, mut v) }
+        }
+    }
+}
+
+/// Row `i` of `rows`.
+priv fn draw_suggestion(g: gpm.library.Game, i: u64, rows: u64, p: Palette, mut v: ui.View<Msg>) {
+    let line = v.style(ui.Style { radius: 6.0, hover_bg: .Some(p.base.border), pad: ui.Insets.xy(8.0, 3.0) })
+    let cell = v.style(ui.Style { clip_children: true })
+    let name_font = ui.Font.sized(13.0, ui.FACE_MEDIUM)
+    let path_font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+    let name = v.style(ui.Style { font: name_font })
+    let muted = v.style(ui.Style { color: .Some(p.base.muted), font: path_font })
+    let path = g.exe_path.clone() ?? ""
+    let cut_name = cut_to_fit(g.name, name_font, SUGGESTED_NAME_W - NAME_GAP, mut v)
+    // What the name, the two buttons and the gaps before them leave, less the border of the card.
+    let room = v.vp().w - AROUND_W - SUGGESTED_NAME_W - 2.0 * VERIFY_W - 2.0
+    let cut_path = cut_folders(path, path_font, room, mut v)
+    v.stack_ix(i, ui.Box { h: .Fixed(ROW_H) }) { mut v =>
+        v.row("line", ui.Box { h: .Fill, align: .Center, style: line }) { mut v =>
+            v.col("name", ui.Box { w: .Fixed(SUGGESTED_NAME_W), h: .Fixed(LINE_H), style: cell }) { mut v => v.text("text", cut_name ?? g.name, name) }
+            v.col("path", ui.Box { h: .Fixed(LINE_H), style: cell }) { mut v =>
+                v.text("text", cut_path ?? path, muted)
+                v.describe_label(path)
+            }
+            for add in [true, false] {
+                let (key, label) = if add { ("add", "Add") } else { ("dismiss", "Dismiss") }
+                v.spacer("${key}_gap", .Fixed(VERIFY_GAP), .Hug)
+                draw_small_button(key, label, .AnswerSuggested { path: path.clone(), add }, p, mut v)
+                v.describe_label("$label ${g.name}")
+                // Tab skips what is scrolled out.
+                v.on_key(.Down, ui.Mods {}, .StepSuggested { row: std.num.min(i + 1, rows - 1), add })
+                v.on_key(.Up, ui.Mods {}, .StepSuggested { row: if i > 0 { i - 1 } else { 0 }, add })
+            }
+        }
+    }
+}
+
+/// A path without as many of its first folders as it takes to fit in `room`; `.None` when it fits whole.
+/// The end tells more: it has the exe.
+priv fn cut_folders(path: str, font: ui.Font, room: f32, mut v: ui.View<Msg>) -> Option<str> {
+    if v.measure_text(path, font) <= room - 1.0 { return .None }
+    let found: Option<str> = .None
+    // All of them are measured, for the reason in `cut_to_fit`.
+    for i in 0..path.len() {
+        if path.byte(i) != '\\' { continue }
+        let end = "…${path[i..path.len()]}"
+        if v.measure_text(end, font) <= room - 1.0 && found.is_none() { found = .Some(move end) }
+    }
+    if found.is_some() { found } else { cut_to_fit(gpm.library.file_name(path), font, room, mut v) }
+}

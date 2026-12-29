@@ -8,12 +8,16 @@ pub enum Job {
     WriteGraphics { writes: Vec<gpm.changes.GraphicsWrite>, is_last: bool }
     /// Writes the batch to this ops file and runs the Elevated Worker on it.
     Apply { ops: Vec<gpm.worker.Op>, ops_path: str }
-    /// Finds the games and their exes: with `scan` in the Stores, otherwise in `config`.
+    /// Finds the games and their exes: with `scan` in the Stores and through the Traces, otherwise in `config`.
     Find { load: u64, config: gpm.library.Config, scan: bool }
     /// Reads what Windows has for these games, and for the exes in `located` that are still there.
     Read { load: u64, games: Vec<gpm.library.Game>, located: Vec<str> }
     /// Reads the Graphics Preference of the file the user showed for the Other Override `exe`.
     Locate { exe: str, path: str }
+    /// Looks for the Port or Emulator that the exe the user picked belongs to. `found` has the ones in `games.json`.
+    Recognise { path: str, found: Vec<gpm.library.Game> }
+    /// The next step of the search of a folder, from where `at` is. `listed` has the Ports and Emulators in the list.
+    SearchFolder { number: u64, at: gpm.programs.FolderSearch, listed: Vec<gpm.library.Game> }
 }
 
 pub enum Done {
@@ -24,9 +28,24 @@ pub enum Done {
     Located { exe: str, path: str, now: gpm.graphics.Preference }
     /// The registry failed with this code.
     LocateFailed { path: str, code: i32 }
+    /// `.None` when GPM does not know the exe at `path`.
+    Recognised { path: str, game: Option<gpm.library.Game> }
+    SearchedFolder { number: u64, result: Searched }
     /// The answer to the file dialog; `.None` when it was cancelled.
     Picked(Option<str>)
     PickFailed(u32)
+    /// The answers to a `WebAsk`. `.None` when there is no newer GPM, or no telling.
+    UpdateChecked(Option<gpm.update.Release>)
+    Browsed
+    BrowseFailed { address: str, code: u32 }
+    /// So many bytes of the new exe are here. `Downloaded` or `UpdateFailed` comes after.
+    Downloading(u64)
+    Downloaded(Vec<u8>)
+    /// The new exe has the place of this one and was started.
+    Installed
+    /// The update stopped, for this reason, and this exe is as it was.
+    UpdateFailed(str)
+    CleanedUp { is_left: bool, tries: u64 }
 }
 
 pub enum Reading {
@@ -40,9 +59,17 @@ pub enum Reading {
 /// `games.json` for a load and may have to say that it cannot.
 pub fn State.take_job(mut s: State) -> Option<Job> needs { std.sys.Fs } {
     if s.wanted_removal is .Some(game) {
-        s.remove_manual(game.clone())
+        s.remove_game(game.clone())
         s.wanted_removal = .None
     }
+    if s.wanted_addition is .Some(a) {
+        s.stale = true
+        let _ = s.add_game(a.game.clone(), a.exe.clone())
+        s.wanted_addition = .None
+    }
+    for a in std.mem.take(mut s.wanted_answers) { s.answer_suggested(a) }
+    // After the answers above: one that asks for a load makes this wait for it.
+    s.use_searched()
     if s.wanted_load is .Some(rescan) {
         s.wanted_load = .None
         s.start_find(rescan)
@@ -52,17 +79,22 @@ pub fn State.take_job(mut s: State) -> Option<Job> needs { std.sys.Fs } {
 }
 
 /// A scan can take long and must hold back neither an Apply nor the load of a game just added, so
-/// searches have two threads of their own: void loads do not matter, whatever their order. All other
-/// jobs share one thread, in the order asked: that is what keeps a load from reading the registry
-/// in the middle of an Apply.
-pub fn Job.is_search(j: Job) -> bool { j is .Find { .. } }
+/// searches have two threads of their own: void loads do not matter, whatever their order. Looking at an
+/// exe the user picked is one too: it reads no Priority Override, and an open UAC prompt must not hold
+/// it. All other jobs share one thread, in the order asked: that is what keeps a load from reading the
+/// registry in the middle of an Apply.
+pub fn Job.is_search(j: Job) -> bool { j is .Find { .. } || j is .Recognise { .. } }
+
+/// The search of a folder has one thread more: a step can wait long for a slow drive, and a scan may have one of
+/// the two others.
+pub fn Job.is_folder_search(j: Job) -> bool { j is .SearchFolder { .. } }
 
 /// The jobs asked for go to the threads that run `work` on these. Answers how many there were.
-pub fn State.send_jobs(mut s: State, jobs: std.sync.Channel<Job>, searches: std.sync.Channel<Job>) -> u64 needs { std.sys.Fs } {
+pub fn State.send_jobs(mut s: State, jobs: std.sync.Channel<Job>, searches: std.sync.Channel<Job>, folder_searches: std.sync.Channel<Job>) -> u64 needs { std.sys.Fs } {
     let sent: u64 = 0
     while s.take_job() is .Some(job) {
         sent += 1
-        let _ = if job.is_search() { searches.try_send(move job) } else { jobs.try_send(move job) }
+        let _ = if job.is_folder_search() { folder_searches.try_send(move job) } else if job.is_search() { searches.try_send(move job) } else { jobs.try_send(move job) }
     }
     sent
 }
@@ -80,9 +112,18 @@ pub fn Job.run(j: Job) -> Done needs { std.sys.Fs, gpm.win.Registry, gpm.win.Ele
         .WriteGraphics { writes, is_last } => .GraphicsWritten { results: gpm.changes.write_graphics(gpm.graphics.key(), writes), is_last }
         .Apply { ops, ops_path } => .Applied(gpm.changes.apply(ops, ops_path))
         .Find { load, config, scan } => {
-            let scanned: Option<Vec<gpm.library.Game>> = if scan { .Some(gpm.stores.scan(config.beta_sources_enabled)) } else { .None }
-            .Found { load, scanned: scan, found: gpm.library.resolve(config, scanned) }
+            let known = config.clone()
+            let scanned: Option<Vec<gpm.library.Game>> = if scan {
+                let games = gpm.stores.scan(config.beta_sources_enabled)
+                games.append_move(gpm.programs.scan())
+                // When Windows cannot be asked, what it said before stands.
+                known.unidentified_exes = gpm.programs.unidentified_games() catch { gpm.win.RegError { .. } => config.unidentified_exes.clone() }
+                .Some(move games)
+            } else { .None }
+            .Found { load, scanned: scan, found: gpm.library.resolve(known, scanned) }
         }
+        .Recognise { path, found } => .Recognised { path: path.clone(), game: gpm.programs.recognise(path, found) }
+        .SearchFolder { number, at, listed } => .SearchedFolder { number, result: search_step(at, listed) }
         .Locate { exe, path } => try {
             .Located { exe: exe.clone(), path: path.clone(), now: gpm.graphics.read(gpm.graphics.key(), path)? }
         } catch { gpm.win.RegError { code } => .LocateFailed { path: path.clone(), code } }
@@ -108,8 +149,18 @@ pub fn State.finish(mut s: State, done: Done) needs { std.sys.Fs } {
         .Read { load, reading } => s.finish_read(load, reading)
         .Located { exe, path, now } => s.finish_locate(exe, path, now)
         .LocateFailed { path, code } => s.fail_locate(path, code)
-        .Picked(exe) => s.finish_pick(exe)
+        .Recognised { path, game } => s.finish_recognise(path, game)
+        .SearchedFolder { number, result } => s.finish_folder_step(number, result)
+        .Picked(picked) => s.finish_pick(picked)
         .PickFailed(code) => s.fail_pick(code)
+        .UpdateChecked(newer) => s.update = newer.clone()
+        .Browsed => {}
+        .BrowseFailed { address, code } => s.add_failure("Could not open $address: error $code")
+        .Downloading(so_far) => if s.update_step is .Downloading(_) { s.update_step = .Downloading(so_far) }
+        .Downloaded(content) => s.finish_download(content)
+        .Installed => s.is_replaced = true
+        .UpdateFailed(why) => s.fail_update(why)
+        .CleanedUp { is_left, tries } => s.finish_clean_up(is_left, tries)
     }
 }
 

@@ -1,0 +1,116 @@
+/// What counts as newer, and what GPM takes from GitHub's answer. What becomes of it on screen is in
+/// `app/update_tests.blood`.
+namespace gpm.update.release_tests
+
+/// Seen from `blood/`, where `blood test` runs. GitHub's answer for v2.0.0, without the people in it and most of the text.
+const FIXTURE: str = "fixtures/github/latest.json"
+const SHA: str = "31bc22ef708d7e437471b81816f3b7633813f22f795acb7e89fb6436c22af75e"
+const DOWNLOADS: str = "https://github.com/Rafaelh9siX/GamePriorityManager/releases/download"
+const PAGE: str = "https://github.com/Rafaelh9siX/GamePriorityManager/releases/tag/v2.0.0"
+
+/// `version page exe sha256`, with a `-` for no exe.
+fn read(answer: str) -> str {
+    let .Some(r) = gpm.update.Release.read(std.bytes.of_str(answer).view_of()) else { return "ignored" }
+    let exe = if r.exe is .Some(e) { "${e.address} ${e.sha256}" } else { "-" }
+    "${r.version.text()} ${r.page} $exe"
+}
+
+test "a version is newer by its three numbers, not by its text" {
+    for (a, b, expected) in [
+        ("2.1.0", "2.0.0", true)
+        ("2.10.0", "2.9.0", true)
+        ("3.0.0", "2.99.99", true)
+        ("2.0.1", "2.0.0", true)
+        ("2.1.0", "2.1.0", false)
+        ("2.9.0", "2.10.0", false)
+        ("1.2.0", "2.0.0", false)
+        ("2.0.9", "2.1.0", false)
+    ] {
+        let .Some(first) = gpm.update.Version.parse(a) else { assert false; return }
+        let .Some(second) = gpm.update.Version.parse(b) else { assert false; return }
+        assert first.is_newer(second) == expected
+    }
+}
+
+test "only three plain numbers are a version, with or without the v of a tag" {
+    for (text, expected) in [
+        ("v2.1.0", "2.1.0")
+        ("2.1.0", "2.1.0")
+        ("v65535.0.12", "65535.0.12")
+        ("v2.1.0-beta", "-")
+        ("v2.1.0-beta.2", "-")
+        ("v2.1", "-")
+        ("v2.1.0.4", "-")
+        ("2.1.", "-")
+        ("2..0", "-")
+        ("v2.+1.0", "-")
+        ("v2.-1.0", "-")
+        ("v 2.1.0", "-")
+        ("vv2.1.0", "-")
+        ("v99999999999999999999999.0.0", "-")
+        ("csharp-final", "-")
+        ("", "-")
+    ] {
+        assert (if gpm.update.Version.parse(text) is .Some(v) { v.text() } else { "-" }) == expected
+    }
+}
+
+test "a real answer gives the version and its page, and the exe only by its exact name" {
+    provide { std.sys.Host } {
+        let real = std.sys.Fs.read_text(FIXTURE)?
+        // v2.0.0 was published with another name.
+        assert read(real) == "2.0.0 $PAGE -"
+        assert read(real.replace("GPM-v2.0.0.exe", "GPM.exe")) == "2.0.0 $PAGE $DOWNLOADS/v2.0.0/GPM.exe $SHA"
+        assert read(real.replace("GPM-v2.0.0.exe", "gpm.exe")) == "2.0.0 $PAGE -"
+    }
+}
+
+test "without a SHA-256 to check it against there is no exe" {
+    provide { std.sys.Host } {
+        let real = std.sys.Fs.read_text(FIXTURE)?.replace("GPM-v2.0.0.exe", "GPM.exe")
+        let digest = "\"sha256:$SHA\""
+        assert real.contains(digest)
+        for other in ["null", "\"\"", "\"$SHA\"", "\"sha512:$SHA\"", "\"sha256:abc\"", "\"sha256:${SHA}00\"", "\"sha256:zz${SHA[2..64]}\"", "12"] {
+            assert read(real.replace(digest, other)) == "2.0.0 $PAGE -"
+        }
+        assert read(real.replace(SHA, std.text.upper(SHA))) == "2.0.0 $PAGE $DOWNLOADS/v2.0.0/GPM.exe $SHA"
+    }
+}
+
+test "without its size there is no exe" {
+    provide { std.sys.Host } {
+        let real = std.sys.Fs.read_text(FIXTURE)?.replace("GPM-v2.0.0.exe", "GPM.exe")
+        assert real.contains("\"size\": 2717696")
+        for other in ["\"size\": 0", "\"size\": -1", "\"size\": \"2717696\"", "\"other\": 1"] { assert read(real.replace("\"size\": 2717696", other)) == "2.0.0 $PAGE -" }
+    }
+}
+
+test "an address that is not GitHub's is not used" {
+    provide { std.sys.Host } {
+        let real = std.sys.Fs.read_text(FIXTURE)?.replace("GPM-v2.0.0.exe", "GPM.exe")
+        for other in ["http://github.com/", "https://github.com.example/", "file:///C:/", "C:\\\\Windows\\\\"] {
+            assert read(real.replace("\"$DOWNLOADS/", "\"$other")) == "2.0.0 $PAGE -"
+            assert read(real.replace("\"$PAGE\"", "\"${other}x\"")) == "ignored"
+        }
+    }
+}
+
+test "drafts, pre-releases and answers that make no sense are ignored" {
+    provide { std.sys.Host } {
+        let real = std.sys.Fs.read_text(FIXTURE)?
+        for answer in [
+            real.replace("\"draft\": false", "\"draft\": true")
+            real.replace("\"prerelease\": false", "\"prerelease\": true")
+            real.replace("\"tag_name\": \"v2.0.0\"", "\"tag_name\": \"v2.0.0-beta\"")
+            real.replace("\"tag_name\": \"v2.0.0\"", "\"tag_name\": 2")
+            real[0..real.len() / 2].clone()
+            r#"{"message":"API rate limit exceeded","documentation_url":"https://docs.github.com/"}"#
+            "<html><body>Sign in to the network</body></html>"
+            "[]"
+            "null"
+            ""
+        ] { assert read(answer) == "ignored" }
+        // The page is enough to say that there is a new version.
+        assert read(r#"{"tag_name":"v3.0.0","html_url":"https://github.com/a/b"}"#) == "3.0.0 https://github.com/a/b -"
+    }
+}

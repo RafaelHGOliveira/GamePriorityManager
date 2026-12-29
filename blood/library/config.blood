@@ -5,8 +5,25 @@ namespace gpm.library
 @std.Json(rename_all: "camelCase")
 pub struct Config {
     pub manual_games: Vec<Game> = []
-    /// The games of the last Store scan.
+    /// The games of the last Store scan, only from the Stores v2.0.0 knows. Read them with
+    /// `Config.store_games` and write them with `Config.set_store_games`, which keep to that (ADR 0006).
     pub detected_games: Vec<Game> = []
+    /// The games of the last Store scan from the Stores that came later.
+    @std.Json(omit_empty)
+    pub new_store_games: Vec<Game> = []
+    /// The Ports and Emulators found so far. Without the field nobody has looked for them yet.
+    @std.Json(omit_empty)
+    pub found_programs: Option<Vec<Game>> = .None
+    /// The games the user removed, of any kind but a Store's: see `Config.was_removed`.
+    @std.Json(omit_empty)
+    pub removed_games: Vec<Game> = []
+    /// The exes that Windows recognised as games and the last scan could not identify. `resolve` picks the
+    /// Suggested Games from them, so those are there without a scan and follow what the list has.
+    @std.Json(omit_empty)
+    pub unidentified_exes: Vec<str> = []
+    /// The Suggested Games the user dismissed, by path.
+    @std.Json(omit_empty)
+    pub dismissed_exes: Vec<str> = []
     /// `Game.choice_key` to the exe the user chose.
     pub exe_choices: Map<str, str> = Map.new()
     /// Lowercase exe names GPM has written Priority Overrides for.
@@ -52,6 +69,20 @@ pub fn Config.save(c: Config, path: str) needs { std.sys.Fs } fails { std.sys.Io
     std.sys.Fs.write_atomic(path, out.view_of())?
 }
 
+/// The games of the last scan, from every Store.
+pub fn Config.store_games(c: Config) -> Vec<Game> {
+    let games = c.detected_games.clone()
+    games.append_move(c.new_store_games.clone())
+    games
+}
+
+/// Each game goes to the field that its Store belongs in.
+pub fn Config.set_store_games(mut c: Config, games: Vec<Game>) {
+    c.detected_games = []
+    c.new_store_games = []
+    for g in games { if g.store.is_new() { c.new_store_games.push(g.clone()) } else { c.detected_games.push(g.clone()) } }
+}
+
 /// Changes part of the file. It is read again first: the rest may have changed since it was last read.
 pub fn Config.update(path: str, change: |mut Config| -> ()) needs { std.sys.Fs } fails { std.sys.IoError } {
     let c = Config.load(path)?
@@ -61,6 +92,11 @@ pub fn Config.update(path: str, change: |mut Config| -> ()) needs { std.sys.Fs }
 
 /// The text of a file someone else writes: bad UTF-8 is replaced and a byte order mark left out.
 pub fn read_lossy(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    let text = std.text.from_utf8_lossy(std.sys.Fs.read(path)?)
+    lossy_text(std.sys.Fs.read(path)?)
+}
+
+/// The same, for bytes already read.
+pub fn lossy_text(bytes: [u8]) -> str {
+    let text = std.text.from_utf8_lossy(bytes)
     if text.starts_with(BOM) { text[BOM.len()..text.len()].clone() } else { move text }
 }

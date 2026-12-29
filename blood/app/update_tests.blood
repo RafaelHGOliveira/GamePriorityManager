@@ -1,0 +1,197 @@
+/// The update notice through the running app, over a GitHub that is not there: its answer goes in, the notice comes out.
+namespace gpm.app.app_tests
+
+const LATEST: str = "https://api.github.com/repos/Rafaelh9siX/GamePriorityManager/releases/latest"
+
+fn page_of(tag: str) -> str { "https://github.com/Rafaelh9siX/GamePriorityManager/releases/tag/$tag" }
+
+/// GitHub has this release as the latest.
+fn publish(tag: str) needs { gpm.win.WebControl } {
+    gpm.win.WebControl.put(LATEST, "{\"tag_name\":\"$tag\",\"html_url\":\"${page_of(tag)}\",\"draft\":false,\"prerelease\":false,\"assets\":[]}")
+}
+
+/// Opens GPM as this version, with a game in the list, before GitHub answers.
+fn open_as(version: str) -> Running needs { std.sys.Fs, gpm.win.Registry } fails { std.sys.IoError } {
+    let r = start(["a"])?
+    r.state.check_update(version)
+    r.frame()
+    r
+}
+
+/// Lets what was asked of the web end.
+fn Running.reach_web(mut r: Running) needs { std.sys.Fs, gpm.win.Web } {
+    while r.state.take_web() is .Some(ask) { r.end_web(ask) }
+    r.frame()
+}
+
+/// Lets this end, with a frame after each thing it says.
+fn Running.end_web(mut r: Running, ask: gpm.app.WebAsk) needs { std.sys.Fs, gpm.win.Web } {
+    let said: Vec<gpm.app.Done> = []
+    let end = provide { std.sys.Clock.Fixed } { ask.run() { d => said.push(d.clone()) } }
+    said.push(move end)
+    for d in said {
+        r.state.finish(d)
+        r.scene.invalidate()
+        r.frame()
+    }
+}
+
+/// What the notice says, or `.None` without one.
+fn Running.notice(r: Running) -> Option<str> { r.text(gpm.app.update_notice().child("text")) }
+
+test "a newer version is said, and what changed opens in the browser" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish("v2.10.0")
+        let r = open_as("2.9.0")?
+        // The window does not wait for the answer.
+        assert r.rows() == ["a/Manual/a.exe"] && r.notice() == .None
+        r.reach_web()
+        assert r.notice() == .Some("GPM 2.10.0 is available. This is 2.9.0.") && r.rows() == ["a/Manual/a.exe"]
+        assert gpm.win.WebControl.browsed().is_empty()
+        r.click(gpm.app.update_page_button())
+        r.reach_web()
+        assert gpm.win.WebControl.browsed() == [page_of("v2.10.0")]
+        // It stays, for the user to come back to.
+        assert r.notice().is_some() && r.status() == ""
+    }
+}
+
+test "the same version, an older one and a pre-release are not offered" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        for tag in ["v2.1.0", "v2.0.9", "v1.2.0", "v3.0.0-beta", "v3.0.0-beta.2"] {
+            publish(tag)
+            let r = open_as("2.1.0")?
+            r.reach_web()
+            assert r.notice() == .None && r.status() == ""
+        }
+        // An exe that does not know its own version cannot tell.
+        publish("v3.0.0")
+        let r = open_as("")?
+        r.reach_web()
+        assert r.notice() == .None && r.status() == ""
+    }
+}
+
+test "without a good answer nothing is said" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        for why in [gpm.win.WebError.Windows(12007), .Status(403), .Status(404), .TooSlow, .TooLong] {
+            gpm.win.WebControl.refuse(LATEST, why)
+            let r = open_as("2.1.0")?
+            r.reach_web()
+            assert r.notice() == .None && r.status() == "" && r.rows() == ["a/Manual/a.exe"]
+        }
+        for answer in ["", "<html>Sign in</html>", r#"{"tag_name":"v3.0.0"}"#, r#"{"message":"Not Found"}"#] {
+            gpm.win.WebControl.put(LATEST, answer)
+            let r = open_as("2.1.0")?
+            r.reach_web()
+            assert r.notice() == .None && r.status() == "" && r.rows() == ["a/Manual/a.exe"]
+        }
+    }
+}
+
+test "a closed notice stays closed until GPM is opened again" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish("v2.2.0")
+        let r = open_as("2.1.0")?
+        r.reach_web()
+        r.click(gpm.app.update_close_button())
+        assert r.notice() == .None
+        r.rescan()
+        r.reach_web()
+        assert r.notice() == .None
+        let again = open_as("2.1.0")?
+        again.reach_web()
+        assert again.notice().is_some()
+    }
+}
+
+test "GitHub is asked once for each time GPM opens, and only for the latest release" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish("v2.2.0")
+        let r = open_as("2.1.0")?
+        r.reach_web()
+        r.rescan()
+        r.click(gpm.app.update_close_button())
+        r.reach_web()
+        assert gpm.win.WebControl.asked() == [LATEST.clone()]
+    }
+}
+
+test "a screen reader says the version, and what each button does" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish("v2.2.0")
+        let r = open_as("2.1.0")?
+        r.reach_web()
+        assert r.scene.a11y.speak(gpm.app.update_notice().child("text")).contains("GPM 2.2.0 is available. This is 2.1.0.")
+        assert r.scene.a11y.speak(gpm.app.update_page_button()).contains("What's new in GPM 2.2.0, in the browser")
+        assert r.scene.a11y.speak(gpm.app.update_close_button()).contains("Close the notice of GPM 2.2.0")
+    }
+}
+
+/// `theme_tests.blood` has how well these colours stand out.
+test "the notice has the colours of the theme, dark or light" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish("v2.2.0")
+        for theme in ["dark", "light"] {
+            let r = start_themed(theme)?
+            r.state.check_update("2.1.0")
+            r.reach_web()
+            let p = gpm.app.Palette.of(theme == "light")
+            let d = r.scene.slab.v.decl
+            let .Some(i) = d.find(gpm.app.update_notice()) else { assert false; return }
+            let style = d.styles[d.style[i.to_u64()].to_u64()]
+            assert style.bg == .Some(p.base.surface) && style.border == .Some(p.pending)
+        }
+    }
+}
+
+test "the notice works by keyboard alone" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish("v2.2.0")
+        let r = open_as("2.1.0")?
+        r.input(.Focus { id: gpm.app.choice_button(0, .Gpu) })
+        r.reach_web()
+        // It takes the keyboard from nothing.
+        assert r.scene.focused() == gpm.app.choice_button(0, .Gpu)
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.update_page_button()
+        r.press(.Enter)
+        r.reach_web()
+        assert gpm.win.WebControl.browsed() == [page_of("v2.2.0")]
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.update_close_button()
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.others_toggle()
+        r.input(.Focus { id: gpm.app.update_close_button() })
+        r.press(.Space)
+        // The keyboard goes on from where the notice was.
+        assert r.notice() == .None && r.scene.focused() == gpm.app.others_toggle()
+    }
+}
+
+test "the notice moves none of the buttons, and leaves the list its place" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish("v2.2.0")
+        let r = open_as("2.1.0")?
+        let fixed = [gpm.app.settings_button(), gpm.app.row_id(0), gpm.app.others_toggle(), root().child("bar").child("apply")]
+        let before: Vec<Option<ui.Rect>> = []
+        for id in fixed { before.push(r.scene.rect_of(id)) }
+        r.reach_web()
+        for i in 0..fixed.len() { assert before[i].is_some() && r.scene.rect_of(fixed[i]) == before[i] }
+        let .Some(list) = r.scene.rect_of(gpm.app.list_id()) else { assert false; return }
+        let .Some(notice) = r.scene.rect_of(gpm.app.update_notice()) else { assert false; return }
+        assert list.y + list.h <= notice.y && notice.x >= 0.0 && notice.x + notice.w <= gpm.app.WIDTH
+    }
+}
+
+test "a page that cannot be opened is explained in the status bar" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish("v2.2.0")
+        let r = open_as("2.1.0")?
+        r.reach_web()
+        gpm.win.WebControl.break_browser(1155)
+        r.click(gpm.app.update_page_button())
+        r.reach_web()
+        assert r.status() == "Could not open ${page_of("v2.2.0")}: error 1155" && r.notice().is_some()
+    }
+}

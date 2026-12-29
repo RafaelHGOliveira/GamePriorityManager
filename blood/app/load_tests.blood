@@ -259,12 +259,12 @@ test "a load asked for while the worker runs ends after it, and shows what it wr
         scope {
             let background = fork { gpm.app.work(jobs, done) }
             let searching = fork { gpm.app.work(searches, done) }
-            let _ = r.state.send_jobs(jobs, searches)
+            let _ = r.state.send_jobs(jobs, searches, searches)
             r.click(rescan_button())
-            let _ = r.state.send_jobs(jobs, searches)
+            let _ = r.state.send_jobs(jobs, searches, searches)
             order.push(r.take_done(done))
             // Now the registry read is asked for too, and the prompt is still up.
-            let _ = r.state.send_jobs(jobs, searches)
+            let _ = r.state.send_jobs(jobs, searches, searches)
             order.push(if done.recv_timeout(200_000_000).is_ok() { "too early" } else { "waits" })
             gpm.win.WorkerControl.next(.Accept)
             order.push(r.take_done(done))

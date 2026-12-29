@@ -1,8 +1,8 @@
 /// Finding the Steam games.
 namespace gpm.stores.steam_tests
 
-/// The files the C# tests use too, seen from `blood/`, where `blood test` runs.
-const FIXTURES: str = "../tests/GPM.Core.Tests/Fixtures/steam"
+/// Seen from `blood/`, where `blood test` runs.
+const FIXTURES: str = "fixtures/steam"
 
 const ELDEN_RING: str = "\"AppState\"\n{\n\t\"appid\"\t\"1245620\"\n\t\"name\"\t\"ELDEN RING\"\n\t\"installdir\"\t\"ELDEN RING\"\n}"
 
@@ -41,7 +41,7 @@ test "blocks inside blocks and escapes" {
     assert seen == ["1 key=va\\lue", "1 said=a \"b\"", "2 a=1", "1 after=é"]
 }
 
-test "the fixtures shared with the C# tests" {
+test "the Steam fixtures" {
     provide { std.sys.Host } {
         let libraries = gpm.stores.steam_libraries(gpm.library.read_lossy("$FIXTURES/libraryfolders.vdf")?)
         assert libraries == ["C:\\Program Files (x86)\\Steam", "D:\\SteamLibrary"]

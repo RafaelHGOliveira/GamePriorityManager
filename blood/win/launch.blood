@@ -13,6 +13,14 @@ pub shareable extern service Shell {
     priv fn exit_code(handle: u64, mut code: u32) -> i32 = "GetExitCodeProcess"
     priv fn close(handle: u64) -> i32 = "CloseHandle"
     priv fn module_path(module: u64, @ptr mut out: [u16], len: u32) -> u32 = "GetModuleFileNameW"
+    priv fn enter_com(reserved: u64, model: u32) -> u32 = "CoInitializeEx"
+    priv fn leave_com() = "CoUninitialize"
+    /// `name` and `kind` are numbers here, not texts.
+    priv fn find_resource(module: u64, name: u64, kind: u64) -> u64 = "FindResourceW"
+    priv fn resource_size(module: u64, resource: u64) -> u32 = "SizeofResource"
+    priv fn load_resource(module: u64, resource: u64) -> u64 = "LoadResource"
+    priv fn resource_data(loaded: u64) -> u64 = "LockResource"
+    priv fn read_words(@ptr mut into: [u32], from: u64, bytes: u64) = "RtlMoveMemory"
 }
 
 /// SHELLEXECUTEINFOW (112 bytes on x64). Handles and pointers are plain addresses.
@@ -45,12 +53,34 @@ priv const ERROR_CANCELLED: u32 = 1223
 priv const SEE_MASK_NOCLOSEPROCESS: u32 = 0x0000_0040
 priv const SEE_MASK_NOASYNC: u32 = 0x0000_0100
 priv const SEE_MASK_FLAG_NO_UI: u32 = 0x0000_0400
+priv const SW_SHOWNORMAL: i32 = 1
+/// COINIT_APARTMENTTHREADED, with COINIT_DISABLE_OLE1DDE.
+priv const COINIT_SHELL: u32 = 0x6
 priv const INFINITE: u32 = 0xffff_ffff
 priv const MAX_PATH_UNITS: u64 = 32768
 
 /// `verb` is what the shell calls it: `runas` asks for elevation. `.None` when the user declined the
 /// UAC prompt. The new process gets no visible window.
 pub fn launch(verb: str, file: str, params: str) -> Option<Process> needs { Shell } fails { LaunchError } {
+    let .Some(handle) = execute(verb, file, params, SEE_MASK_NOCLOSEPROCESS, 0)? else { return .None }
+    // The shell can hand the file to a program already running, which gives no process to follow.
+    if handle == 0 { fail LaunchError { code: 0 } }
+    .Some(Process { handle })
+}
+
+/// Opens an address in the program the user has for it, or starts an exe with its window. The shell opens whatever
+/// it is given: only for one that was checked. Blocks until the shell has handed it over, not until it ends.
+/// Cancelled, by the user or by what guards the PC, is a failure too: nothing opened.
+pub fn open_shown(address: str) needs { Shell } fails { LaunchError } {
+    // What opens a link can be a COM object.
+    let has_com = Shell.enter_com(0, COINIT_SHELL) < 0x8000_0000
+    defer { if has_com { Shell.leave_com() } }
+    if execute("open", address, "", 0, SW_SHOWNORMAL)?.is_none() { fail LaunchError { code: ERROR_CANCELLED } }
+}
+
+/// The handle of the new process, or 0 when there is none or `mask` does not ask for it. `.None` when the
+/// user declined the UAC prompt.
+priv fn execute(verb: str, file: str, params: str, mask: u32, show: i32) -> Option<u64> needs { Shell } fails { LaunchError } {
     let verb_text = hold(verb)
     defer { let _ = Shell.free(verb_text) }
     let file_text = hold(file)
@@ -59,13 +89,13 @@ pub fn launch(verb: str, file: str, params: str) -> Option<Process> needs { Shel
     defer { let _ = Shell.free(params_text) }
     let info = ExecuteInfo {
         size: std.mem.size_of<ExecuteInfo>().to_u32()
-        mask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI
+        mask: mask | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI
         hwnd: 0
         verb: verb_text
         file: file_text
         params: params_text
         directory: 0
-        show: 0
+        show
         instance: 0
         id_list: 0
         class: 0
@@ -79,9 +109,7 @@ pub fn launch(verb: str, file: str, params: str) -> Option<Process> needs { Shel
         if code == ERROR_CANCELLED { return .None }
         fail LaunchError { code }
     }
-    // The shell can hand the file to a program already running, which gives no process to follow.
-    if info.process == 0 { fail LaunchError { code: 0 } }
-    .Some(Process { handle: info.process })
+    .Some(info.process)
 }
 
 /// `s` in memory with an address of its own. The caller frees it.
@@ -110,4 +138,28 @@ pub fn own_path() -> str needs { Shell } {
     let into: [u16] = data.slice_mut(0, MAX_PATH_UNITS)
     let len = Shell.module_path(0, mut into, MAX_PATH_UNITS.to_u32()).to_u64()
     std.utf16.utf16_to_utf8_lossy(data.view_of()[0..len])
+}
+
+/// RT_VERSION. An exe has one resource of this kind, with this name.
+priv const VERSION_KIND: u64 = 16
+priv const VERSION_NAME: u64 = 1
+/// Where VS_FIXEDFILEINFO starts in it, in 32-bit words: after three lengths and `VS_VERSION_INFO`.
+priv const FIXED_INFO: u64 = 10
+priv const FIXED_INFO_SIGNATURE: u32 = 0xfeef_04bd
+
+/// The version of the running exe, such as `2.1.0`: `version` in `package.blood`, which Blood stamps in the exe
+/// and does not give to the code. "" for an exe without one.
+pub fn own_version() -> str needs { Shell } {
+    let found = Shell.find_resource(0, VERSION_NAME, VERSION_KIND)
+    if found == 0 { return "" }
+    let words = Vec.filled<u32>(FIXED_INFO + 4, 0)
+    let bytes = words.len() * 4
+    let from = Shell.resource_data(Shell.load_resource(0, found))
+    if from == 0 || Shell.resource_size(0, found).to_u64() < bytes { return "" }
+    let into: [u32] = words.slice_mut(0, FIXED_INFO + 4)
+    Shell.read_words(mut into, from, bytes)
+    if words[FIXED_INFO] != FIXED_INFO_SIGNATURE { return "" }
+    let first = words[FIXED_INFO + 2]
+    let last = words[FIXED_INFO + 3]
+    "${first >> 16}.${first & 0xffff}.${last >> 16}"
 }

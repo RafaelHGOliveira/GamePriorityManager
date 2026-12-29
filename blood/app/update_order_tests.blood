@@ -1,0 +1,121 @@
+/// What was asked of the web can end after anything: a load, an edit or an Apply that came meanwhile.
+namespace gpm.app.app_tests
+
+/// What the web thread answers about a newer version, before the UI loop takes it.
+fn Running.web_answer(mut r: Running) -> gpm.app.Done needs { std.sys.Fs, gpm.win.Web } {
+    while r.state.take_web() is .Some(ask) {
+        if ask is .Check(_) { return provide { std.sys.Clock.Fixed } { ask.run() { _done => } } }
+        r.end_web(ask)
+    }
+    assert false
+    .Browsed
+}
+
+/// The UI loop takes what another thread answered.
+fn Running.take(mut r: Running, done: gpm.app.Done) needs { std.sys.Fs } {
+    r.state.finish(done)
+    r.scene.invalidate()
+    r.frame()
+}
+
+/// An Apply that the Elevated Worker refuses, and what the status bar says of it.
+fn Running.refuse_apply(mut r: Running) needs { std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker } {
+    // The app never offers Realtime: a tampered state stands in for a tampered file.
+    r.state.changes.overrides[0].cpu = .Some(4)
+    r.scene.invalidate()
+    r.frame()
+    r.apply()
+    assert r.status() == REFUSED
+}
+
+const REFUSED: str = "Apply failed: invalid cpu value 4 for a.exe. Rows still marked pending were not written."
+const OFFER: str = "GPM 2.2.0 is available. This is 2.1.0."
+
+/// The notice is on screen, and no browser opens.
+fn open_without_browser() -> Running needs { std.sys.Fs, gpm.win.Registry, gpm.win.Web, gpm.win.WebControl } fails { std.sys.IoError } {
+    publish("v2.2.0")
+    let r = open_as("2.1.0")?
+    r.reach_web()
+    gpm.win.WebControl.break_browser(1155)
+    r
+}
+
+fn not_opened() -> str { "Could not open ${page_of("v2.2.0")}: error 1155" }
+
+test "a page that cannot be opened is said after a failed or declined Apply, once" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess, gpm.win.Web.Memory } {
+        let r = open_without_browser()?
+        r.refuse_apply()
+        for _ in 0..2 {
+            r.click(gpm.app.update_page_button())
+            r.reach_web()
+            assert r.status() == "$REFUSED — ${not_opened()}"
+        }
+        r.click(root().child("bar").child("discard"))
+        assert r.status() == ""
+        r.choose(0, 5)
+        gpm.win.WorkerControl.next(.Decline)
+        r.apply()
+        r.click(gpm.app.update_page_button())
+        r.reach_web()
+        assert r.status() == "Apply cancelled — ${not_opened()}" && r.count() == "1 pending"
+    }
+}
+
+test "a page that cannot be opened during an Apply is still said when that ends" {
+    for declined in [true, false] {
+        provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess, gpm.win.Web.Memory } {
+            let r = open_without_browser()?
+            r.choose(0, 5)
+            if declined { gpm.win.WorkerControl.next(.Decline) }
+            r.click_apply()
+            let apply = r.job()
+            r.click(gpm.app.update_page_button())
+            r.reach_web()
+            r.end(apply)
+            assert r.status() == (if declined { "Apply cancelled — ${not_opened()}" } else { not_opened() })
+            assert r.count() == (if declined { "1 pending" } else { "0 pending" }) && !r.state.applying
+        }
+    }
+}
+
+test "the answer about a newer version changes nothing of a load, an edit or an Apply that came first" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess, gpm.win.Web.Memory } {
+        publish("v2.2.0")
+        let edited = open_as("2.1.0")?
+        let late = edited.web_answer()
+        edited.choose(0, 5)
+        edited.take(late)
+        assert edited.notice() == .Some(OFFER) && edited.cpu(0) == .Some("High") && edited.count() == "1 pending"
+
+        // The answer comes while the load runs, and once it has ended.
+        for ended in [false, true] {
+            let loading = open_as("2.1.0")?
+            let answer = loading.web_answer()
+            loading.click(rescan_button())
+            if ended { loading.finish_load() }
+            loading.take(answer)
+            assert loading.notice() == .Some(OFFER) && loading.state.loading == !ended
+            loading.finish_load()
+            assert loading.notice() == .Some(OFFER) && loading.rows() == ["a/Manual/a.exe"] && loading.status() == "" && !loading.state.loading
+        }
+
+        for ended in [false, true] {
+            let applying = open_as("2.1.0")?
+            let answer = applying.web_answer()
+            applying.choose(0, if ended { 1 } else { 5 })
+            applying.click_apply()
+            let apply = applying.job()
+            if ended {
+                applying.end(apply)
+                applying.take(answer)
+            } else {
+                applying.take(answer)
+                assert applying.state.applying && applying.count() == "1 pending"
+                applying.end(apply)
+            }
+            assert applying.notice() == .Some(OFFER) && applying.count() == "0 pending" && applying.status() == "" && !applying.state.applying
+            assert cpu_of("a.exe")? == .Some(if ended { 1 } else { 3 })
+        }
+    }
+}

@@ -1,4 +1,5 @@
-/// Manual Games: the ones the user adds by picking an exe.
+/// What the user adds by hand: Manual Games, among them the Suggested Games that were accepted, and the Ports and
+/// Emulators that GPM recognised from an exe or found in a folder.
 namespace gpm.library
 
 /// Named after the file, with its folder as the install folder.
@@ -6,16 +7,61 @@ pub fn Game.manual(exe_path: str) -> Game {
     let file = file_name(exe_path)
     let dot = file.len()
     for i in 0..file.len() { if file.byte(i) == '.' { dot = i } }
-    let folder = exe_path[0..exe_path.len() - file.len()].clone()
-    // Only a drive keeps its separator: `C:` alone is not its root.
-    if folder.len() > 3 { folder = folder[0..folder.len() - 1].clone() }
-    Game { name: file[0..dot].clone(), store: .Manual, install_dir: .Some(move folder), exe_path: .Some(exe_path.clone()) }
+    Game { name: file[0..dot].clone(), store: .Manual, install_dir: .Some(folder_of(exe_path)), exe_path: .Some(exe_path.clone()) }
 }
 
-/// Removes every Manual Game with the exe of `g`. A Store game cannot be removed.
-pub fn Config.remove_manual(mut c: Config, g: Game) {
-    if g.store != .Manual { return }
-    let kept: Vec<Game> = []
-    for m in c.manual_games { if m.exe_path != g.exe_path { kept.push(m.clone()) } }
-    c.manual_games = move kept
+/// Adds what the user picked: a Manual Game, or a Port or Emulator on `exe`, which wins over the one GPM
+/// would use. The only place where a game is added by hand, which also undoes its removal or dismissal.
+pub fn Config.add(mut c: Config, g: Game, exe: str) {
+    c.forget_removal(g, exe)
+    c.forget_dismissal(exe)
+    if !g.store.is_program() {
+        c.manual_games.push(g.clone())
+        return
+    }
+    let programs = c.found_programs.clone() ?? []
+    let at = add_found(mut programs, g)
+    let added = programs[at].clone()
+    c.found_programs = .Some(move programs)
+    // Even its own exe is a choice when it would not be listed without one.
+    if added.is_on(exe) && !c.hides(added) { let _ = c.exe_choices.remove(added.choice_key()) } else { c.choose_exe(added, exe) }
+}
+
+/// The name of the game that the list has on this exe.
+pub fn Config.listed_on(c: Config, exe: str) -> Option<str> needs { std.sys.Fs } {
+    let games = c.detected_games.clone()
+    games.append_move(c.manual_games.clone())
+    // After the Manual Games, which win over them.
+    games.append_move(c.new_store_games.clone())
+    games.append_move(c.found_programs.clone() ?? [])
+    for g in games {
+        let is_listed = if c.exe_choices.lookup(g.choice_key()) is .Some(chosen) {
+            // A choice whose file is gone does not count.
+            path_key(chosen) == path_key(exe) || g.is_on(exe) && !is_file(chosen)
+        } else { g.is_on(exe) && !c.hides(g) }
+        if is_listed { return .Some(g.name.clone()) }
+    }
+    .None
+}
+
+/// The name under which the list has this Port or Emulator, which was found in a folder: on its exe, on another one of
+/// it that the user chose, or as a game that is most likely the same.
+pub fn Config.lists(c: Config, g: Game) -> Option<str> needs { std.sys.Fs } {
+    if c.listed_on(g.exe_path.clone() ?? "") is .Some(name) { return .Some(name.clone()) }
+    if c.hides(g) { return .Some(g.name.clone()) }
+    for p in c.found_programs.clone() ?? [] { if p.is_same_game(g) && c.shows(p) { return .Some(p.name.clone()) } }
+    .None
+}
+
+/// Whether `resolve` lists this one of `found_programs`.
+priv fn Config.shows(c: Config, p: Game) -> bool needs { std.sys.Fs } {
+    c.with_choice(p).is_some() || c.on_disk(p).is_some() && !c.hides(p)
+}
+
+/// Whether `resolve` leaves this Port or Emulator out, as most likely the same as another game, for as
+/// long as it has no exe choice.
+priv fn Config.hides(c: Config, g: Game) -> bool {
+    if g.store == .Emulator && is_in_store_game(c.store_games(), g.exe_path) { return true }
+    if !g.store.is_program() || !g.needs_exe_confirmation { return false }
+    has_game_below(c.store_games(), g.install_dir) || has_game_below(c.manual_games, g.install_dir)
 }

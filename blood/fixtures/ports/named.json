@@ -1,0 +1,14 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "LarpMoreBetter",
+  "repo": "larp-more-better/larp-more-better",
+  "start": {
+    "program": [
+      "larp-launcher.exe"
+    ],
+    "args": [
+      "--play"
+    ]
+  }
+}

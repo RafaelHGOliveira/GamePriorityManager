@@ -13,6 +13,8 @@ priv const CPU_CHOICES: [Option<u32>; 6] = [.None, .Some(1), .Some(5), .Some(2),
 priv fn is_generic(exe: str) -> bool {
     match exe {
         "game.exe" | "launcher.exe" | "start.exe" | "main.exe" | "app.exe" | "run.exe" => true
+        // Any program in Java runs in one of these, such as Minecraft, which Windows recognises as a game.
+        "java.exe" | "javaw.exe" => true
         _ => false
     }
 }
@@ -24,6 +26,7 @@ pub enum Mark {
     Name
     Linked
     Generic
+    Emulator
     Debugger
     Failed
     /// These are on a row of the Other Overrides.
@@ -48,14 +51,29 @@ pub enum Msg {
     FocusRow { row: u64, column: Column }
     Hover { row: u64, mark: Option<Mark> }
     ToggleOthers
+    ToggleSuggested
+    /// The user adds the Suggested Game with this exe, or else dismisses it.
+    AnswerSuggested { path: str, add: bool }
+    /// The keyboard goes to the "Add" or else the "Dismiss" of this Suggested Game: scrolls to it, then focuses.
+    StepSuggested { row: u64, add: bool }
+    FocusSuggested { row: u64, add: bool }
     /// The thumb of a scroll bar was moved this far from where it was taken.
     DragBar { list: List, dy: f32, ended: bool }
     WheelOnBar { list: List, dy: f32 }
     Discard
     Apply
     Rescan
-    /// Asks for the exe of a new Manual Game.
+    /// Asks for the exe of a game to add.
     Add
+    /// Whether to use the exe that GPM proposes or the one the user picked; `.None` for neither.
+    AnswerProposal(Option<bool>)
+    /// Asks for a folder to look for Ports and Emulators in, or stops the search that runs.
+    SearchFolder
+    /// The copy that the user picked among several; `.None` for none of them.
+    AnswerCopies(Option<u64>)
+    /// The keyboard goes to this copy: scrolls to it, then focuses.
+    StepCopy(u64)
+    FocusCopy(u64)
     Remove(u64)
     /// Asks which exe the game in this row runs.
     Verify(u64)
@@ -65,6 +83,11 @@ pub enum Msg {
     CloseSettings
     /// All of them, with the one that changes.
     Set(Settings)
+    /// Opens what the newer GPM changes, in the browser.
+    BrowseUpdate
+    CloseUpdate
+    /// Downloads the newer GPM, or restarts as it once it is here.
+    InstallUpdate
 }
 
 pub struct Row {
@@ -84,6 +107,8 @@ pub struct Row {
 struct Reveal { list: ui.Id, top: f32 }
 
 pub struct State {
+    /// The running exe.
+    exe_path: str
     pub config_path: str
     /// Sorted by name.
     pub rows: Vec<Row> = []
@@ -91,12 +116,21 @@ pub struct State {
     bars: ScrollBars = ScrollBars {}
     pub others: Vec<Other> = []
     pub others_open: bool = false
+    /// Each as the Manual Game that accepting it makes, sorted by name.
+    pub suggested: Vec<gpm.library.Game> = []
+    pub suggested_open: bool = false
     /// The files the user showed for Other Overrides, for the loads to come.
     located: Vec<str> = []
     pub changes: gpm.changes.PendingChanges = gpm.changes.PendingChanges {}
     icons: Icons = Icons {}
     pub search: str = ""
     pub status: str = ""
+    /// Failures that can come at any moment, each once, until the next Apply, Discard or scan. Shown after `status`,
+    /// which has the outcome of an Apply. Not in `note`, which every load empties.
+    failures: Vec<str> = []
+    /// What came of the last "+ Add game" when nothing was added, or of the last search of a folder. Shown after
+    /// `status`, which can be a failure.
+    note: str = ""
     pub menu: Option<Menu> = .None
     typed: Typed = Typed {}
     pub hint: Option<Hint> = .None
@@ -127,12 +161,42 @@ pub struct State {
     scans: u64 = 0
     reads: u64 = 0
     jobs: Vec<Job> = []
-    /// The file dialog is open, or about to: `wanted_pick` is the folder for one not opened yet.
+    /// The file dialog is open, or about to: `wanted_pick` is what one not opened yet asks for. Also
+    /// while GPM looks at an exe picked in it.
     picking: bool = false
-    wanted_pick: Option<str> = .None
+    wanted_pick: Option<Ask> = .None
     pick_for: PickFor = .NewGame
-    /// A Manual Game to remove, which `take_job` does because it touches `games.json`.
+    /// The search of a folder that runs, and how many there were.
+    folder_search: Option<FolderSearching> = .None
+    folder_searches: u64 = 0
+    /// The ones that ended, until no load runs.
+    searched: Vec<Searched> = []
+    /// What joins the list from them, once nothing is pending.
+    found_in_folder: Vec<gpm.library.Game> = []
+    /// Their questions to the user. The first one is on screen while `copies_open`.
+    copies: Vec<Copies> = []
+    copies_open: bool = false
+    /// A game to remove, which `take_job` does because it touches `games.json`.
     wanted_removal: Option<gpm.library.Game> = .None
+    /// The answer to `proposal`, done there for the same reason.
+    wanted_addition: Option<Addition> = .None
+    proposal: Option<Proposal> = .None
+    /// The answers to Suggested Games, too.
+    wanted_answers: Vec<SuggestedAnswer> = []
+    /// The version of the running exe. `.None` when it is not known, and then no update is looked for.
+    own_version: Option<gpm.update.Version> = .None
+    /// The newer GPM the notice is about, until the user closes it.
+    update: Option<gpm.update.Release> = .None
+    update_step: UpdateStep = .Offered
+    /// Why the last try failed.
+    update_error: str = ""
+    /// `.None` until `check_update`.
+    own_exe: Option<gpm.update.Own> = .None
+    /// The new GPM has the place of this one.
+    is_replaced: bool = false
+    wanted_web: Vec<WebAsk> = []
+    /// What gets the keyboard once it is drawn.
+    wanted_focus: Option<ui.Id> = .None
     /// Something changed that no message to the window caused, so nobody asked for a frame.
     stale: bool = false
 }
@@ -142,15 +206,19 @@ pub fn State.open(exe_path: str, appdata: str, ops_prefix: str) -> State needs {
     let config_path = gpm.library.config_path(exe_path, appdata)
     // Now and not with the load, because the window opens in this theme.
     let settings = read_settings(config_path)
-    let s = State { config_path: move config_path, settings: move settings, ops_prefix: ops_prefix.clone() }
+    let s = State { exe_path: exe_path.clone(), config_path: move config_path, settings: move settings, ops_prefix: ops_prefix.clone() }
     s.load(false)
     s
 }
 
 /// What the status bar says. The scan message is not kept in `status`, so nothing can leave it there.
 priv fn State.status_text(s: State) -> str {
-    if s.status.is_empty() && s.scans > 0 { "Scanning stores..." } else { s.status.clone() }
+    let text = joined([s.status.clone(), joined(s.failures), s.note.clone(), s.folder_text()])
+    if text.is_empty() && s.scans > 0 { "Scanning stores..." } else { move text }
 }
+
+/// Says a failure without taking the place of another.
+fn State.add_failure(mut s: State, why: str) { if !s.failures.contains(why) { s.failures.push(why.clone()) } }
 
 /// The entry that `column` edits in row `i`: in `State.changes.graphics` for the GPU and Windowed
 /// columns, in `State.changes.overrides` for the others.
@@ -228,7 +296,11 @@ pub fn choice_button(i: u64, column: Column) -> ui.Id {
 
 pub fn cpu_button(i: u64) -> ui.Id { choice_button(i, .Cpu) }
 
+fn add_button() -> ui.Id { ui.key("window").child("root").child("tools").child("add") }
+
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    // It would be lost: the new GPM is about to open.
+    if s.update_step is .Installing { return }
     match move msg {
         .Search(text) => s.search = move text
         .OpenMenu { row, column } => {
@@ -276,13 +348,36 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.others_open = !s.others_open
             s.hint = .None
         }
+        .ToggleSuggested => {
+            s.suggested_open = !s.suggested_open
+            s.hint = .None
+        }
+        .AnswerSuggested { path, add } => s.wanted_answers.push(SuggestedAnswer { path: move path, add })
+        .StepSuggested { row, add } => {
+            s.reveal = .Some(Reveal { list: List.Suggested.id(), top: row_top(row) })
+            cmds.after(std.time.millis(1), .FocusSuggested { row, add })
+        }
+        .FocusSuggested { row, add } => cmds.focus(suggested_button(row, add))
         .Discard => {
             s.changes.discard()
             s.status = ""
+            s.failures = []
         }
-        .Apply => s.start_apply()
+        .Apply => {
+            // Now and not when it ends: one that comes meanwhile was not seen yet.
+            if !s.applying { s.failures = [] }
+            s.start_apply()
+        }
         .Rescan => if !s.loading { s.load(true) }
         .Add => s.ask_manual()
+        .AnswerProposal(use_proposed) => s.answer_proposal(use_proposed, mut cmds)
+        .SearchFolder => s.press_search_folder()
+        .AnswerCopies(item) => s.answer_copies(item, mut cmds)
+        .StepCopy(row) => {
+            s.reveal = .Some(Reveal { list: List.Copies.id(), top: row_top(row) })
+            cmds.after(std.time.millis(1), .FocusCopy(row))
+        }
+        .FocusCopy(row) => cmds.focus(copy_button(row))
         .Remove(row) => s.wanted_removal = .Some(s.rows[row].game.clone())
         .Verify(row) => s.ask_exe(row)
         .Locate(row) => s.ask_other(row)
@@ -295,6 +390,9 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.settings = move settings
             s.unsaved = true
         }
+        .BrowseUpdate => s.browse_update()
+        .CloseUpdate => s.close_update(mut cmds)
+        .InstallUpdate => s.press_update()
     }
 }
 
@@ -371,6 +469,7 @@ pub fn State.prepare(mut s: State, mut w: ui.Scene<Msg>) {
         s.stale = false
         w.invalidate()
     }
+    s.open_copies(mut w)
     if s.reveal is .Some(to) {
         s.reveal = .None
         if w.rect_of(to.list) is .Some(list) {
@@ -409,6 +508,7 @@ priv const ICON_SIDE: f32 = 20.0
 const BUTTON_H: f32 = 34.0
 priv const APPLY_W: f32 = 80.0
 priv const ADD_W: f32 = 104.0
+priv const FOLDER_W: f32 = 124.0
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let p = s.palette()
@@ -421,11 +521,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let rule = v.style(ui.Style { bg: .Some(t.border) })
     let count = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
     let status = v.style(ui.Style { color: .Some(p.warning), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
-    let apply = v.style(ui.Style {
-        bg: .Some(p.pending), hover_bg: .Some(p.pending), border_w: 1.0, border: .Some(p.pending), pressed_border: .Some(t.text)
-        color: .Some(t.bg), font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), pad: ui.Insets.xy(8.0, 8.0)
-        radius: 6.0, opacity: if s.applying { 0.4 } else { 1.0 }
-    })
+    let apply = v.style(main_button(p, if s.applying { 0.4 } else { 1.0 }))
     let plain = v.style(plain_button(p, 1.0))
     let rescan = v.style(plain_button(p, if s.loading { 0.4 } else { 1.0 }))
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
@@ -437,6 +533,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 v.button_box("rescan", "Rescan", .Fixed(APPLY_W), .Fixed(BUTTON_H), rescan, .Rescan)
                 v.describe(0, if s.loading { "loading" } else { "" })
                 v.button_box("add", "+ Add game", .Fixed(ADD_W), .Fixed(BUTTON_H), plain, .Add)
+                v.button_box("folder", if s.folder_search.is_some() { "Cancel search" } else { "Search folder" }, .Fixed(FOLDER_W), .Fixed(BUTTON_H), plain, .SearchFolder)
             }
             v.col("card", ui.Box { h: .Fill, gap: 6.0, style: card }) { mut v =>
                 v.row("head", ui.Box { style: head_row }) { mut v =>
@@ -455,6 +552,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule })
                 draw_list(s, .Games, .Fill, p, mut v) { mut v => draw_rows(s, mut v) }
             }
+            draw_update(s, p, plain, mut v)
+            draw_suggested(s, p, mut v)
             draw_others(s, p, mut v)
             v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 v.text("count", "${s.changes.count()} pending", count)
@@ -469,6 +568,16 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.hint is .Some(h) { draw_hint(h, s.mark_text(h.row, h.mark), p, mut v) }
         if s.menu is .Some(m) { draw_menu(m, m.column.labels(), s.chosen(m.row, m.column), p, mut v) }
         if s.settings_open { draw_settings(s, p, mut v) }
+        if s.proposal is .Some(proposal) { draw_proposal(proposal, p, mut v) }
+        if s.copies_open && !s.copies.is_empty() { draw_copies(s, s.copies[0], p, mut v) }
+    }
+}
+
+priv fn main_button(p: Palette, opacity: f32) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.pending), hover_bg: .Some(p.pending), border_w: 1.0, border: .Some(p.pending), pressed_border: .Some(p.base.text)
+        color: .Some(p.base.bg), font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), pad: ui.Insets.xy(8.0, 8.0)
+        radius: 6.0, opacity
     }
 }
 
@@ -506,18 +615,18 @@ fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
             if cut_name.is_some() { explain(i, .Name, mut v) }
             v.col("store", ui.Box { w: .Fixed(STORE_W) }) { mut v => ui.kit.badge(mut v, "text", row.game.store.name(), .Neutral, p.kind) }
             // The buttons take their place from this column, so a long name cannot push them out.
-            let is_manual = row.game.store == .Manual
+            let is_removable = row.game.store.is_removable()
             let is_unsure = row.game.needs_exe_confirmation
-            let buttons_w = (if is_manual { REMOVE_W } else { 0.0 }) + (if is_unsure { VERIFY_W } else { 0.0 })
+            let buttons_w = (if is_removable { REMOVE_W } else { 0.0 }) + (if is_unsure { VERIFY_W } else { 0.0 })
             let marks = s.marks(i)
             let exe = row.game.exe_name() ?? ""
             let cut_exe = cut_to_fit(exe, exe_font, EXE_W - buttons_w - marks.len().to_f32() * (MARK_W + MARK_GAP), mut v)
             v.row("exe", ui.Box { w: .Fixed(EXE_W - buttons_w), h: .Fixed(LINE_H), gap: MARK_GAP, align: .Center, style: cell }) { mut v =>
                 v.text("text", cut_exe ?? exe, muted)
-                for mark in marks { draw_mark(i, mark, p, mut v) }
+                for mark in marks { draw_mark(i, mark, s.mark_text(i, mark), p, mut v) }
             }
             if is_unsure { draw_verify(i, p, mut v) }
-            if is_manual { draw_remove(i, p, mut v) }
+            if is_removable { draw_remove(i, p, mut v) }
             v.col("cpu", ui.Box { w: .Fixed(CPU_W), h: .Fixed(BUTTON_H) }) { mut v =>
                 if row.edit is .Some(_) { draw_choice(s, i, .Cpu, mut v) }
             }
@@ -570,6 +679,7 @@ priv fn State.marks(s: State, i: u64) -> Vec<Mark> {
     let now = s.changes.overrides[e].now
     if s.rows[i].linked { out.push(.Linked) }
     if is_generic(now.exe) { out.push(.Generic) }
+    if s.rows[i].game.store == .Emulator { out.push(.Emulator) }
     if now.has_debugger { out.push(.Debugger) }
     out
 }
@@ -579,6 +689,7 @@ pub fn State.mark_text(s: State, i: u64, mark: Mark) -> str {
         .Name => s.rows[i].game.name.clone()
         .Linked => "Another entry shares this exe filename — they always change together (IFEO is keyed by filename)."
         .Generic => "This override applies to EVERY process named ${s.rows[i].game.exe_name() ?? ""} on the system."
+        .Emulator => "The priority reaches every game this Emulator runs: Windows has no separate one for each game."
         .Debugger => "This exe has a Debugger value set in IFEO (not by GPM). GPM will not touch it."
         .Failed => s.error(i) ?? ""
         .Orphaned => "GPM created this override but the game is no longer detected. Safe to clean up."
@@ -591,7 +702,7 @@ pub fn State.mark_text(s: State, i: u64, mark: Mark) -> str {
 priv fn Mark.row(m: Mark, i: u64) -> ui.Id {
     match m {
         .Orphaned | .OtherFailed | .OtherPath => other_id(i)
-        .Name | .Linked | .Generic | .Debugger | .Failed => row_id(i)
+        .Name | .Linked | .Generic | .Emulator | .Debugger | .Failed => row_id(i)
     }
 }
 
@@ -602,6 +713,7 @@ priv fn Mark.element(m: Mark, i: u64) -> ui.Id {
         .Name => line.child("name")
         .Linked => line.child("exe").child("linked")
         .Generic => line.child("exe").child("generic")
+        .Emulator => line.child("exe").child("emulator")
         .Debugger => line.child("exe").child("debugger")
         .Orphaned => line.child("exe").child("orphaned")
         .Failed | .OtherFailed => line.child("dot")
@@ -609,10 +721,12 @@ priv fn Mark.element(m: Mark, i: u64) -> ui.Id {
     }
 }
 
-priv fn draw_mark(i: u64, mark: Mark, p: Palette, mut v: ui.View<Msg>) {
+/// `text` is what it means, for a screen reader: that has no mouse to see it with.
+priv fn draw_mark(i: u64, mark: Mark, text: str, p: Palette, mut v: ui.View<Msg>) {
     let (key, symbol, color) = match mark {
         .Linked => ("linked", "link", p.base.muted)
         .Generic => ("generic", "exclamationmark.triangle", p.warning)
+        .Emulator => ("emulator", "info.circle", p.base.muted)
         // v1.2.0 shows a bug, which `ui` does not have.
         .Debugger => ("debugger", "terminal", p.foreign)
         .Orphaned => ("orphaned", "info.circle", p.warning)
@@ -622,6 +736,7 @@ priv fn draw_mark(i: u64, mark: Mark, p: Palette, mut v: ui.View<Msg>) {
     v.row(key, ui.Box { w: .Fixed(MARK_W), h: .Fixed(MARK_W) }) { mut v =>
         v.system_symbol("symbol", symbol, 16.0, 12.0, 1, .Color { color })
     }
+    v.describe_label(text)
     explain(i, mark, mut v)
 }
 

@@ -1,0 +1,129 @@
+/// The search of a folder the user points to, for the Ports and Emulators in it that left no Trace. It goes in
+/// steps, so that whoever runs it can stop between two of them and say how far it is.
+namespace gpm.programs
+
+/// A folder still to look in.
+priv struct Pending {
+    path: str
+    /// The name of the Port whose folder it is below.
+    part_of: Option<str> = .None
+    /// It was reached through a link, so it may have been looked in already under its own path.
+    linked: bool = false
+}
+
+pub struct FolderSearch {
+    /// The one the user picked.
+    pub folder: str
+    /// How many folders it has looked in.
+    pub looked: u64 = 0
+    /// How many could not be read.
+    pub unread: u64 = 0
+    /// Each exe once.
+    pub found: Vec<gpm.library.Game> = []
+    /// The last one is the next: a drive has too many folders to keep all those of one level.
+    folders: Vec<Pending> = []
+    /// After all the others, so that a program is found under its own path first.
+    links: Vec<Pending> = []
+    /// Where the links followed so far lead to.
+    linked: Vec<std.sys.FileId> = []
+    /// What identifies the exes in `found`.
+    exes: Vec<std.sys.FileId> = []
+    /// See `in_folder`. `.None` before the first step.
+    recognised: Option<Vec<str>> = .None
+}
+
+/// Folders of Windows itself, on every drive. What is in the first one was deleted; the other nobody can read.
+/// `name` is in lowercase.
+priv fn is_left_out(name: str) -> bool { name == "$$recycle.bin" || name == "system volume information" }
+
+pub fn FolderSearch.new(folder: str) -> FolderSearch {
+    FolderSearch { folder: folder.clone(), folders: [Pending { path: folder.clone() }] }
+}
+
+pub fn FolderSearch.is_over(s: FolderSearch) -> bool { s.folders.is_empty() && s.links.is_empty() }
+
+/// Whether not even the folder itself could be read.
+pub fn FolderSearch.is_refused(s: FolderSearch) -> bool { s.looked == 0 && s.unread > 0 }
+
+/// Looks in `most` more folders. Slow: never call it on the UI loop.
+pub fn FolderSearch.step(mut s: FolderSearch, most: u64) needs { std.sys.Fs, gpm.win.Registry } {
+    if s.recognised.is_none() { s.recognised = .Some(recognised_games() catch { gpm.win.RegError { .. } => [] }) }
+    let known = known_programs()
+    let telling = telling_names(known)
+    for _ in 0..most {
+        let next = s.folders.pop() catch { std.NotFound { .. } => s.links.pop() catch { std.NotFound { .. } => return } }
+        s.look_in(known, telling, next)
+    }
+}
+
+priv fn FolderSearch.look_in(mut s: FolderSearch, known: Vec<KnownProgram>, telling: Set<str>, at: Pending) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(at.path) catch {
+        std.sys.IoError { .. } => {
+            s.unread += 1
+            return
+        }
+    }
+    s.looked += 1
+    let names: Vec<str> = []
+    let below: Vec<Pending> = []
+    let links: Vec<Pending> = []
+    for e in entries {
+        let name = std.text.lower(e.name)
+        let path = gpm.library.join_path(at.path, e.name)
+        if e.kind is .Dir && !is_left_out(name) { below.push(Pending { path: path.clone(), linked: at.linked }) }
+        if e.kind is .Symlink && gpm.library.linked_folder(path) is .Some(id) && !s.linked.contains(id) {
+            // Each one once: a link to a folder above it would never end.
+            s.linked.push(id)
+            links.push(Pending { path: path.clone(), linked: true })
+        }
+        if telling.contains(name) { names.push(move name) }
+    }
+    let part_of = at.part_of.clone()
+    // The files are asked for one by one only where the names say that there can be a program.
+    if can_have_program(known, names) && in_folder(known, s.recognised.clone() ?? [], at.path) is .Some(g) {
+        // A launcher can have the name of the game exe, in a folder of its own.
+        let program = identify(known, g.exe_path.clone() ?? "") ?? g.clone()
+        // Below a Port, only its copies count: anything else there is a part of it.
+        if part_of.is_none() || part_of == .Some(program.name.clone()) { s.add(program, at.linked) }
+        // An Emulator can be loose in the folder with all the user's games.
+        if part_of.is_none() && program.store == .Port { part_of = .Some(program.name.clone()) }
+    }
+    for b in below { s.folders.push(Pending { part_of: part_of.clone(), ..b.clone() }) }
+    for l in links { s.links.push(Pending { part_of: part_of.clone(), ..l.clone() }) }
+}
+
+priv fn FolderSearch.add(mut s: FolderSearch, g: gpm.library.Game, linked: bool) needs { std.sys.Fs } {
+    if gpm.library.has_exe(s.found, g.exe_path) { return }
+    let id = gpm.library.file_id(g.exe_path.clone() ?? "")
+    if id is .Some(exe) {
+        // The same file under another path is no copy.
+        if linked && s.exes.contains(exe) { return }
+        s.exes.push(exe)
+    }
+    s.found.push(g.clone())
+}
+
+/// The names in a folder, in lowercase, that can mean a program: a Port Manifest, and where the path of each file
+/// of a Known Program starts.
+priv fn telling_names(known: Vec<KnownProgram>) -> Set<str> {
+    let out: Set<str> = Set.new()
+    let _ = out.insert(MANIFEST.clone())
+    for k in known {
+        let _ = out.insert(first_part(k.exe))
+        for file in k.beside { let _ = out.insert(first_part(file)) }
+    }
+    out
+}
+
+/// Whether a folder with these names can have a program: if not, `in_folder` finds none.
+priv fn can_have_program(known: Vec<KnownProgram>, names: Vec<str>) -> bool {
+    if names.contains(MANIFEST) { return true }
+    for k in known {
+        let has_all = names.contains(first_part(k.exe))
+        for file in k.beside { if !names.contains(first_part(file)) { has_all = false } }
+        if has_all { return true }
+    }
+    false
+}
+
+priv fn first_part(file: str) -> str { std.text.lower(file.split("\\")[0]) }

@@ -2,20 +2,29 @@
 namespace gpm.library
 
 pub struct Resolved {
-    /// For `Config.detected_games`: without the user's choices, which are kept apart.
+    /// For `Config.set_store_games`: without the user's choices, which are kept apart.
     pub detected: Vec<Game> = []
-    /// `detected` is not what `games.json` has.
+    /// For `Config.found_programs`, in the same way.
+    pub programs: Vec<Game> = []
+    /// `detected` or `programs` is not what `games.json` has.
     pub is_new: bool = false
-    /// The detected games, then the Manual Games, with the exes the user chose.
+    /// The detected games, the Manual Games, the ones of the new Stores, then the Ports and Emulators, with
+    /// the exes the user chose.
     pub games: Vec<Game> = []
+    /// For `Config.unidentified_exes`, as it was given.
+    pub unidentified: Vec<str> = []
+    /// The exes to offer as Suggested Games.
+    pub suggested: Vec<str> = []
 }
 
-/// `scanned` has the games of a fresh scan; `.None` uses the ones in `c`. Looks at many files:
-/// never call it on the UI loop.
+/// `scanned` has the games of a fresh scan, Ports included; `.None` uses the ones in `c`. Looks at
+/// many files: never call it on the UI loop.
 pub fn resolve(c: Config, scanned: Option<Vec<Game>>) -> Resolved needs { std.sys.Fs } {
     let out = Resolved { is_new: scanned.is_some() }
-    let found = if scanned is .Some(s) { s.clone() } else { c.detected_games.clone() }
+    let found = if scanned is .Some(s) { s.clone() } else { c.store_games() }
+    let of_new_stores: Vec<Game> = []
     for g in found {
+        if g.store.is_program() { continue }
         // A `games.json` from before they were left out still has them.
         if gpm.stores.is_steam_tool(g.name) {
             out.is_new = true
@@ -31,7 +40,7 @@ pub fn resolve(c: Config, scanned: Option<Vec<Game>>) -> Resolved needs { std.sy
         }
         if c.with_choice(game) is .Some(chosen) {
             out.detected.push(move game)
-            out.games.push(move chosen)
+            if chosen.store.is_new() { of_new_stores.push(move chosen) } else { out.games.push(move chosen) }
             continue
         }
         if game.exe_path.is_none() {
@@ -39,10 +48,80 @@ pub fn resolve(c: Config, scanned: Option<Vec<Game>>) -> Resolved needs { std.sy
             if game.exe_path.is_some() { out.is_new = true }
         }
         out.detected.push(game.clone())
-        out.games.push(move game)
+        if game.store.is_new() { of_new_stores.push(move game) } else { out.games.push(move game) }
     }
     for g in c.manual_games { out.games.push(c.with_choice(g) ?? g.as_added()) }
+    // The user may have added it by hand while GPM did not know its Store. Without an exe it is an
+    // edition that was removed, or a folder that is gone.
+    for g in of_new_stores { if g.exe_path.is_some() && !has_exe(out.games, g.exe_path) { out.games.push(g.clone()) } }
+    // Last, because every other game wins over them.
+    out.add_programs(c, scanned)
+    out.unidentified = c.unidentified_exes.clone()
+    out.suggested = out.suggest(c)
     out
+}
+
+/// The Ports and Emulators in `c` stay whether or not the scan found them again: a Trace can go before its Port.
+priv fn Resolved.add_programs(mut out: Resolved, c: Config, scanned: Option<Vec<Game>>) needs { std.sys.Fs } {
+    for g in c.found_programs.clone() ?? [] {
+        // Forgotten only by a scan that finds its drive without it: no Trace may lead to it again.
+        if scanned.is_none() || c.on_disk(g).is_some() || is_drive_away(g.exe_path ?? "") { out.programs.push(g.clone()) }
+    }
+    if scanned is .Some(s) { for g in s { if g.store.is_program() && !c.is_removed(g) { let _ = add_found(mut out.programs, g) } } }
+    for g in out.programs {
+        let .Some(game) = c.on_disk(g) else { continue }
+        if has_exe(out.games, game.exe_path) { continue }
+        // The Store's row can be on another exe of the folder. With an exe choice the user added this one.
+        if game.store == .Emulator && c.with_choice(g).is_none() && is_in_store_game(out.detected, game.exe_path) { continue }
+        // The user or a Store has an exe of that folder, so another one that is a guess is most likely
+        // the same game again.
+        if game.needs_exe_confirmation && has_game_below(out.games, game.install_dir) { continue }
+        out.games.push(game.clone())
+    }
+}
+
+/// Adds a Port that was found, or updates the one it already is: an update can move its exe and leave the
+/// old one behind. A guess never replaces an exe that is sure. Answers its position.
+priv fn add_found(mut programs: Vec<Game>, g: Game) -> u64 {
+    for i in 0..programs.len() {
+        let old = programs[i].clone()
+        if !old.is_same_game(g) { continue }
+        // The user's exe choice is kept by its first `store_id`.
+        if old.needs_exe_confirmation || !g.needs_exe_confirmation {
+            programs[i] = Game { store_id: old.store_id.clone(), install_dir: old.install_dir.clone(), ..g.clone() }
+        }
+        return i
+    }
+    programs.push(Game { store_id: .Some(join_path(g.install_dir ?? "", g.name)), ..g.clone() })
+    programs.len() - 1
+}
+
+/// Whether the drive of this file, or the shared folder of another PC that it is in, does not answer.
+fn is_drive_away(path: str) -> bool needs { std.sys.Fs } {
+    let parts = path.replace("/", "\\").split("\\")
+    let root = if parts.len() > 3 && parts[0].is_empty() { "\\\\${parts[2]}\\${parts[3]}\\" } else { "${parts[0]}\\" }
+    try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(root))?; false } catch { std.sys.IoError { .. } => true }
+}
+
+/// The game with its exe, the user's own first, while that file exists.
+fn Config.on_disk(c: Config, g: Game) -> Option<Game> needs { std.sys.Fs } {
+    if c.with_choice(g) is .Some(chosen) { return .Some(chosen.clone()) }
+    if g.exe_path is .Some(exe) && is_file(exe) { .Some(g.clone()) } else { .None }
+}
+
+/// Whether a Store game or a Manual Game has its exe in `folder` or below.
+priv fn has_game_below(games: Vec<Game>, folder: Option<str>) -> bool {
+    let .Some(f) = folder else { return false }
+    for g in games { if !g.store.is_program() && g.exe_path is .Some(p) && path_below(p, f).is_some() { return true } }
+    false
+}
+
+/// Whether this exe or folder is in the install folder of a Store game, is that folder, or is below it.
+pub fn is_in_store_game(detected: Vec<Game>, path: Option<str>) -> bool {
+    let .Some(p) = path else { return false }
+    let place = join_path(p, "")
+    for g in detected { if g.install_dir is .Some(folder) && !folder.is_empty() && path_below(place, folder).is_some() { return true } }
+    false
 }
 
 /// A Manual Game has the exe the user added it with, so there is nothing to verify.
@@ -57,7 +136,7 @@ priv fn Game.as_added(g: Game) -> Game needs { std.sys.Fs } {
 pub fn Config.choose_exe(mut c: Config, g: Game, exe: str) { c.exe_choices.insert(g.choice_key(), exe.clone()) }
 
 /// The game with the exe the user chose for it, while that file exists.
-priv fn Config.with_choice(c: Config, g: Game) -> Option<Game> needs { std.sys.Fs } {
+fn Config.with_choice(c: Config, g: Game) -> Option<Game> needs { std.sys.Fs } {
     let .Some(chosen) = c.exe_choices.lookup(g.choice_key()) else { return .None }
     if !is_file(chosen) { return .None }
     .Some(Game { exe_path: .Some(chosen.clone()), needs_exe_confirmation: false, exe_candidates: [], ..g.clone() })
@@ -71,7 +150,7 @@ priv fn Game.find_exe(mut g: Game) needs { std.sys.Fs } {
     let .Some(folder) = g.install_dir else { return }
     // It would be the root of the current drive.
     if folder.is_empty() { return }
-    if g.store == .Steam && g.store_id is .Some(id) && gpm.stores.known_steam_exe(id) is .Some(relative) {
+    for relative in g.curated_exes() {
         let exe = join_path(folder, relative)
         if is_file(exe) {
             g.exe_path = .Some(move exe)
@@ -85,6 +164,14 @@ priv fn Game.find_exe(mut g: Game) needs { std.sys.Fs } {
     // The right one may be in the part that could not be read.
     g.needs_exe_confirmation = pick.unsure || found.partial
     g.exe_candidates = pick.candidates.clone()
+}
+
+/// The exes that run this game for sure when they are there, relative to the install folder.
+priv fn Game.curated_exes(g: Game) -> Vec<str> {
+    if g.store == .BattleNet { return gpm.stores.known_battlenet_exes() }
+    if g.store == .Rockstar && g.store_id is .Some(id) { return gpm.stores.known_rockstar_exes(id) }
+    if g.store == .Steam && g.store_id is .Some(id) && gpm.stores.known_steam_exe(id) is .Some(exe) { return [exe.clone()] }
+    []
 }
 
 /// Only a file, or a link to one: a folder is no exe, and the Elevated Worker refuses a whole batch

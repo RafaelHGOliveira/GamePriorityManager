@@ -1,0 +1,483 @@
+/// Ports through the running app: what Windows and the disk have goes in, rows and `games.json` come out.
+namespace gpm.app.app_tests
+
+const LARP: str = "C:\\Ports\\larp"
+const LARP_ROW: str = "GTA VI (LarpMoreBetter)/Port/larp.exe"
+const VODKA_ROW: str = "GTA VI (Vodka Continued)/Port/vodka-continued.exe"
+
+/// Windows recognised this exe as a game.
+fn recognise(id: str, path: str) needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    gpm.win.Registry.set_str(gpm.win.Key.new(.CurrentUser, "System\\GameConfigStore\\Children"), id, "MatchedExeFullPath", path)?
+}
+
+fn forget(id: str) needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    gpm.win.Registry.delete_value(gpm.win.Key.new(.CurrentUser, "System\\GameConfigStore\\Children"), id, "MatchedExeFullPath")?
+}
+
+/// larp-more-better in this folder, after its setup.
+fn put_larp(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put_file("$folder\\larp-launcher.exe")?
+    put_file("$folder\\larp.exe")?
+}
+
+/// It, with Windows having recognised its launcher.
+fn install_larp() needs { std.sys.Fs, gpm.win.Registry } fails { std.sys.IoError, gpm.win.RegError } {
+    std.sys.Fs.make_dir_all("C:\\GPM")?
+    put_larp(LARP)?
+    recognise("larp", "$LARP\\larp-launcher.exe")?
+}
+
+fn Running.rescan(mut r: Running) needs { std.sys.Fs, gpm.win.Registry } {
+    r.click(rescan_button())
+    r.finish_load()
+}
+
+test "Ports are listed on the exe that runs the game, whatever their Trace points to" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_larp()?
+        put_file("D:\\v\\vodka-continued.exe")?
+        put_file("D:\\v\\cache\\native\\0f\\larp.exe")?
+        set_gpu_value("D:\\v\\vodka-continued.exe", "GpuPreference=2;")?
+        set_gpu_value("D:\\v\\cache\\native\\0f\\larp.exe", "GpuPreference=2;")?
+        let before = gpm.win.MemoryRegistry.dump()
+        let r = open()
+        assert r.rows() == [LARP_ROW, VODKA_ROW] && r.status() == ""
+        assert r.state.rows[0].game.exe_path == .Some("$LARP\\larp.exe") && r.state.rows[1].game.exe_path == .Some("D:\\v\\vodka-continued.exe")
+        // They are edited like any game, and nothing about them is unsure.
+        assert r.cpu(0) == .Some("Default") && r.text(gpm.app.choice_button(1, .Gpu)) == .Some("High performance") && !r.has_verify(0)
+        assert gpm.win.MemoryRegistry.dump() == before
+        assert open().rows() == r.rows()
+    }
+}
+
+test "two copies of a Port are Linked Rows, and more Traces of one add nothing" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_larp()?
+        put_larp("D:\\larp")?
+        recognise("same", "$LARP\\larp.exe")?
+        recognise("copy", "D:\\larp\\larp.exe")?
+        set_gpu_value("$LARP\\larp.exe", "GpuPreference=2;")?
+        let r = open()
+        assert r.rows() == [LARP_ROW, LARP_ROW] && has_mark(r, 0, "linked") && has_mark(r, 1, "linked")
+        r.choose(0, 5)
+        assert r.cpu(1) == .Some("High") && r.count() == "1 pending"
+        r.rescan()
+        assert r.rows().len() == 2
+    }
+}
+
+test "a Port that has not finished its setup joins the list after it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        std.sys.Fs.make_dir_all("C:\\GPM")?
+        put_file("$LARP\\larp-launcher.exe")?
+        recognise("larp", "$LARP\\larp-launcher.exe")?
+        let r = open()
+        assert r.rows().is_empty()
+        put_file("$LARP\\larp.exe")?
+        r.rescan()
+        assert r.rows() == [LARP_ROW]
+    }
+}
+
+test "a path that a Store game or a Manual Game has is not added again" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_steam()?
+        put_larp(HADES)?
+        // The larger exe is the one GPM picks for Hades.
+        std.sys.write_text("$HADES\\larp.exe", "MZ")?
+        recognise("steam", "$HADES\\larp.exe")?
+        put_larp(LARP)?
+        recognise("manual", "$LARP\\larp.exe")?
+        let mine = manual("My larp", .Some("c:/ports/larp/LARP.exe"))
+        gpm.library.Config { manual_games: [mine.clone()] }.save(FILE)?
+        let r = open()
+        for _ in 0..2 {
+            assert r.rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/larp.exe", "My larp/Manual/larp.exe"]
+            assert config()?.manual_games == [mine.clone()]
+            r.rescan()
+        }
+    }
+}
+
+test "the exe chosen for a Port wins, also after a restart and a rescan" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_larp()?
+        put_file("$LARP\\bin\\larp-fast.exe")?
+        let r = open()
+        gpm.library.Config.update(FILE) { mut c => c.choose_exe(r.state.rows[0].game, "$LARP\\bin\\larp-fast.exe") }?
+        let again = open()
+        assert again.rows() == ["GTA VI (LarpMoreBetter)/Port/larp-fast.exe"]
+        again.rescan()
+        assert again.rows() == ["GTA VI (LarpMoreBetter)/Port/larp-fast.exe"]
+        // Until its file is gone.
+        std.sys.Fs.remove("$LARP\\bin\\larp-fast.exe")?
+        again.rescan()
+        assert again.rows() == [LARP_ROW]
+    }
+}
+
+/// What v2.0.0 reads of `games.json`, field by field as in its source, with the number of each Store.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+struct V2Game {
+    name: str
+    store: u8
+    store_id: Option<str> = .None
+    install_dir: Option<str> = .None
+    exe_path: Option<str> = .None
+    needs_exe_confirmation: bool = false
+    exe_candidates: Vec<str> = []
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+struct V2Config {
+    manual_games: Vec<V2Game> = []
+    detected_games: Vec<V2Game> = []
+    exe_choices: Map<str, str> = Map.new()
+    managed_exes: Vec<str> = []
+    show_io_column: bool = false
+    show_windowed_column: bool = false
+    beta_sources_enabled: bool = false
+    theme: str = "auto"
+}
+
+test "v2.0.0 reads the file with a Port, and what it saves keeps the Manual Games and exe choices" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_unsure()?
+        install_larp()?
+        gpm.library.Config { manual_games: [manual("Mine", .Some("C:\\m\\mine.exe"))] }.save(FILE)?
+        gpm.library.Config.update(FILE) { mut c => c.exe_choices.insert("Steam:1145360", "$HADES\\x64\\Hades.exe") }?
+        let all = ["CS2/Steam/cs2.exe", LARP_ROW, "Hades/Steam/hades.exe", "Mine/Manual/mine.exe"]
+        assert open().rows() == all
+        let text = std.sys.Fs.read_text(FILE)?
+        assert text.contains("\"foundPrograms\"")
+
+        let old = std.json.decode<V2Config>(text)?
+        // Any other number, and v2.0.0 would start with defaults and erase the rest.
+        for g in old.manual_games { assert g.store <= 5 }
+        for g in old.detected_games { assert g.store <= 5 }
+        assert old.manual_games.len() == 1 && old.detected_games.len() == 2 && old.exe_choices.len() == 1
+        // It saves only what it knows; the Port is found again when the user comes back.
+        std.sys.write_text(FILE, std.json.encode(old))?
+        assert config()?.found_programs is .None
+        assert open().rows() == all
+    }
+}
+
+test "a games.json from before Ports is searched once when GPM opens, without Rescan" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_steam()?
+        let cs2 = gpm.library.Game { name: "CS2", store: .Steam, store_id: .Some("730"), install_dir: .Some("C:\\Steam\\steamapps\\common\\CS2") }
+        gpm.library.Config { detected_games: [cs2] }.save(FILE)?
+        // Nothing to find is an answer too: the next start does not search.
+        assert open().rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/"]
+        install_larp()?
+        assert open().rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/"]
+
+        gpm.library.Config.update(FILE) { mut c => c.found_programs = .None }?
+        let r = just_opened()
+        let find = r.job()
+        assert r.status() == "Scanning stores..."
+        provide { gpm.win.ElevatedWorker.InProcess } { r.end(find) }
+        r.finish_load()
+        assert r.rows() == ["CS2/Steam/cs2.exe", LARP_ROW, "Hades/Steam/"] && r.status() == ""
+    }
+}
+
+test "a Port stays without its Trace and goes with its exe" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_steam()?
+        install_larp()?
+        let with_port = ["CS2/Steam/cs2.exe", LARP_ROW, "Hades/Steam/"]
+        let r = open()
+        forget("larp")?
+        r.rescan()
+        assert r.rows() == with_port && open().rows() == with_port
+        // Off the list at once. Only a scan forgets it: its drive may be back by then.
+        std.sys.Fs.remove("$LARP\\larp.exe")?
+        assert open().rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/"]
+        put_file("$LARP\\larp.exe")?
+        assert open().rows() == with_port
+        std.sys.Fs.remove("$LARP\\larp.exe")?
+        r.rescan()
+        put_file("$LARP\\larp.exe")?
+        assert open().rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/"]
+    }
+}
+
+test "a program without a Trace survives a scan while its drive is away, and goes when it was deleted" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let all = [LARP_ROW, RPCS3_ROW]
+        put_larp("F:\\larp")?
+        put_file("F:\\rpcs3.exe")?
+        let r = open_empty()?
+        r.add("F:\\larp\\larp.exe")
+        r.add("F:\\rpcs3.exe")
+        assert r.rows() == all
+        std.sys.Fs.remove_tree("F:\\")?
+        r.rescan()
+        assert r.rows().is_empty()
+        put_larp("F:\\larp")?
+        put_file("F:\\rpcs3.exe")?
+        assert r.rows_later() == all
+        // The drive is there and they are not.
+        std.sys.Fs.remove_tree("F:\\larp")?
+        std.sys.Fs.remove("F:\\rpcs3.exe")?
+        r.rescan()
+        put_larp("F:\\larp")?
+        put_file("F:\\rpcs3.exe")?
+        assert r.rows_later().is_empty()
+    }
+}
+
+test "a Trace that is refused or leads nowhere affects nothing else" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_steam()?
+        recognise("bad", "$LARP\\larp-launcher.exe")?
+        recognise("deleted", "E:\\old\\vodka-continued.exe")?
+        recognise("empty", "")?
+        gpm.win.Registry.set_dword(gpm.win.Key.new(.CurrentUser, "System\\GameConfigStore\\Children"), "number", "MatchedExeFullPath", 7)?
+        set_gpu_value("DirectXUserGlobalSettings", "VRROptimizeEnable=1;")?
+        put_larp(LARP)?
+        put_file("D:\\v\\vodka-continued.exe")?
+        recognise("good", "D:\\v\\vodka-continued.exe")?
+        // One game Windows does not let GPM read, then none of them.
+        gpm.win.MemoryRegistry.lock("HKCU\\System\\GameConfigStore\\Children\\bad")
+        let r = open()
+        assert r.rows() == ["CS2/Steam/cs2.exe", VODKA_ROW, "Hades/Steam/"] && r.status() == ""
+        set_gpu_value("$LARP\\larp.exe", "GpuPreference=2;")?
+        gpm.win.MemoryRegistry.lock("HKCU\\System\\GameConfigStore\\Children")
+        r.rescan()
+        assert r.rows() == ["CS2/Steam/cs2.exe", LARP_ROW, VODKA_ROW, "Hades/Steam/"] && r.status() == ""
+    }
+}
+
+const NEW_PORT: str = "D:\\Zelda"
+
+/// A Port that is not a Known Program: its manifest starts the launcher, the larger of its two exes.
+fn put_new_port() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("C:\\GPM")?
+    std.sys.Fs.make_dir_all("$NEW_PORT\\bin")?
+    std.sys.write_text("$NEW_PORT\\recomplauncher.json", r#"{"format":1,"name":"Zelda Recomp","start":{"program":["launcher.exe"]}}"#)?
+    std.sys.write_text("$NEW_PORT\\launcher.exe", "the larger one")?
+    std.sys.write_text("$NEW_PORT\\bin\\zelda.exe", "MZ")?
+}
+
+test "a Port that GPM has never heard of is listed on the exe that Windows recognised" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_new_port()?
+        recognise("zelda", "$NEW_PORT\\bin\\zelda.exe")?
+        // More Traces to the same folder add nothing.
+        set_gpu_value("$NEW_PORT\\launcher.exe", "GpuPreference=2;")?
+        let r = open()
+        for _ in 0..2 {
+            assert r.rows() == ["Zelda Recomp/Port/zelda.exe"] && !r.has_verify(0) && r.cpu(0) == .Some("Default")
+            r.rescan()
+        }
+        assert open().rows() == r.rows()
+    }
+}
+
+test "without an exe that Windows recognised a new Port asks for Verify exe, and the answer stays" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        put_new_port()?
+        // Only the launcher, which Windows may take for a game too.
+        recognise("launcher", "$NEW_PORT\\launcher.exe")?
+        let r = open()
+        assert r.rows() == ["Zelda Recomp/Port/launcher.exe"] && r.has_verify(0)
+        let again = open()
+        assert again.rows() == r.rows() && again.has_verify(0)
+        r.click(gpm.app.verify_button(0))
+        assert r.state.wanted_pick == .Some(.Exe(NEW_PORT))
+        r.answer(.Some("$NEW_PORT\\bin\\zelda.exe"))
+        r.finish_load()
+        for _ in 0..2 {
+            assert r.rows() == ["Zelda Recomp/Port/zelda.exe"] && !r.has_verify(0)
+            r.rescan()
+        }
+    }
+}
+
+test "a guess becomes the right exe after the game was played, and a sure exe never a guess" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_new_port()?
+        set_gpu_value("$NEW_PORT\\launcher.exe", "GpuPreference=2;")?
+        let r = open()
+        assert r.rows() == ["Zelda Recomp/Port/launcher.exe"] && r.has_verify(0)
+        recognise("zelda", "$NEW_PORT\\bin\\zelda.exe")?
+        r.rescan()
+        assert r.rows() == ["Zelda Recomp/Port/zelda.exe"] && !r.has_verify(0)
+        forget("zelda")?
+        r.rescan()
+        assert r.rows() == ["Zelda Recomp/Port/zelda.exe"] && !r.has_verify(0)
+        // An update of the Port renamed it: back to a guess, instead of no row.
+        std.sys.Fs.remove("$NEW_PORT\\bin\\zelda.exe")?
+        r.rescan()
+        assert r.rows() == ["Zelda Recomp/Port/launcher.exe"] && r.has_verify(0)
+    }
+}
+
+test "a new Port the user already added is not guessed again next to it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_new_port()?
+        set_gpu_value("$NEW_PORT\\bin\\zelda.exe", "GpuPreference=2;")?
+        gpm.library.Config { manual_games: [manual("Mine", .Some("d:/zelda/bin/ZELDA.exe"))] }.save(FILE)?
+        let r = open()
+        assert r.rows() == ["Mine/Manual/zelda.exe"]
+        r.rescan()
+        assert r.rows() == ["Mine/Manual/zelda.exe"]
+    }
+}
+
+test "a Known Program keeps its name and exe whatever its manifest says, also after having been a guess" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_larp()?
+        std.sys.write_text("$LARP\\recomplauncher.json", r#"{"format":1,"name":"Other"}"#)?
+        put_file("$LARP\\bin\\tool.exe")?
+        recognise("tool", "$LARP\\bin\\tool.exe")?
+        // As saved by a version that did not know it.
+        let guess = gpm.library.Game { name: "Other", store: .Port, install_dir: .Some(LARP), exe_path: .Some("$LARP\\larp-launcher.exe"), needs_exe_confirmation: true }
+        gpm.library.Config { found_programs: .Some([guess]) }.save(FILE)?
+        let r = open()
+        assert r.rows() == [LARP_ROW] && !r.has_verify(0)
+    }
+}
+
+test "a malformed manifest affects nothing else" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_larp()?
+        put_new_port()?
+        std.sys.write_text("$NEW_PORT\\recomplauncher.json", r#"{"format":1,"name":"Zelda"#)?
+        recognise("zelda", "$NEW_PORT\\bin\\zelda.exe")?
+        let r = open()
+        assert r.rows() == [LARP_ROW] && r.status() == ""
+    }
+}
+
+const DARNER_ROW: str = "GTA VI (Darner)/Port/darner.exe"
+const DESKTOP: str = "C:\\Users\\Player\\Desktop"
+
+/// A shortcut with the path of its target, as almost all are.
+fn put_link(folder: str, name: str, target: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    gpm.programs.shortcuts_tests.put_shortcut(folder, name, gpm.programs.shortcuts_tests.Link { target: target.clone() }.bytes())?
+}
+
+/// Darner, whose user opens it with a script of their own. It has no manifest.
+fn put_darner(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("C:\\GPM")?
+    put_file("$folder\\darner.exe")?
+    put_file("$folder\\play.cmd")?
+}
+
+test "a Port is found by a shortcut to a script in its folder, and stays without the shortcut" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_darner("C:\\Ports\\darner")?
+        gpm.programs.shortcuts_tests.set_folders()?
+        put_link(DESKTOP, "GTA.lnk", "C:\\Ports\\darner\\play.cmd")?
+        let r = open()
+        assert r.rows() == [DARNER_ROW] && r.state.rows[0].game.exe_path == .Some("C:\\Ports\\darner\\darner.exe") && !r.has_verify(0)
+        std.sys.Fs.remove("$DESKTOP\\GTA.lnk")?
+        r.rescan()
+        assert r.rows() == [DARNER_ROW]
+    }
+}
+
+test "shortcuts count on both desktops and in both Start menus, to a launcher, a script or a folder" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_darner("D:\\darner")?
+        put_larp(LARP)?
+        put_file("D:\\v\\vodka-continued.exe")?
+        put_new_port()?
+        put_file("$NEW_PORT\\bin\\run.bat")?
+        gpm.programs.shortcuts_tests.set_folders()?
+        put_link(DESKTOP, "a.lnk", "D:\\darner")?
+        put_link("C:\\Users\\Public\\Desktop", "b.lnk", "$LARP\\larp-launcher.exe")?
+        put_link("C:\\Users\\Player\\Start Menu\\Programs\\Games", "c.lnk", "D:\\v\\vodka-continued.exe")?
+        // The manifest is in the folder above.
+        put_link("C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs", "d.lnk", "$NEW_PORT\\bin\\run.bat")?
+        let r = open()
+        assert r.rows() == [DARNER_ROW, LARP_ROW, VODKA_ROW, "Zelda Recomp/Port/launcher.exe"]
+        // Nothing but the shortcut leads to it, so which exe is the game is a guess.
+        assert r.has_verify(3) && !r.has_verify(0)
+    }
+}
+
+test "the desktop is where Windows says, also in OneDrive or when only the older list has it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_darner("D:\\darner")?
+        put_link("C:\\Users\\Player\\OneDrive\\Desktop", "a.lnk", "D:\\darner\\play.cmd")?
+        // The older list still has the place it was moved from.
+        gpm.programs.shortcuts_tests.set_folder(.CurrentUser, "Shell Folders", "Desktop", DESKTOP)?
+        gpm.programs.shortcuts_tests.set_folder(.CurrentUser, "User Shell Folders", "Desktop", "C:\\Users\\Player\\OneDrive\\Desktop")?
+        assert open().rows() == [DARNER_ROW]
+    }
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_darner("D:\\darner")?
+        put_link(DESKTOP, "a.lnk", "D:\\darner\\play.cmd")?
+        gpm.programs.shortcuts_tests.set_folder(.CurrentUser, "Shell Folders", "Desktop", DESKTOP)?
+        assert open().rows() == [DARNER_ROW]
+    }
+}
+
+test "a shortcut that is broken, or leads to anything else, adds nothing and affects no other" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_steam()?
+        put_darner("D:\\darner")?
+        put_file("C:\\Tools\\tool.exe")?
+        gpm.programs.shortcuts_tests.set_folders()?
+        put_link(DESKTOP, "1 program.lnk", "C:\\Tools\\tool.exe")?
+        put_link(DESKTOP, "2 gone.lnk", "E:\\old\\vodka-continued.exe")?
+        put_link(DESKTOP, "3 Steam game.lnk", "C:\\Steam\\steamapps\\common\\CS2\\game\\bin\\win64\\cs2.exe")?
+        gpm.programs.shortcuts_tests.put_shortcut(DESKTOP, "4 web.lnk", gpm.programs.shortcuts_tests.Link {}.bytes())?
+        let whole = gpm.programs.shortcuts_tests.Link { target: "$LARP\\larp.exe" }.bytes()
+        put_larp(LARP)?
+        gpm.programs.shortcuts_tests.put_shortcut(DESKTOP, "5 cut.lnk", whole.slice(0, 100))?
+        gpm.programs.shortcuts_tests.put_shortcut(DESKTOP, "6 empty.lnk", [])?
+        // Over the limit, although it starts as a good one.
+        while whole.len() <= 1048576 { whole.push(0) }
+        gpm.programs.shortcuts_tests.put_shortcut(DESKTOP, "7 huge.lnk", whole)?
+        std.sys.Fs.make_dir_all("$DESKTOP\\8 folder.lnk")?
+        put_link(DESKTOP, "9 good.lnk", "D:\\darner\\play.cmd")?
+        let r = open()
+        assert r.rows() == ["CS2/Steam/cs2.exe", DARNER_ROW, "Hades/Steam/"] && r.status() == ""
+    }
+}
+
+/// The fake files answer at once, so what these say is that GPM does not even look there.
+test "a shortcut to another PC is not followed" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        std.sys.Fs.make_dir_all("C:\\GPM")?
+        put_darner("Z:\\darner")?
+        put_larp("Y:\\larp")?
+        gpm.programs.shortcuts_tests.set_folders()?
+        put_link(DESKTOP, "letter.lnk", "Z:\\darner\\play.cmd")?
+        put_link(DESKTOP, "name.lnk", "\\\\PC\\Games\\vodka-continued.exe")?
+        gpm.programs.shortcuts_tests.put_shortcut(DESKTOP, "kind.lnk", gpm.programs.shortcuts_tests.Link { target: "Y:\\larp\\larp.exe", drive: 4 }.bytes())?
+        // Windows connects this drive again at each start.
+        let drive = gpm.win.Key.new(.CurrentUser, "Network")
+        gpm.win.Registry.set_str(drive, "Z", "RemotePath", "\\\\PC\\Games")?
+        let r = open()
+        assert r.rows().is_empty() && r.status() == ""
+        gpm.win.Registry.delete_value(drive, "Z", "RemotePath")?
+        r.rescan()
+        assert r.rows() == [DARNER_ROW]
+    }
+}
+
+test "the window works while Ports are searched for" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        let r = open()
+        install_larp()?
+        r.click(rescan_button())
+        let find = r.job()
+        assert find.is_search()
+        r.input(.Focus { id: search_field() })
+        r.input(.Commit { text: "gta" })
+        assert r.rows().is_empty()
+        r.end(find)
+        r.finish_load()
+        assert r.rows() == [LARP_ROW]
+    }
+}

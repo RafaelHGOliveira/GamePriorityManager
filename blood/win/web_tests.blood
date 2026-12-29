@@ -1,0 +1,36 @@
+/// Which addresses GPM asks for. The request itself needs the network, which no test uses.
+namespace gpm.win.web_tests
+
+test "only plain https addresses are asked for" {
+    for (address, expected) in [
+        ("https://api.github.com/repos/a/b", "api.github.com /repos/a/b")
+        ("https://github.com/", "github.com /")
+        ("https://github.com/a?b=c:d@e/f", "github.com /a?b=c:d@e/f")
+        ("https://github.com", "-")
+        ("http://github.com/", "-")
+        ("https:///a", "-")
+        ("https://github.com:8443/", "-")
+        ("https://github.com@example.com/", "-")
+        ("C:\\a.exe", "-")
+        ("", "-")
+    ] {
+        assert (if gpm.win.split_address(address) is .Some((host, path)) { "$host $path" } else { "-" }) == expected
+    }
+}
+
+test "any other address fails before anything is sent" {
+    provide { gpm.win.WinHttp, gpm.win.Shell, gpm.win.Web.Live } {
+        let failed = try {
+            let _ = gpm.win.Web.get("http://localhost/", 100, 1000) { _so_far => }?
+            false
+        } catch { why => why == .BadAddress }
+        assert failed
+    }
+}
+
+/// Trying an update against a server on this PC changes these (`docs/release.md`). A release with that change would
+/// ask for its next version without TLS, so it must not get past the tests.
+test "GPM reaches the web over TLS, at its usual port" {
+    // WINHTTP_FLAG_SECURE and 443, from Microsoft's documentation.
+    assert gpm.win.WINHTTP_FLAG_SECURE == 0x0080_0000 && gpm.win.HTTPS_PORT == 443
+}

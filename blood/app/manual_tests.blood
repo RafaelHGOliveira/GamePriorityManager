@@ -5,8 +5,8 @@ fn add_button() -> ui.Id { root().child("tools").child("add") }
 
 /// The user answers the open dialog.
 fn Running.answer(mut r: Running, picked: Option<str>) needs { std.sys.Fs } {
-    let .Some(folder) = r.state.take_pick() else { assert false; return }
-    r.state.finish(provide { gpm.win.ExePicker.Fixed(picked.clone()) } { gpm.app.pick(folder) })
+    let .Some(ask) = r.state.take_pick() else { assert false; return }
+    r.state.finish(provide { gpm.win.ExePicker.Fixed(picked.clone()) } { gpm.app.pick(ask) })
     r.scene.invalidate()
     r.frame()
 }
@@ -56,13 +56,13 @@ test "a dialog that cannot open is explained" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let r = start(["a"])?
         r.click(add_button())
-        assert r.state.take_pick() == .Some("")
+        assert r.state.take_pick() == .Some(.Exe(""))
         r.state.finish(.PickFailed(5))
         r.scene.invalidate()
         r.frame()
         assert r.text(root().child("bar").child("status")) == .Some("Could not open the file dialog: error 5")
         r.click(add_button())
-        assert r.state.take_pick() == .Some("")
+        assert r.state.take_pick() == .Some(.Exe(""))
     }
 }
 
@@ -78,6 +78,18 @@ test "a game that cannot be saved is explained and leaves the list" {
         assert r.state.take_job() is .None
         r.frame()
         assert r.status().starts_with("Could not remove the game: ") && r.rows() == ["a/Manual/a.exe"]
+    }
+}
+
+test "a game that cannot be saved is said after a failed Apply, not in its place" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.refuse_apply()
+        std.sys.Fs.remove(FILE)?
+        std.sys.Fs.make_dir_all(FILE)?
+        r.click(add_button())
+        r.answer(.Some("C:\\b.exe"))
+        assert r.status().starts_with("$REFUSED — Could not add the game: C:\\GPM\\games.json: ") && r.count() == "1 pending"
     }
 }
 
@@ -102,8 +114,8 @@ test "removing takes out every Manual Game with that exe path and no other" {
 
 test "a Store game is never removed" {
     let c = gpm.library.Config { manual_games: [manual("m", .Some("C:\\cs2.exe"))] }
-    c.remove_manual(gpm.library.Game { name: "CS2", store: .Steam, exe_path: .Some("C:\\cs2.exe") })
-    assert c.manual_games.len() == 1
+    c.remove(gpm.library.Game { name: "CS2", store: .Steam, exe_path: .Some("C:\\cs2.exe") })
+    assert c.manual_games.len() == 1 && c.removed_games.is_empty()
 }
 
 test "a game on the root of a drive keeps the root as its folder" {
@@ -135,6 +147,8 @@ test "a game added during an Apply is read after it, and both are kept" {
         let apply = r.job()
         r.click(add_button())
         r.answer(.Some("C:\\b.exe"))
+        let look = r.job()
+        r.end(look)
         let find = r.job()
         r.end(find)
         // Both go to the same thread, which takes them in this order.
@@ -152,7 +166,7 @@ test "a game is removed by keyboard" {
         let r = start(["a", "b"])?
         for _ in 0..4 { r.press(.Tab) }
         assert r.scene.focused() == add_button()
-        r.press(.Tab)
+        for _ in 0..2 { r.press(.Tab) }
         assert r.scene.focused() == gpm.app.remove_button(0)
         r.press(.Enter)
         r.finish_load()

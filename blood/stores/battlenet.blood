@@ -1,0 +1,135 @@
+/// The installed Battle.net games, from the client's own database and from the Windows list of
+/// installed programs. Neither has all of them: World of Warcraft can be in the database alone.
+namespace gpm.stores
+
+pub const BATTLENET_DATABASE: str = "C:\\ProgramData\\Battle.net\\Agent\\product.db"
+/// 4 MB. A real one has a few KB.
+priv const MAX_DATABASE: u64 = 4194304
+
+/// In the command that removes any program of Battle.net, before the id it has in the database.
+priv const UNINSTALLER: str = "blizzard uninstaller.exe"
+priv const UNINSTALL_ID: str = "--uid="
+
+/// The exes that run the game where the heuristic could take a launcher or a tool for it, relative to
+/// the folder of the edition. More than one edition has the same name for its exe.
+pub fn known_battlenet_exes() -> Vec<str> { ["Wow.exe", "WowClassic.exe", "Hearthstone.exe"] }
+
+/// Without their exe: Battle.net does not say which one it is. Empty when it is not installed.
+pub fn scan_battlenet() -> Vec<gpm.library.Game> needs { std.sys.Fs, gpm.win.Registry } {
+    let games = try {
+        battlenet_games(std.sys.Fs.read_regular_bounded(BATTLENET_DATABASE, MAX_DATABASE)?.view_of())
+    } catch { std.sys.IoError { .. } => [] }
+    for p in installed_programs() {
+        let .Some(id) = blizzard_id(p.uninstall) else { continue }
+        if battlenet_game(id, p.name, p.folder) is .Some(g) && !has_product(games, id, p.folder) { games.push(g.clone()) }
+    }
+    games
+}
+
+/// The games in the database, one for each installed edition. Never fails: one that is cut, or is
+/// something else, gives the products that can still be read.
+///
+/// The database is protobuf and nobody documents it. Read from real files: a product is field 1. In it,
+/// field 1 is its id and field 3 how it is installed: there, field 1 is the folder and field 13 the
+/// folder of the edition inside it, or empty.
+pub fn battlenet_games(database: [u8]) -> Vec<gpm.library.Game> {
+    let games: Vec<gpm.library.Game> = []
+    for product in fields(database, 1) {
+        let .Some(install) = last_field(product.view_of(), 3) else { continue }
+        let id = field_text(product.view_of(), 1)
+        let folder = gpm.library.without_last_separator(field_text(install.view_of(), 1).replace("/", "\\"))
+        let edition = field_text(install.view_of(), 13)
+        if edition.contains("/") || edition.contains("\\") || edition.contains(":") { continue }
+        let place = if edition.is_empty() { folder.clone() } else { gpm.library.join_path(folder, edition) }
+        if battlenet_game(id, edition_name(gpm.library.file_name(folder), edition), place) is .Some(g) { games.push(g.clone()) }
+    }
+    games
+}
+
+/// `.None` for the client and its agent, and for a folder that cannot be the one of a game.
+priv fn battlenet_game(id: str, name: str, folder: str) -> Option<gpm.library.Game> {
+    if id.is_empty() || id == "agent" || id.starts_with("battle.net") || !can_be_game_folder(folder) { return .None }
+    .Some(gpm.library.Game { name: name.clone(), store: .BattleNet, store_id: .Some(id.clone()), install_dir: .Some(folder.clone()) })
+}
+
+/// `_classic_era_` in the folder of a game is "Game (Classic Era)". The main edition is only "Game".
+priv fn edition_name(game: str, edition: str) -> str {
+    if edition == "_retail_" || edition.len() < 3 || !edition.starts_with("_") || !edition.ends_with("_") { return game.clone() }
+    let words: Vec<str> = []
+    for word in edition.split("_") {
+        if word.is_empty() { continue }
+        // Only a letter of one byte can be cut off.
+        words.push(if word.byte(0) < 128 { "${std.text.upper(word[0..1])}${word[1..word.len()]}" } else { word.clone() })
+    }
+    if words.is_empty() { return game.clone() }
+    "$game (${std.text.join(words, " ")})"
+}
+
+/// The id of a program that Battle.net installed, from the command that removes it.
+priv fn blizzard_id(uninstall: str) -> Option<str> {
+    let command = std.text.lower(uninstall)
+    if !command.contains(UNINSTALLER) { return .None }
+    let parts = command.split(UNINSTALL_ID)
+    if parts.len() < 2 { return .None }
+    .Some(parts[1].split(" ")[0].replace("\"", ""))
+}
+
+/// Whether the program is one of these products. `folder` can be the one above that of the edition.
+priv fn has_product(games: Vec<gpm.library.Game>, id: str, folder: str) -> bool {
+    for g in games {
+        if g.store_id is .Some(known) && known == id { return true }
+        if g.install_dir is .Some(d) && gpm.library.path_below(gpm.library.join_path(d, ""), folder).is_some() { return true }
+    }
+    false
+}
+
+/// The fields `number` of a protobuf message that hold text or another message, in order. Others are
+/// skipped, and it stops at the first that is not whole.
+priv fn fields(message: [u8], number: u64) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let at: u64 = 0
+    while at < message.len() {
+        let .Some(key) = varint(message, mut at) else { return out }
+        let kind = key & 7
+        let size: u64 = 0
+        if kind == 0 {
+            if varint(message, mut at).is_none() { return out }
+        } else if kind == 1 { size = 8 } else if kind == 5 { size = 4 } else if kind == 2 {
+            let .Some(n) = varint(message, mut at) else { return out }
+            size = n
+        } else { return out }
+        if size > message.len() - at { return out }
+        if kind == 2 && key >> 3 == number {
+            let body: Vec<u8> = []
+            body.push_bytes(message[at..at + size])
+            out.push(move body)
+        }
+        at += size
+    }
+    out
+}
+
+/// A field that is there more than once counts as the last, as protobuf has it.
+priv fn last_field(message: [u8], number: u64) -> Option<Vec<u8>> {
+    let found: Option<Vec<u8>> = .None
+    for f in fields(message, number) { found = .Some(f.clone()) }
+    found
+}
+
+/// Empty when it is not there.
+priv fn field_text(message: [u8], number: u64) -> str {
+    if last_field(message, number) is .Some(f) { std.text.from_utf8_lossy(f.view_of()) } else { "" }
+}
+
+/// The number at `at`, which goes past it; `.None` when it does not end.
+priv fn varint(message: [u8], mut at: u64) -> Option<u64> {
+    let n: u64 = 0
+    for i in 0..10 {
+        if at >= message.len() { return .None }
+        let byte = message[at].to_u64()
+        at += 1
+        n = n | ((byte & 127) << (i * 7))
+        if byte < 128 { return .Some(n) }
+    }
+    .None
+}

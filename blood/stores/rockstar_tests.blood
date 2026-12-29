@@ -1,0 +1,66 @@
+/// Finding the Rockstar games in the Windows list of installed programs. The entries are written the
+/// way people posted them from their PCs, with other folders.
+namespace gpm.stores.rockstar_tests
+
+const UNINSTALL: str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+const LAUNCHER: str = "C:\\Program Files\\Rockstar Games\\Launcher"
+
+fn entry(key: str, name: str, folder: str, uninstall: str) needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    let k = gpm.win.Key.new(.LocalMachine, UNINSTALL)
+    gpm.win.Registry.set_str(k, key, "DisplayName", name)?
+    gpm.win.Registry.set_str(k, key, "InstallLocation", folder)?
+    gpm.win.Registry.set_str(k, key, "UninstallString", uninstall)?
+}
+
+/// A game as the launcher lists it in Windows.
+pub fn put_rockstar(id: str, name: str, folder: str) needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    entry(name, name, "\"$folder\"", "\"$LAUNCHER\\Launcher.exe\" -enableFullMode -uninstall=$id")?
+}
+
+/// The entries of the launcher and of its SDK, the Social Club.
+pub fn put_rockstar_launcher() needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    entry("Rockstar Games Launcher", "Rockstar Games Launcher", LAUNCHER, "\"$LAUNCHER\\uninstall.exe\" -enableFullMode -uninstall=launcher")?
+    let club = "C:\\Program Files\\Rockstar Games\\Social Club"
+    entry("Rockstar Games Social Club", "Rockstar Games Social Club", club, "$club\\uninstallRGSCRedistributable.exe")?
+}
+
+fn shown() -> Vec<str> needs { gpm.win.Registry } {
+    let out: Vec<str> = []
+    for g in gpm.stores.scan_rockstar() { out.push("${g.store.name()}|${g.name}|${g.store_id ?? "-"}|${g.install_dir ?? "-"}|${g.exe_path ?? "-"}") }
+    out
+}
+
+test "a game is found whichever uninstaller its entry has" {
+    provide { gpm.win.Registry.Memory } {
+        assert shown().is_empty()
+        put_rockstar("rdr2", "Red Dead Redemption 2", "D:\\Games\\Red Dead Redemption 2")?
+        // Since an update of the game, its own copy of the uninstaller.
+        entry("{5EFC6C07-6B87-43FC-9524-F9E967241741}", "Grand Theft Auto V", "G:\\GTA V\\", "\"G:\\GTA V\\uninstall.exe\" -enableFullMode -uninstall=gta5")?
+        assert shown() == [
+            "Rockstar|Red Dead Redemption 2|rdr2|D:\\Games\\Red Dead Redemption 2|-"
+            "Rockstar|Grand Theft Auto V|gta5|G:\\GTA V|-"
+        ]
+    }
+}
+
+test "neither the launcher, its SDK nor another program is a game" {
+    provide { gpm.win.Registry.Memory } {
+        put_rockstar_launcher()?
+        entry("Older launcher", "Rockstar Games Launcher", LAUNCHER, "$LAUNCHER\\uninstall.exe")?
+        entry("Club", "Rockstar Games Social Club", "C:\\Club", "\"$LAUNCHER\\uninstall.exe\" -enableFullMode -uninstall=socialclub")?
+        entry("Mod", "A mod", "C:\\Mod", "\"C:\\Mod\\modify.exe\" --uninstall")?
+        entry("Other", "Another program", "C:\\Other", "\"C:\\Other\\uninstall.exe\" -uninstall=all")?
+        entry("Cut", "No id", "C:\\Cut", "\"$LAUNCHER\\uninstall.exe\" -enableFullMode -uninstall=")?
+        assert shown().is_empty()
+    }
+}
+
+test "a folder that cannot be the one of a game is left out" {
+    provide { gpm.win.Registry.Memory } {
+        let bad = ["D:\\", "D:", "Games\\GTA V", "\\\\server\\share\\GTA V", "D:\\Games\\..\\.."]
+        for i in 0..bad.len() { put_rockstar("gta5", "Bad $i", bad[i])? }
+        assert shown().is_empty()
+        put_rockstar("gta5", "Good", "D:\\Games\\GTA V")?
+        assert shown().len() == 1
+    }
+}

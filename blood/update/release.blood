@@ -1,0 +1,92 @@
+/// The latest release of GPM, as GitHub's public API tells it, and whether it is newer than this one.
+namespace gpm.update
+
+@derive(Copy, Eq)
+pub struct Version { major: u64, minor: u64, patch: u64 }
+
+/// `2.1.0`, or `v2.1.0` as in a tag. `.None` for anything else, a pre-release such as `v2.1.0-beta` included.
+pub fn Version.parse(text: str) -> Option<Version> {
+    let numbers: Vec<u64> = []
+    let plain = if text.starts_with("v") { text[1..text.len()].clone() } else { text.clone() }
+    for part in plain.split(".") {
+        for i in 0..part.len() { if part.byte(i) < '0' || part.byte(i) > '9' { return .None } }
+        numbers.push(std.num.parse_u64(part) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None })
+    }
+    if numbers.len() != 3 { return .None }
+    .Some(Version { major: numbers[0], minor: numbers[1], patch: numbers[2] })
+}
+
+pub fn Version.is_newer(v: Version, than: Version) -> bool {
+    if v.major != than.major { return v.major > than.major }
+    if v.minor != than.minor { return v.minor > than.minor }
+    v.patch > than.patch
+}
+
+pub fn Version.text(v: Version) -> str { "${v.major}.${v.minor}.${v.patch}" }
+
+pub struct Release {
+    pub version: Version
+    /// Its page on GitHub, which says what changed.
+    pub page: str
+    /// `.None` when there is no exe to check: then only the page is of use.
+    pub exe: Option<Exe>
+}
+
+pub struct Exe {
+    pub address: str
+    /// In bytes, never 0.
+    pub size: u64
+    /// In lowercase hex.
+    pub sha256: str
+}
+
+/// The exact name every release gives it, from v2.1.0 on (`docs/release.md`).
+priv const EXE: str = "GPM.exe"
+/// What an address has to start with: the page goes to the shell, which would also run a program.
+priv const GITHUB: str = "https://github.com/"
+
+/// `.None` unless `answer` is a release that is out and is no pre-release.
+pub fn Release.read(answer: [u8]) -> Option<Release> {
+    let r = std.json.Value.parse_bytes(answer) catch { std.json.Bad { .. } => return .None }
+    if is_true(r, "draft") || is_true(r, "prerelease") { return .None }
+    let .Some(tag) = text_in(r, "tag_name") else { return .None }
+    let .Some(version) = Version.parse(tag) else { return .None }
+    let .Some(page) = address_in(r, "html_url") else { return .None }
+    .Some(Release { version, page: move page, exe: exe_in(r) })
+}
+
+priv fn exe_in(r: std.json.Value) -> Option<Exe> {
+    let .Some(assets) = r.get_view("assets") else { return .None }
+    let i: u64 = 0
+    while assets.at_view(i) is .Some(asset) {
+        i += 1
+        if text_in(asset, "name") != .Some(EXE.clone()) { continue }
+        let .Some(address) = address_in(asset, "browser_download_url") else { return .None }
+        let .Some(sha256) = sha256_of(text_in(asset, "digest") ?? "") else { return .None }
+        let size = if asset.get_view("size") is .Some(x) { x.as_u64() ?? 0 } else { 0 }
+        if size == 0 { return .None }
+        return .Some(Exe { address: move address, size, sha256: move sha256 })
+    }
+    .None
+}
+
+/// From `sha256:<hex>`.
+priv fn sha256_of(digest: str) -> Option<str> {
+    if !digest.starts_with("sha256:") { return .None }
+    let hex = std.text.lower(digest[7..digest.len()])
+    if hex.len() != 64 { return .None }
+    for i in 0..hex.len() {
+        let c = hex.byte(i)
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return .None }
+    }
+    .Some(move hex)
+}
+
+priv fn is_true(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() == .Some(true) } else { false } }
+
+priv fn text_in(v: std.json.Value, key: str) -> Option<str> { if v.get_view(key) is .Some(x) { x.as_str() } else { .None } }
+
+priv fn address_in(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(address) = text_in(v, key) else { return .None }
+    if address.starts_with(GITHUB) { .Some(move address) } else { .None }
+}

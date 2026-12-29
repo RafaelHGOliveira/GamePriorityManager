@@ -1,0 +1,117 @@
+/// Suggested Games: which of the exes that Windows recognised as games, and GPM could not identify, are
+/// worth offering, and under what name.
+namespace gpm.library
+
+/// Folders inside a game that say nothing about which one it is.
+priv const INNER_FOLDERS: [str; 13] = ["bin", "bin64", "binaries", "win64", "win32", "wingdk", "x64", "x86", "game", "build", "release", "retail", "shipping"]
+
+/// Folders that hold more than one game.
+priv const SHARED_FOLDERS: [str; 7] = ["games", "downloads", "desktop", "documents", "program files", "program files (x86)", "users"]
+
+/// The paths to offer, each once: still on the disk, of nothing GPM lists or the user removed or dismissed,
+/// and no installer. By `c.unidentified_exes`, so it needs no scan. Looks at files: never call it on the UI loop.
+fn Resolved.suggest(r: Resolved, c: Config) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let seen: Vec<str> = []
+    for path in c.unidentified_exes {
+        let key = path_key(path)
+        if seen.contains(key) { continue }
+        seen.push(move key)
+        if is_excluded(std.text.lower(file_name(path))) || c.is_dismissed(path) || c.was_removed(path) || r.has_around(path) { continue }
+        if is_in_own_folder(c.removed_games, path) || !is_file(path) { continue }
+        out.push(path.clone())
+    }
+    out
+}
+
+/// Whether a listed game, or one that is left out as most likely the same as another, has this exe or
+/// its folder. A Manual Game or an Emulator can be in a folder with all of the user's games, so for
+/// those the folders below do not count.
+priv fn Resolved.has_around(r: Resolved, path: str) -> bool {
+    if is_in_store_game(r.detected, .Some(path.clone())) || is_in_own_folder(r.programs, path) { return true }
+    let games = r.games.clone()
+    games.append_move(r.programs.clone())
+    for g in games { if g.has_beside(path) { return true } }
+    false
+}
+
+/// Whether the exe is anywhere in the folder of one of these Ports, such as in its cache. One that was
+/// put loose on a drive or among other programs has no folder of its own.
+priv fn is_in_own_folder(games: Vec<Game>, path: str) -> bool {
+    for g in games {
+        let .Some(folder) = g.install_dir else { continue }
+        if g.store != .Port || folder.len() <= 3 || is_one_of(file_name(folder), SHARED_FOLDERS) { continue }
+        if path_below(path, folder).is_some() { return true }
+    }
+    false
+}
+
+/// The user does not want this one offered again.
+pub fn Config.dismiss(mut c: Config, path: str) { if !c.is_dismissed(path) { c.dismissed_exes.push(path.clone()) } }
+
+pub fn Config.is_dismissed(c: Config, path: str) -> bool {
+    for d in c.dismissed_exes { if path_key(d) == path_key(path) { return true } }
+    false
+}
+
+/// The user adds this exe by hand, so it is dismissed no longer.
+fn Config.forget_dismissal(mut c: Config, exe: str) {
+    let kept: Vec<str> = []
+    for d in c.dismissed_exes { if path_key(d) != path_key(exe) { kept.push(d.clone()) } }
+    c.dismissed_exes = move kept
+}
+
+/// The Manual Game that accepting this exe makes. Windows gives only its path, so the name is that of the
+/// game's folder, which mostly has the whole title where the exe has a short one. When both say the same
+/// it is the one with spaces, or the exe with its words apart.
+pub fn Game.suggested(path: str) -> Game {
+    let g = Game.manual(path)
+    let exe = g.name.clone()
+    if std.text.lower(path).ends_with(SHIPPING) { exe = exe[0..exe.len() - (SHIPPING.len() - ".exe".len())].clone() }
+    let folder = game_folder(path) ?? exe.clone()
+    let is_same = squeezed(folder) == squeezed(exe)
+    g.name = if !is_same || folder.contains(" ") { move folder } else if exe.contains(" ") { move exe } else { words_apart(exe) }
+    g
+}
+
+/// The name of the folder that is the game's own; `.None` when it is loose among others.
+priv fn game_folder(path: str) -> Option<str> {
+    let parts = path.replace("/", "\\").split("\\")
+    // The last one is the exe and the first the drive.
+    let at = parts.len() - 1
+    while at > 1 {
+        at -= 1
+        let name = parts[at].clone()
+        if is_one_of(name, INNER_FOLDERS) { continue }
+        // A folder in `Users` is named after a person.
+        if name.is_empty() || is_one_of(name, SHARED_FOLDERS) || std.text.lower(parts[at - 1]) == "users" { return .None }
+        return .Some(move name)
+    }
+    .None
+}
+
+priv fn is_one_of(folder: str, names: [str]) -> bool {
+    let lower = std.text.lower(folder)
+    for n in names { if lower == n { return true } }
+    false
+}
+
+/// To compare names whatever is between their words.
+priv fn squeezed(name: str) -> str { std.text.lower(name.replace(" ", "").replace("-", "").replace("_", "")) }
+
+/// "RocketLeague" as "Rocket League".
+priv fn words_apart(name: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 1..name.len() {
+        let before = name.byte(i - 1)
+        let here = name.byte(i)
+        if before >= 'a' && before <= 'z' && here >= 'A' && here <= 'Z' {
+            out.push(name[from..i])
+            out.push(" ")
+            from = i
+        }
+    }
+    out.push(name[from..name.len()])
+    out
+}

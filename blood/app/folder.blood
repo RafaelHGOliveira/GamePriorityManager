@@ -1,0 +1,294 @@
+/// "Search folder": the Ports and Emulators in a folder the user points to. The search is a job for each step, on
+/// a thread of its own, and State decides after each one whether there is a next: that is how it is cancelled.
+///
+/// What it finds waits for a load to end, which may bring the same program, and joins the list only with nothing
+/// pending, because the load of a game just added drops the pending edits. The user may have made them meanwhile.
+namespace gpm.app
+
+/// The folders in one step. Few enough that the count on screen moves, and that a cancelled one soon ends.
+priv const STEP: u64 = 500
+
+struct FolderSearching {
+    /// Whatever comes back with another number belongs to a search that was cancelled.
+    number: u64
+    folder: str
+    looked: u64 = 0
+}
+
+/// One of the copies of a program to choose among.
+struct Copy {
+    game: gpm.library.Game
+    /// The list has it already.
+    listed: bool
+}
+
+/// Copies of one program, by path. The user picks one.
+struct Copies { name: str, items: Vec<Copy> }
+
+/// The button starts a search, or stops the one that runs.
+fn State.press_search_folder(mut s: State) {
+    if s.folder_search.is_some() {
+        s.folder_search = .None
+        s.note = "Search cancelled, nothing was added"
+        return
+    }
+    if s.picking { return }
+    s.picking = true
+    s.pick_for = .SearchIn
+    s.note = ""
+    s.wanted_pick = .Some(.Folder)
+}
+
+fn State.start_folder_search(mut s: State, folder: str) {
+    s.folder_searches += 1
+    s.folder_search = .Some(FolderSearching { number: s.folder_searches, folder: folder.clone() })
+    s.ask_folder_step(s.folder_searches, gpm.programs.FolderSearch.new(folder))
+}
+
+priv fn State.ask_folder_step(mut s: State, number: u64, at: gpm.programs.FolderSearch) {
+    let listed: Vec<gpm.library.Game> = []
+    for row in s.rows { if row.game.store.is_program() { listed.push(row.game.clone()) } }
+    s.jobs.push(.SearchFolder { number, at: at.clone(), listed: move listed })
+}
+
+/// Where a search is after a step.
+struct Searched {
+    at: gpm.programs.FolderSearch
+    /// After the last step, the exes of listed copies of what was found that are not there any more.
+    gone: Vec<str> = []
+}
+
+/// The part of `Job.run` for a search. A listed copy can be on a drive that sleeps or on a PC that is off, so
+/// it is looked at here and not on the UI loop.
+fn search_step(at: gpm.programs.FolderSearch, listed: Vec<gpm.library.Game>) -> Searched needs { std.sys.Fs, gpm.win.Registry } {
+    let next = at.clone()
+    next.step(STEP)
+    let gone: Vec<str> = []
+    if next.is_over() {
+        for g in listed {
+            if g.exe_path is .Some(exe) && has_named(next.found, g) && !gpm.library.is_file(exe) { gone.push(exe.clone()) }
+        }
+    }
+    Searched { at: move next, gone: move gone }
+}
+
+/// Whether one of these is `g` or a copy of it.
+priv fn has_named(games: Vec<gpm.library.Game>, g: gpm.library.Game) -> bool {
+    for other in games { if std.text.lower(other.name) == std.text.lower(g.name) { return true } }
+    false
+}
+
+fn State.finish_folder_step(mut s: State, number: u64, result: Searched) {
+    let .Some(running) = s.folder_search else { return }
+    if running.number != number { return }
+    if result.at.is_over() {
+        s.folder_search = .None
+        s.searched.push(result.clone())
+        return
+    }
+    s.folder_search = .Some(FolderSearching { looked: result.at.looked, ..running.clone() })
+    s.ask_folder_step(number, result.at)
+}
+
+/// Part of `State.take_job`, because it touches `games.json`: goes on with what the searches found, when it can.
+fn State.use_searched(mut s: State) needs { std.sys.Fs } {
+    if s.loading { return }
+    if !s.searched.is_empty() {
+        s.stale = true
+        let notes: Vec<str> = []
+        for result in std.mem.take(mut s.searched) {
+            s.note = ""
+            s.sort_searched(result)
+            notes.push(s.note.clone())
+        }
+        s.note = joined(notes)
+    }
+    if s.found_in_folder.is_empty() || s.applying || s.changes.count() > 0 { return }
+    s.stale = true
+    let said = s.note.clone()
+    let added: Vec<str> = []
+    for g in std.mem.take(mut s.found_in_folder) {
+        s.note = ""
+        if s.add_game(g, g.exe_path.clone() ?? "") { added.push(g.name.clone()) } else { said = joined([move said, s.note.clone()]) }
+    }
+    s.note = joined([if added.is_empty() { "" } else { "Added ${std.text.join(added, ", ")}" }, move said])
+}
+
+/// Splits what was found in what to add, what the list has and what the user has to choose. By what `games.json`
+/// has now, not when the search began.
+priv fn State.sort_searched(mut s: State, result: Searched) needs { std.sys.Fs } {
+    let at = result.at.clone()
+    if at.is_refused() {
+        s.note = "Could not read the folder ${at.folder}"
+        return
+    }
+    let listed: Vec<str> = []
+    try {
+        let now = gpm.library.Config.load(s.config_path)?
+        // What an earlier search found and still waits to be added is a copy too.
+        let all = at.found.clone()
+        for w in std.mem.take(mut s.found_in_folder) {
+            if !has_named(at.found, w) { s.found_in_folder.push(w.clone()) } else if !gpm.library.has_exe(all, w.exe_path) { all.push(w.clone()) }
+        }
+        let seen: Vec<str> = []
+        for g in at.found {
+            let key = std.text.lower(g.name)
+            if seen.contains(key) { continue }
+            let items: Vec<Copy> = []
+            let fresh: u64 = 0
+            let in_list = ""
+            for other in all {
+                if std.text.lower(other.name) != key { continue }
+                let name = now.lists(other)
+                if name is .Some(n) { in_list = n.clone() } else { fresh += 1 }
+                items.push(Copy { game: other.clone(), listed: name.is_some() })
+            }
+            seen.push(move key)
+            if fresh == 0 {
+                listed.push(move in_list)
+                continue
+            }
+            // Also one that is somewhere else: then this one can be its backup.
+            for row in s.rows {
+                let other = row.game
+                if !other.store.is_program() || !has_named([g.clone()], other) || result.gone.contains(other.exe_path ?? "") { continue }
+                let is_found = false
+                for i in items { if gpm.library.same_path(i.game.install_dir, other.install_dir) { is_found = true } }
+                if !is_found { items.push(Copy { game: other.clone(), listed: true }) }
+            }
+            if s.add_to_question(items) { continue }
+            if items.len() == 1 {
+                s.found_in_folder.push(g.clone())
+                continue
+            }
+            items.sort_by { a, b => std.Ord.cmp(gpm.library.path_key(a.folder()), gpm.library.path_key(b.folder())) }
+            s.copies.push(Copies { name: g.name.clone(), items: move items })
+        }
+    } catch {
+        std.sys.IoError { path, kind } => {
+            s.fail_add(path, kind)
+            return
+        }
+    }
+    let nothing = if at.found.is_empty() { "No Port or Emulator found in ${at.folder}. Use \"+ Add game\" to pick the exe" } else { "" }
+    let known = if listed.is_empty() { "" } else { "${std.text.join(listed, ", ")} ${if listed.len() == 1 { "is" } else { "are" }} already in the list" }
+    let unread = if at.unread == 0 { "" } else if at.unread == 1 { "1 folder could not be read" } else { "${at.unread} folders could not be read" }
+    s.note = joined([move nothing, move known, move unread])
+}
+
+/// Adds these copies of one program to the question about it that an earlier search left; false when there is
+/// none. At its end, because the user may be about to answer it.
+priv fn State.add_to_question(mut s: State, items: Vec<Copy>) -> bool {
+    for i in 0..s.copies.len() {
+        if !has_named([items[0].game.clone()], s.copies[i].items[0].game) { continue }
+        for new in items {
+            let is_there = false
+            for old in s.copies[i].items { if gpm.library.same_path(old.game.exe_path, new.game.exe_path) { is_there = true } }
+            if !is_there { s.copies[i].items.push(new.clone()) }
+        }
+        return true
+    }
+    false
+}
+
+/// What the status bar says of a search, besides `note`.
+fn State.folder_text(s: State) -> str {
+    if s.folder_search is .Some(f) { return "Searching ${f.folder}: ${f.looked} folders so far" }
+    if s.found_in_folder.is_empty() || s.changes.count() == 0 { return "" }
+    let names: Vec<str> = []
+    for g in s.found_in_folder { names.push(g.name.clone()) }
+    "Found ${std.text.join(names, ", ")}. Apply or Discard your changes to add what was found"
+}
+
+/// The messages that say something, in one line.
+fn joined(parts: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for p in parts { if !p.is_empty() { out.push(p.clone()) } }
+    std.text.join(out, " — ")
+}
+
+priv fn Copy.folder(c: Copy) -> str { c.game.install_dir.clone() ?? "" }
+
+/// Part of `State.prepare`: opens the next question, unless the user is busy with another one or with a dialog.
+fn State.open_copies(mut s: State, mut w: ui.Scene<Msg>) {
+    if s.copies_open || s.copies.is_empty() || s.picking || s.proposal.is_some() { return }
+    s.copies_open = true
+    s.menu = .None
+    s.hint = .None
+    s.settings_open = false
+    s.wanted_focus = .Some(copy_button(0))
+    w.invalidate()
+}
+
+/// `item` is `.None` when the user wants none of them. The next question opens before the next frame.
+fn State.answer_copies(mut s: State, item: Option<u64>, mut cmds: ui.Cmds<Msg>) {
+    if !s.copies_open { return }
+    let asked = s.copies.remove(0) catch { std.NotFound { .. } => return }
+    if item is .Some(i) && !asked.items[i].listed { s.found_in_folder.push(asked.items[i].game.clone()) }
+    s.copies_open = false
+    s.wanted_focus = .None
+    cmds.focus(folder_button())
+}
+
+priv const COPIES_W: f32 = 620.0
+priv const COPIES_TOP: f32 = 90.0
+/// More copies than this scroll.
+priv const COPIES_SHOWN: u64 = 6
+
+pub fn folder_button() -> ui.Id { ui.key("window").child("root").child("tools").child("folder") }
+
+pub fn copies_panel() -> ui.Id { ui.key("window").child("copies").child("place").child("panel") }
+
+pub fn copy_button(i: u64) -> ui.Id { List.Copies.id().index(i).child("pick") }
+
+/// How many rows the list of the open question has.
+fn State.copies_count(s: State) -> u64 { if s.copies_open && !s.copies.is_empty() { s.copies[0].items.len() } else { 0 } }
+
+/// A layer over the window, like `draw_proposal`.
+fn draw_copies(s: State, asked: Copies, p: Palette, mut v: ui.View<Msg>) {
+    let t = p.base
+    let layer = v.style(ui.Style { overlay: true })
+    let place = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: COPIES_TOP, right: 0.0, bottom: 0.0 } })
+    let panel = v.style(ui.Style {
+        bg: .Some(t.surface), border_w: 1.0, border: .Some(t.subtle), radius: 8.0, pad: ui.Insets.all(12.0)
+        shadow_blur: 10.0, shadow_dy: 4.0, shadow_alpha: 0.22
+    })
+    let title = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
+    let text = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let button = v.style(plain_button(p, 1.0))
+    let shown = std.num.min(asked.items.len(), COPIES_SHOWN).to_f32()
+    v.stack("copies", ui.Box { h: .Fill, style: layer }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .AnswerCopies(.None))
+        draw_outside(.AnswerCopies(.None), mut v)
+        v.row("place", ui.Box { justify: .Center, style: place }) { mut v =>
+            v.col("panel", ui.Box { w: .Fixed(COPIES_W), gap: 10.0, style: panel }) { mut v =>
+                v.text_box("title", asked.name, .Fill, .Hug, title)
+                v.text_box("text", "There are ${asked.items.len()} copies of it. Which one do you use? The others may be backups.", .Fill, .Hug, text)
+                draw_list(s, .Copies, .Fixed(shown * (ROW_H + ROW_GAP) - ROW_GAP), p, mut v) { mut v =>
+                    for i in 0..asked.items.len() { draw_copy(asked.items[i], i, asked.items.len(), p, mut v) }
+                }
+                v.button_box("none", "Add none", .Fill, .Fixed(BUTTON_H), button, .AnswerCopies(.None))
+            }
+            keep_open(mut v)
+        }
+    }
+}
+
+/// Row `i` of `rows`.
+priv fn draw_copy(c: Copy, i: u64, rows: u64, p: Palette, mut v: ui.View<Msg>) {
+    let plain = plain_button(p, 1.0)
+    let button = v.style(plain)
+    let mark = if c.listed { " (in the list)" } else { "" }
+    // Without the padding of the panel and of the button, their borders and the scroll bar.
+    let room = COPIES_W - 24.0 - 16.0 - 4.0 - BAR_W - v.measure_text(mark, plain.font)
+    let folder = c.folder()
+    let cut = cut_folders(folder, plain.font, room, mut v)
+    v.row_ix(i, ui.Box { h: .Fixed(ROW_H), align: .Center }) { mut v =>
+        v.button_box("pick", "${cut ?? folder}$mark", .Fill, .Fixed(BUTTON_H), button, .AnswerCopies(.Some(i)))
+        v.describe_label("$folder$mark")
+        // Tab skips what is scrolled out.
+        v.on_key(.Down, ui.Mods {}, .StepCopy(std.num.min(i + 1, rows - 1)))
+        v.on_key(.Up, ui.Mods {}, .StepCopy(if i > 0 { i - 1 } else { 0 }))
+        v.spacer("bar_gap", .Fixed(BAR_W), .Hug)
+    }
+}

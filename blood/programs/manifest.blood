@@ -1,0 +1,123 @@
+/// The Port Manifest, `recomplauncher.json`: it tells a Port that is not a Known Program from any
+/// other folder. Someone else writes it, so it is only read, and nothing in it is run.
+/// Its schema: https://recomplauncher.com/schema/recomplauncher.json
+namespace gpm.programs
+
+priv const MANIFEST: str = "recomplauncher.json"
+/// 1 MB. A real one has a few KB.
+priv const MAX_MANIFEST: u64 = 1048576
+/// In bytes. The schema asks for up to 120 characters.
+priv const MAX_NAME: u64 = 480
+
+pub struct Manifest {
+    /// Its own name, or else the last part of its repository.
+    pub name: Option<str>
+    /// The programs it starts, relative to its folder and in lowercase. Usually the launcher.
+    pub starts: Vec<str>
+}
+
+/// `.None` unless it is JSON with the format number, the only field that has to be there. Any other
+/// that is not as in the schema counts as missing.
+pub fn read_manifest(text: str) -> Option<Manifest> {
+    let m = std.json.Value.parse(text) catch { std.json.Bad { .. } => return .None }
+    let .Some(format) = m.get_view("format") else { return .None }
+    if format.as_u64() != .Some(1) { return .None }
+    let name = name_in(m, "name")
+    if name.is_none() && name_in(m, "repo") is .Some(repo) { name = usable_name(gpm.library.file_name(repo)) }
+    .Some(Manifest { name: move name, starts: programs_started(m) })
+}
+
+priv fn name_in(m: std.json.Value, key: str) -> Option<str> {
+    let .Some(v) = m.get_view(key) else { return .None }
+    let .Some(text) = v.as_str() else { return .None }
+    usable_name(text)
+}
+
+/// A name that fits in one line of the list.
+priv fn usable_name(text: str) -> Option<str> {
+    let name = text.trim()
+    if name.is_empty() || name.len() > MAX_NAME { return .None }
+    for i in 0..name.len() { if name.byte(i) < ' ' { return .None } }
+    .Some(name.clone())
+}
+
+priv fn programs_started(m: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(start) = m.get_view("start") else { return out }
+    let .Some(programs) = start.get_view("program") else { return out }
+    let i: u64 = 0
+    while programs.at_view(i) is .Some(p) {
+        i += 1
+        if p.as_str() is .Some(path) && inside(path) is .Some(relative) { out.push(relative.clone()) }
+    }
+    out
+}
+
+/// The relative path, plain and in lowercase; `.None` when it leads outside the folder.
+priv fn inside(path: str) -> Option<str> {
+    let p = path.replace("/", "\\")
+    if p.starts_with("\\") || p.contains(":") { return .None }
+    let parts: Vec<str> = []
+    for part in p.split("\\") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            let _ = parts.pop() catch { std.NotFound { .. } => return .None }
+            continue
+        }
+        parts.push(part.clone())
+    }
+    if parts.is_empty() { return .None }
+    .Some(std.text.lower(std.text.join(parts, "\\")))
+}
+
+/// The manifest in `folder`, or `.None`. One at the root of a drive does not count: the Port would be
+/// the whole drive, which GPM never searches.
+priv fn manifest_in(folder: str) -> Option<Manifest> needs { std.sys.Fs } {
+    if folder.len() <= 3 { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded(gpm.library.join_path(folder, MANIFEST), MAX_MANIFEST) catch { std.sys.IoError { .. } => return .None }
+    read_manifest(gpm.library.lossy_text(bytes.view_of()))
+}
+
+/// The folder with the manifest that the file at `path` belongs to: its own, or the one above.
+pub fn port_folder(path: str) -> Option<str> needs { std.sys.Fs } {
+    let file = path.replace("/", "\\")
+    if !gpm.library.is_file(file) { return .None }
+    let here = file
+    for _ in 0..2 {
+        here = gpm.library.folder_of(here)
+        if manifest_in(here).is_some() { return .Some(move here) }
+    }
+    .None
+}
+
+/// The Port that the manifest in `folder` tells of. Its exe is sure only when Windows recognised it as a
+/// game and the manifest does not start it: that one is usually the launcher, which Windows may
+/// recognise too. Any other exe is a guess. `.None` when there is not even one to guess.
+priv fn port_in(recognised: Vec<str>, folder: str) -> Option<gpm.library.Game> needs { std.sys.Fs } {
+    let .Some(m) = manifest_in(folder) else { return .None }
+    let pick = gpm.library.pick_exe(recognised_in(recognised, folder, m.starts))
+    if pick.exe.is_none() {
+        pick = gpm.library.pick_exe(gpm.library.exes_below(folder).files)
+        pick.unsure = true
+    }
+    if pick.exe.is_none() { return .None }
+    .Some(gpm.library.Game {
+        name: m.name ?? gpm.library.file_name(folder), store: .Port, install_dir: .Some(folder.clone())
+        exe_path: pick.exe.clone(), needs_exe_confirmation: pick.unsure, exe_candidates: pick.candidates.clone()
+    })
+}
+
+/// The recognised exes in `folder` and below, each once, without the ones in `starts`.
+priv fn recognised_in(recognised: Vec<str>, folder: str, starts: Vec<str>) -> Vec<gpm.library.ExeFile> needs { std.sys.Fs } {
+    let out: Vec<gpm.library.ExeFile> = []
+    let seen: Vec<str> = []
+    for path in recognised {
+        let .Some(relative) = gpm.library.path_below(path, folder) else { continue }
+        if seen.contains(relative) || starts.contains(relative) { continue }
+        let exe = path.replace("/", "\\")
+        if !gpm.library.is_file(exe) { continue }
+        out.push(gpm.library.ExeFile { size: gpm.library.size_of(exe), path: move exe })
+        seen.push(move relative)
+    }
+    out
+}

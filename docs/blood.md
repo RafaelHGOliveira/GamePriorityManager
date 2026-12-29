@@ -20,25 +20,51 @@ and `build` need it. All four can run at the same time.
 
 - `main.blood` has the window loop, and the only code that waits for results. Everything slow is a `Job`
   on another thread: one thread runs Applies and registry reads **in the order asked**, two run
-  searches for games, one the file dialog, one the icons.
+  searches for games, one the search of a folder, one the file dialog, one the icons, one the web.
 - `app/jobs.blood`: `on` only asks for work, `State.take_job` hands it out, `Job.run` does it and
   `State.finish` takes the result.
 - `app/app.blood` has the state, the messages, `on` and `draw`. A new dropdown is a value of `Column` and an arm
   in each `match`; a new saved setting is a field of `Settings`, a line in `Settings.of` and in
   `Settings.put`, and a control in `draw_settings`.
+- `programs/` finds Ports and Emulators. `known.blood` is only the list of Known Programs, `traces.blood` has a
+  function for each Trace, `shortcuts.blood` reads a `.lnk`, `manifest.blood` reads Port Manifests, and
+  `programs.blood` goes from a Trace, or with `in_folder` from a folder, to the program. `library/resolve.blood`
+  decides which join the list.
+- A new Store goes at the end of `Store` and `STORES` in `library/game.blood` and in `Store.is_new`, and its scan
+  in `stores/stores.blood`. `stores/installed.blood` has the Windows list of installed programs.
+- A game added by hand goes through `State.add_game` in `app/manual.blood` and `Config.add` in
+  `library/manual.blood`, whatever its kind. `State.propose` asks between two exes.
+- "Search folder": `programs/search.blood` looks in a number of folders and stops, and each such step is a job.
+  `app/folder.blood` asks for the next one, which is how a search is cancelled, and holds what was found until no
+  load, Apply or pending edit is in the way: the load of an added game drops the pending edits.
+- A removed game is kept in `removedGames`, and `library/removed.blood` decides what counts as the same game.
+- Suggested Games: a scan keeps what `unidentified_games` in `programs/programs.blood` gives in `unidentifiedExes`, and
+  every load picks from it which to offer (`library/suggested.blood`). Dismissed ones are in `dismissedExes`.
+  The section is `app/suggested.blood`.
+- The update notice is `app/update.blood`; `update/release.blood` reads GitHub's answer. Whatever needs the network is
+  a `WebAsk` and goes through the `Web` service (`win/web.blood`). The version of the running exe is `version` in
+  `package.blood`: Blood does not give it to the code, so `own_version` in `win/launch.blood` reads it from the exe.
+- The update itself is `update/install.blood`: the download stays in memory, and one step on the web thread swaps the
+  files and starts the new exe. During that step the window takes no input, and after it this process writes
+  `games.json` no more. Whatever must not be cut by a restart (an edit, a job, a dialog) needs a reason in
+  `State.update_wait`, or for a panel a place in `State.has_panel`. Call `take_web` after `take_job`: it looks at both
+  right before the swap. To see a real exe update: "Try an update" in `docs/release.md`.
+- A panel that opens from the result of a job has no `Cmds` to focus with: `State.wanted_focus`.
 - Colours come from `s.palette()`. Look at new UI in both themes.
 
 ## Tests
 
 - App tests are in the namespace `gpm.app.app_tests`; `Running` in `app/app_tests.blood` drives the real UI
   without a window. `Running.job` and `Running.end` choose the order in which background work ends.
-- `gpm.win.Registry.Memory`, `ElevatedWorker.InProcess` and `std.sys.MemFs` are the fakes.
-  `MemoryRegistry.deny` and `lock` make the registry refuse. In `MemFs` the parent folder must exist.
+- `gpm.win.Registry.Memory`, `ElevatedWorker.InProcess`, `Web.Memory` and `std.sys.MemFs` are the fakes.
+  `MemoryRegistry.deny` and `lock` make the registry refuse. In `MemFs` the parent folder must exist, and it has
+  file ids and locks but never runs out of room or refuses a rename: `Fs.Breaking` in `app/install_tests.blood` does.
 - `std.sys.Host` in a test reads real files, from `blood/`.
 - Without a window `ui` measures 7.8 points for each character, and no test sees a stale frame.
 - The icon test with 600 games can reach its 30 s limit when several suites run at once: run it alone.
-- In `games.json`, `store` is a number (Manual is 5). A name there makes the app fall back to defaults
-  without a word.
+- In `games.json`, `store` is a number (Manual is 5; Port, 6, and Emulator, 7, are only in `foundPrograms` and
+  `removedGames`; Battle.net, 8, and Rockstar, 9, only in `newStoreGames`). A name there makes the app fall
+  back to defaults without a word.
 
 ## The real window
 
@@ -83,3 +109,4 @@ these changed, and commit neither:
   work per frame with 200 rows.
 - `rect_of` searches every element and is `.None` for a row that is not drawn: `row_top` for rows.
 - At most 256 images.
+- `describe_live_polite` does nothing on Windows: a screen reader says new text only when it gets there.

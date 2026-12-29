@@ -1,4 +1,4 @@
-/// The installed Epic games, from the manifests its launcher keeps: one JSON file for each.
+/// The installed Epic games, from the manifests its client keeps: one JSON file for each.
 namespace gpm.stores
 
 pub const EPIC_MANIFESTS: str = "C:\\ProgramData\\Epic\\EpicGamesLauncher\\Data\\Manifests"
