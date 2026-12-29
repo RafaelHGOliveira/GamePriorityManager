@@ -48,8 +48,8 @@ taking the focus.
 An Apply there changes the user's real settings. Before driving one, make a throwaway build with both of
 these changed, and commit neither:
 
-- **CPU and I/O**: a fake worker. The real one writes to `HKLM`, at once where the PC elevates without a
-  prompt.
+- **CPU and I/O**: a worker that writes nothing. The real one writes to `HKLM`, at once where the PC
+  elevates without a prompt, and so can `ElevatedWorker.InProcess` with the app's live registry.
 - **GPU and Windowed**: `gpm.graphics.key()`, pointed at a key under `HKCU\Software\GPM-Test\`. These do not
   go through the worker: the app itself writes the real `UserGpuPreferences`, and never with a prompt.
 
@@ -59,7 +59,8 @@ these changed, and commit neither:
 - There is no file embedding. Files in the repo are checked out with CRLF: normalise before comparing.
 - A slice has no `.contains`; `Vec` does. `derive(Clone)` is refused, because it is automatic.
 - A `priv` method stays in its file. A `priv` function or constant does not: the other files of the
-  namespace can use it, and two of them cannot both have one of the same name. With neither `priv` nor `pub`, an item is visible to its namespace and the tests of it.
+  namespace can use it, and two of them cannot both have one of the same name. With neither `priv`
+  nor `pub`, an item is visible to its namespace and the tests of it.
 - A view of a parameter needs `.clone()` before it goes to a service.
 - `catch` must cover every error the `try` can raise. `Vec.remove` and `Vec.pop` fail with `std.NotFound`.
 - A service used on another thread must be `shareable`: `Fs` and `Clock` are, `Env` is not.

@@ -3,7 +3,7 @@
 #   git config core.hooksPath .githooks
 # It checks a copy of what is staged: the files on disk may say something else.
 git diff --cached --quiet --no-renames -- blood blood-probe && exit 0
-staged=$(mktemp -d) || exit 1
+staged=$(mktemp -d) && staged=$(cygpath -m "$staged") || exit 1
 trap 'rm -rf "$staged"' EXIT
 git checkout-index --all --prefix="$staged/" || exit 1
 pwsh -NoProfile -File "$staged/scripts/check-blood.ps1" -IfInstalled
