@@ -136,7 +136,7 @@ priv fn draw_hint(h: Hint, text: str, p: Palette, mut v: ui.View<Msg>) {
     let font = v.style(ui.Style { font: text_font })
     // Without what is right of the box, and its padding and border.
     let cut = cut_to_fit(text, text_font, v.vp().w - left - 24.0 - 18.0, mut v)
-    v.row("hint",ui.Box { h: .Fill, justify: if h.mark == .Name { .Start } else { .End }, style: layer }) { mut v =>
+    v.row("hint", ui.Box { h: .Fill, justify: if h.mark == .Name { .Start } else { .End }, style: layer }) { mut v =>
         v.decorative()
         v.row("box", ui.Box { w: .Hug, h: .Fixed(HINT_H), align: .Center, style: box }) { mut v => v.text("text", cut ?? text, font) }
     }
