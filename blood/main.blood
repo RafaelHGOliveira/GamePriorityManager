@@ -72,10 +72,18 @@ fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.
         let drawing = fork { work_icons(icons, icons_done) }
         let open = true
         let busy: u64 = 0
+        let light = s.is_light()
         while open {
             if icons_done.try_recv() is .Ok(read) {
                 busy -= 1
                 upload_icons(mut sh, mut s, read)
+                w.invalidate()
+            }
+            s.follow_windows()
+            if s.is_light() != light {
+                light = !light
+                // The title bar, and what `ui` colours itself: text without a colour, the focus ring.
+                let _ = sh.set_theme(if light { .Light } else { .Dark })
                 w.invalidate()
             }
             if done.try_recv() is .Ok(result) {
@@ -106,10 +114,14 @@ fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.
             }
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
             let wait = if w.wants_frame() || sh.has_pending_submit() { ACTIVE_MS } else if busy > 0 { JOB_MS } else { IDLE_MS }
+            let focused = w.focused()
             open = sh.poll_inputs_with(wait, mut into, mut w, mut s, ui.OutlineText {}, gpm.app.draw) { mut st, move msg, move cmds =>
                 gpm.app.on(mut st, move msg, mut cmds)
                 move cmds
             }
+            gpm.app.skip_silent_stop(mut w, focused)
+            // Here, so that a change made just before closing is saved too.
+            s.save_settings()
         }
         sh.close()
         // A job can be waiting on UAC or on the file dialog, or in the middle of a long scan. The user closed GPM, so it does
@@ -148,13 +160,14 @@ pub fn main() -> u8 {
             std.sys.Host, ui.WindowHost, gpm.win.Advapi, gpm.win.Registry.Live, gpm.win.Shell, gpm.win.ElevatedWorker.Live
             gpm.win.Dialogs, gpm.win.Methods, gpm.win.ExePicker.Live(gpm.app.TITLE.clone()), gpm.win.Icons, gpm.win.ExeIcons.Live, Win, std.tasks.PoolTasks
         } {
-            let sh = ui.Window.open(gpm.app.WIDTH, gpm.app.HEIGHT, gpm.app.TITLE, .Dark, .Standard {})
+            let ops_prefix = "${std.sys.Env.var("TEMP") ?? "."}\\gpm-ops-${Win.pid()}-${std.sys.Clock.now()}"
+            let s = gpm.app.State.open(gpm.win.own_path(), std.sys.Env.var("APPDATA") ?? "", ops_prefix)
+            s.follow_windows()
+            let sh = ui.Window.open(gpm.app.WIDTH, gpm.app.HEIGHT, gpm.app.TITLE, if s.is_light() { .Light } else { .Dark }, .Standard {})
             if !sh.is_open() {
                 tell("GPM could not open its window. It needs Direct3D 12: update Windows and the graphics driver, then try again.")
                 return 2
             }
-            let ops_prefix = "${std.sys.Env.var("TEMP") ?? "."}\\gpm-ops-${Win.pid()}-${std.sys.Clock.now()}"
-            let s = gpm.app.State.open(gpm.win.own_path(), std.sys.Env.var("APPDATA") ?? "", ops_prefix)
             run(mut sh, mut s)
             0
         }

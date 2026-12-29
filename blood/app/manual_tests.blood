@@ -150,7 +150,7 @@ test "a game added during an Apply is read after it, and both are kept" {
 test "a game is removed by keyboard" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let r = start(["a", "b"])?
-        for _ in 0..3 { r.press(.Tab) }
+        for _ in 0..4 { r.press(.Tab) }
         assert r.scene.focused() == add_button()
         r.press(.Tab)
         assert r.scene.focused() == gpm.app.remove_button(0)
