@@ -11,6 +11,10 @@ pub struct Resolved {
     /// The detected games, the Manual Games, the ones of the new Stores, then the Ports and Emulators, with
     /// the exes the user chose.
     pub games: Vec<Game> = []
+    /// For `Config.unidentified_exes`, as it was given.
+    pub unidentified: Vec<str> = []
+    /// The exes to offer as Suggested Games.
+    pub suggested: Vec<str> = []
 }
 
 /// `scanned` has the games of a fresh scan, Ports included; `.None` uses the ones in `c`. Looks at
@@ -52,6 +56,8 @@ pub fn resolve(c: Config, scanned: Option<Vec<Game>>) -> Resolved needs { std.sy
     for g in of_new_stores { if g.exe_path.is_some() && !has_exe(out.games, g.exe_path) { out.games.push(g.clone()) } }
     // Last, because every other game wins over them.
     out.add_programs(c, scanned)
+    out.unidentified = c.unidentified_exes.clone()
+    out.suggested = out.suggest(c)
     out
 }
 

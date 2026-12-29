@@ -31,17 +31,19 @@ fn State.finish_find(mut s: State, load: u64, scanned: bool, found: gpm.library.
     // Even for a void load, or its message would stay.
     if scanned { s.scans -= 1 }
     if load != s.last_load { return }
-    if found.is_new {
-        try {
+    try {
+        if found.is_new {
             gpm.library.Config.update(s.config_path) { mut c =>
                 c.set_store_games(found.detected)
                 c.found_programs = .Some(found.programs.clone())
+                c.unidentified_exes = found.unidentified.clone()
             }?
-        } catch {
-            std.sys.IoError { path, kind } => {
-                s.fail_load("$path: $kind")
-                return
-            }
+        }
+        s.show_suggested(found.suggested, gpm.library.Config.load(s.config_path)?)
+    } catch {
+        std.sys.IoError { path, kind } => {
+            s.fail_load("$path: $kind")
+            return
         }
     }
     s.reads += 1

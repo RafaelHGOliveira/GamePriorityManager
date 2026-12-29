@@ -34,6 +34,9 @@ and `build` need it. All four can run at the same time.
 - A game added by hand goes through `State.add_game` in `app/manual.blood` and `Config.add` in
   `library/manual.blood`, whatever its kind. `State.propose` asks between two exes.
 - A removed game is kept in `removedGames`, and `library/removed.blood` decides what counts as the same game.
+- Suggested Games: a scan keeps what `unidentified_games` in `programs/programs.blood` gives in `unidentifiedExes`, and
+  every load picks from it which to offer (`library/suggested.blood`). Dismissed ones are in `dismissedExes`.
+  The section is `app/suggested.blood`.
 - A panel that opens from the result of a job has no `Cmds` to focus with: `State.wanted_focus`.
 - Colours come from `s.palette()`. Look at new UI in both themes.
 

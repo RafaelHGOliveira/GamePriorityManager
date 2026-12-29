@@ -17,6 +17,13 @@ pub struct Config {
     /// The games the user removed, of any kind but a Store's: see `Config.was_removed`.
     @std.Json(omit_empty)
     pub removed_games: Vec<Game> = []
+    /// The exes that Windows recognised as games and the last scan could not identify. `resolve` picks the
+    /// Suggested Games from them, so those are there without a scan and follow what the list has.
+    @std.Json(omit_empty)
+    pub unidentified_exes: Vec<str> = []
+    /// The Suggested Games the user dismissed, by path.
+    @std.Json(omit_empty)
+    pub dismissed_exes: Vec<str> = []
     /// `Game.choice_key` to the exe the user chose.
     pub exe_choices: Map<str, str> = Map.new()
     /// Lowercase exe names GPM has written Priority Overrides for.

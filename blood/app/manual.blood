@@ -75,10 +75,14 @@ struct Addition { game: gpm.library.Game, exe: str }
 /// Every game added by hand goes through here.
 fn State.add_game(mut s: State, g: gpm.library.Game, exe: str) needs { std.sys.Fs } {
     try {
-        if s.is_listed(exe)? { return }
+        if s.is_listed(exe)? {
+            s.drop_suggested(exe)
+            return
+        }
         // From here on the file says that there was a first search for Ports, so this load has to do it.
         let is_first = gpm.library.Config.load(s.config_path)?.found_programs.is_none()
         gpm.library.Config.update(s.config_path) { mut c => c.add(g, exe) }?
+        s.drop_suggested(exe)
         s.load(is_first)
     } catch { std.sys.IoError { path, kind } => s.fail_add(path, kind) }
 }

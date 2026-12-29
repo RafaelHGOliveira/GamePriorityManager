@@ -49,6 +49,12 @@ pub enum Msg {
     FocusRow { row: u64, column: Column }
     Hover { row: u64, mark: Option<Mark> }
     ToggleOthers
+    ToggleSuggested
+    /// The user adds the Suggested Game with this exe, or else dismisses it.
+    AnswerSuggested { path: str, add: bool }
+    /// The keyboard goes to the "Add" or else the "Dismiss" of this Suggested Game: scrolls to it, then focuses.
+    StepSuggested { row: u64, add: bool }
+    FocusSuggested { row: u64, add: bool }
     /// The thumb of a scroll bar was moved this far from where it was taken.
     DragBar { list: List, dy: f32, ended: bool }
     WheelOnBar { list: List, dy: f32 }
@@ -94,6 +100,9 @@ pub struct State {
     bars: ScrollBars = ScrollBars {}
     pub others: Vec<Other> = []
     pub others_open: bool = false
+    /// Each as the Manual Game that accepting it makes, sorted by name.
+    pub suggested: Vec<gpm.library.Game> = []
+    pub suggested_open: bool = false
     /// The files the user showed for Other Overrides, for the loads to come.
     located: Vec<str> = []
     pub changes: gpm.changes.PendingChanges = gpm.changes.PendingChanges {}
@@ -142,6 +151,8 @@ pub struct State {
     /// The answer to `proposal`, done there for the same reason.
     wanted_addition: Option<Addition> = .None
     proposal: Option<Proposal> = .None
+    /// The answers to Suggested Games, too.
+    wanted_answers: Vec<SuggestedAnswer> = []
     /// What gets the keyboard once it is drawn.
     wanted_focus: Option<ui.Id> = .None
     /// Something changed that no message to the window caused, so nobody asked for a frame.
@@ -290,6 +301,16 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.others_open = !s.others_open
             s.hint = .None
         }
+        .ToggleSuggested => {
+            s.suggested_open = !s.suggested_open
+            s.hint = .None
+        }
+        .AnswerSuggested { path, add } => s.wanted_answers.push(SuggestedAnswer { path: move path, add })
+        .StepSuggested { row, add } => {
+            s.reveal = .Some(Reveal { list: List.Suggested.id(), top: row_top(row) })
+            cmds.after(std.time.millis(1), .FocusSuggested { row, add })
+        }
+        .FocusSuggested { row, add } => cmds.focus(suggested_button(row, add))
         .Discard => {
             s.changes.discard()
             s.status = ""
@@ -470,6 +491,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule })
                 draw_list(s, .Games, .Fill, p, mut v) { mut v => draw_rows(s, mut v) }
             }
+            draw_suggested(s, p, mut v)
             draw_others(s, p, mut v)
             v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 v.text("count", "${s.changes.count()} pending", count)

@@ -13,9 +13,10 @@ pub fn Game.manual(exe_path: str) -> Game {
 }
 
 /// Adds what the user picked: a Manual Game, or a Port or Emulator on `exe`, which wins over the one GPM
-/// would use. The only place where a game is added by hand, which also undoes its removal.
+/// would use. The only place where a game is added by hand, which also undoes its removal or dismissal.
 pub fn Config.add(mut c: Config, g: Game, exe: str) {
     c.forget_removal(g, exe)
+    c.forget_dismissal(exe)
     if !g.store.is_program() {
         c.manual_games.push(g.clone())
         return

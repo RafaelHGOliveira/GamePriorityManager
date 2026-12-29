@@ -68,6 +68,9 @@ standard account on this PC. The other parts can stay here. The default of Windo
 - [ ] Type part of a name in the search. **See:** only the names with it. Clear it: all of them again.
 - [ ] Settings: turn on "Beta sources (EA, Ubisoft)", then Rescan. **See:** games of these Stores if they
       are installed, otherwise the same list and no error. EA/Ubisoft installed here: yes / no
+- [ ] If there is "Suggested games" below the list, open it. **See:** games that Windows recognised and that are not
+      in the list, each with its path. Dismiss one: it stays away after a Rescan and a restart. Add another: it is in
+      the list with the Store "Manual" and an x. Without any left the section is gone. None here: write "none".
 - [ ] Close the window. **See:** `Get-Process gpm*` lists nothing, and there is no tray icon.
 
 ## Part 2: The exe dialog, with a real mouse
@@ -225,6 +228,8 @@ Put the mouse away. In every step, **see** at all times which control has the fo
       Enter on the x of "other-probe" removes the row.
 - [ ] **Other Overrides.** Enter opens the section; Tab goes into its rows; Down goes to the last one,
       scrolling. Enter on "Find exe..." opens the dialog; Escape leaves it. Enter on the header closes.
+- [ ] **Suggested games**, if there are any. Enter opens the section; Tab goes to "Add" and "Dismiss"; Up and Down go
+      through the rows. Enter on "Dismiss". **See:** the focus on the next one, or on "Other overrides" after the last.
 - [ ] **Discard and Apply.** Change gpm-probe's GPU, reach Discard, Enter. **See:** "0 pending". Change it
       again, reach Apply, Enter. **See:** applied, and the focus still on Apply. Put it back the same way.
 - [ ] **UAC prompt** (where it appears). Apply a CPU change and answer No with the keyboard. **See:** GPM
@@ -253,6 +258,7 @@ is fine.
 | Open dropdown: CPU, I/O, GPU, Windowed; the chosen option, and the one under the mouse | click | [ ] | [ ] |
 | Settings panel, checkboxes on and off, the path at the bottom | Settings | [ ] | [ ] |
 | Other Overrides, closed and open, "Find exe...", the "i" | part 5 | [ ] | [ ] |
+| Suggested games, closed and open, "Add", "Dismiss" | the section, if there is one | [ ] | [ ] |
 | Message at the bottom | "Find exe..." with the wrong exe, or a declined Apply | [ ] | [ ] |
 | Search that finds nothing | type `zzzz` | [ ] | [ ] |
 | Scroll bars | both lists | [ ] | [ ] |
