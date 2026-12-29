@@ -147,7 +147,7 @@ pub fn State.finish(mut s: State, done: Done) needs { std.sys.Fs } {
         .PickFailed(code) => s.fail_pick(code)
         .UpdateChecked(newer) => s.update = newer.clone()
         .Browsed => {}
-        .BrowseFailed { address, code } => s.status = "Could not open $address: error $code"
+        .BrowseFailed { address, code } => s.add_failure("Could not open $address: error $code")
     }
 }
 

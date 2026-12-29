@@ -96,6 +96,19 @@ test "a dismissed one stays away, the others stay, and pending edits are kept" {
     }
 }
 
+test "a dismissal that cannot be saved is said after a failed Apply, not in its place" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        put_recognised("rl", ROCKET)?
+        let r = start(["a"])?
+        r.refuse_apply()
+        assert r.suggestions() == [ROCKET_OFFER]
+        std.sys.Fs.remove(FILE)?
+        std.sys.Fs.make_dir_all(FILE)?
+        r.answer_offer(0, false)
+        assert r.status().starts_with("$REFUSED — Could not dismiss the game: C:\\GPM\\games.json: ") && r.suggestions() == [ROCKET_OFFER]
+    }
+}
+
 test "adding a dismissed one by hand undoes that, and removing it then is a removal" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         put_recognised("rl", ROCKET)?

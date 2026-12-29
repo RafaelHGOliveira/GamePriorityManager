@@ -34,7 +34,7 @@ fn State.answer_suggested(mut s: State, a: SuggestedAnswer) needs { std.sys.Fs }
         try {
             gpm.library.Config.update(s.config_path) { mut c => c.dismiss(a.path) }?
             s.drop_suggested(a.path)
-        } catch { std.sys.IoError { path, kind } => s.status = "Could not dismiss the game: $path: $kind" }
+        } catch { std.sys.IoError { path, kind } => s.add_failure("Could not dismiss the game: $path: $kind") }
     }
     if s.suggested_row(a.path).is_some() { return }
     // The button with the keyboard may be gone with its row.

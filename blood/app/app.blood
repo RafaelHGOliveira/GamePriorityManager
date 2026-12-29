@@ -121,6 +121,9 @@ pub struct State {
     icons: Icons = Icons {}
     pub search: str = ""
     pub status: str = ""
+    /// Failures that can come at any moment, each once, until the next Apply, Discard or scan. Shown after `status`,
+    /// which has the outcome of an Apply. Not in `note`, which every load empties.
+    failures: Vec<str> = []
     /// What came of the last "+ Add game" when nothing was added, or of the last search of a folder. Shown after
     /// `status`, which can be a failure.
     note: str = ""
@@ -199,9 +202,12 @@ pub fn State.open(exe_path: str, appdata: str, ops_prefix: str) -> State needs {
 
 /// What the status bar says. The scan message is not kept in `status`, so nothing can leave it there.
 priv fn State.status_text(s: State) -> str {
-    let text = joined([s.status.clone(), s.note.clone(), s.folder_text()])
+    let text = joined([s.status.clone(), joined(s.failures), s.note.clone(), s.folder_text()])
     if text.is_empty() && s.scans > 0 { "Scanning stores..." } else { move text }
 }
+
+/// Says a failure without taking the place of another.
+fn State.add_failure(mut s: State, why: str) { if !s.failures.contains(why) { s.failures.push(why.clone()) } }
 
 /// The entry that `column` edits in row `i`: in `State.changes.graphics` for the GPU and Windowed
 /// columns, in `State.changes.overrides` for the others.
@@ -342,8 +348,13 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Discard => {
             s.changes.discard()
             s.status = ""
+            s.failures = []
         }
-        .Apply => s.start_apply()
+        .Apply => {
+            // Now and not when it ends: one that comes meanwhile was not seen yet.
+            if !s.applying { s.failures = [] }
+            s.start_apply()
+        }
         .Rescan => if !s.loading { s.load(true) }
         .Add => s.ask_manual()
         .AnswerProposal(use_proposed) => s.answer_proposal(use_proposed, mut cmds)
