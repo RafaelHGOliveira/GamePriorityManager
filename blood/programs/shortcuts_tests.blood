@@ -1,0 +1,293 @@
+/// What GPM reads in a shortcut, and which files the shortcuts of a PC lead to. What becomes of them in the
+/// list is in `app/ports_tests.blood`.
+namespace gpm.programs.shortcuts_tests
+
+/// Seen from `blood/`, where `blood test` runs. Hex text, so that anyone can see what is in them.
+const FIXTURES: str = "fixtures/shortcuts"
+
+const DESKTOP: str = "C:\\Users\\Player\\Desktop"
+const COMMON_DESKTOP: str = "C:\\Users\\Public\\Desktop"
+const COMMON_START: str = "C:\\ProgramData\\Microsoft\\Windows\\Start Menu"
+const EXPLORER: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"
+
+/// The bytes of a fixture: hex, with `z` before a number of zeros and `#` before a comment.
+fn fixture(name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let out: Vec<u8> = []
+    for line in gpm.library.read_lossy("$FIXTURES/$name.txt")?.replace("\r", "").split("\n") {
+        if line.is_empty() || line.starts_with("#") { continue }
+        if line.starts_with("z") {
+            for _ in 0..std.num.parse_u64(line[1..line.len()])? { out.push(0) }
+            continue
+        }
+        let bytes = std.enc.hex_decode_vec(line)?
+        out.push_bytes(bytes.view_of())
+    }
+    out
+}
+
+/// A shortcut, with only the parts that have something in them.
+pub struct Link {
+    /// The whole path, in the characters of Western Windows.
+    pub target: str = ""
+    /// The same in UTF-16.
+    pub wide_target: str = ""
+    /// What comes after either.
+    pub rest: str = ""
+    /// The kind of drive the target is on. 3 is a disk of this PC, 4 one of another.
+    pub drive: u32 = 3
+    /// The shared folder it is in.
+    pub share: str = ""
+    pub relative: str = ""
+    pub start_in: str = ""
+    /// A target with environment variables.
+    pub variable: str = ""
+    /// Whether the texts after the target are in UTF-16.
+    pub is_wide: bool = true
+}
+
+fn put_ansi(mut out: Vec<u8>, text: str) { for c in text.chars() { out.push(c.to_u8()) } }
+
+fn put_wide(mut out: Vec<u8>, text: str) {
+    let units = std.utf16.utf8_to_utf16(text)
+    for u in units { out.push_u16_le(u) }
+}
+
+priv fn Link.info(l: Link) -> Vec<u8> {
+    let has_wide = !l.wide_target.is_empty()
+    let is_local = has_wide || !l.target.is_empty()
+    let body: Vec<u8> = []
+    let head: u64 = if has_wide { 36 } else { 28 }
+    // Size, kind of drive, serial number, where its name is, and the name: none.
+    body.push_u32_le(17)
+    body.push_u32_le(l.drive)
+    body.push_u32_le(0)
+    body.push_u32_le(16)
+    body.push(0)
+    let target_at = head + body.len()
+    put_ansi(mut body, l.target)
+    body.push(0)
+    let share_at = head + body.len()
+    body.push_u32_le((21 + l.share.len()).to_u32())
+    body.push_u32_le(0)
+    body.push_u32_le(20)
+    body.push_u32_le(0)
+    body.push_u32_le(0)
+    put_ansi(mut body, l.share)
+    body.push(0)
+    let rest_at = head + body.len()
+    put_ansi(mut body, l.rest)
+    body.push(0)
+    let wide_at = head + body.len()
+    put_wide(mut body, l.wide_target)
+    body.push_u16_le(0)
+    let wide_rest_at = head + body.len()
+    put_wide(mut body, l.rest)
+    body.push_u16_le(0)
+
+    let out: Vec<u8> = []
+    out.push_u32_le((head + body.len()).to_u32())
+    out.push_u32_le(head.to_u32())
+    out.push_u32_le((if is_local { 1 } else { 0 }) + (if l.share.is_empty() { 0 } else { 2 }))
+    out.push_u32_le(if is_local { head.to_u32() } else { 0 })
+    out.push_u32_le(if is_local { target_at.to_u32() } else { 0 })
+    out.push_u32_le(if l.share.is_empty() { 0 } else { share_at.to_u32() })
+    out.push_u32_le(rest_at.to_u32())
+    if has_wide {
+        out.push_u32_le(wide_at.to_u32())
+        out.push_u32_le(wide_rest_at.to_u32())
+    }
+    out.push_bytes(body.view_of())
+    out
+}
+
+pub fn Link.bytes(l: Link) -> Vec<u8> {
+    let has_info = !l.target.is_empty() || !l.wide_target.is_empty() || !l.share.is_empty()
+    let flags: u32 = 1
+    if has_info { flags += 2 }
+    if !l.relative.is_empty() { flags += 8 }
+    if !l.start_in.is_empty() { flags += 16 }
+    if l.is_wide { flags += 128 }
+    if !l.variable.is_empty() { flags += 512 }
+    let out: Vec<u8> = [0x4c, 0, 0, 0, 0x01, 0x14, 0x02, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46]
+    out.push_u32_le(flags)
+    while out.len() < 76 { out.push(0) }
+    // An ID list with nothing in it.
+    out.push_u16_le(2)
+    out.push_u16_le(0)
+    if has_info {
+        let info = l.info()
+        out.push_bytes(info.view_of())
+    }
+    for text in [l.relative.clone(), l.start_in.clone()] {
+        if text.is_empty() { continue }
+        if l.is_wide {
+            let units = std.utf16.utf8_to_utf16(text)
+            out.push_u16_le(units.len().to_u16())
+            put_wide(mut out, text)
+        } else {
+            let plain: Vec<u8> = []
+            put_ansi(mut plain, text)
+            out.push_u16_le(plain.len().to_u16())
+            out.push_bytes(plain.view_of())
+        }
+    }
+    if !l.variable.is_empty() {
+        let start = out.len()
+        out.push_u32_le(788)
+        out.push_u32_le(0xa0000001)
+        put_ansi(mut out, l.variable)
+        while out.len() < start + 268 { out.push(0) }
+        put_wide(mut out, l.variable)
+        while out.len() < start + 788 { out.push(0) }
+    }
+    out.push_u32_le(0)
+    out
+}
+
+/// Puts a shortcut in `folder`.
+pub fn put_shortcut(folder: str, name: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.Fs.write("$folder\\$name", bytes)?
+}
+
+/// Windows says that this folder is there. `list` is `User Shell Folders` or `Shell Folders`.
+pub fn set_folder(hive: gpm.win.Hive, list: str, name: str, folder: str) needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    gpm.win.Registry.set_str(gpm.win.Key.new(hive, EXPLORER), list, name, folder)?
+}
+
+/// The four folders where Windows has them when nobody moved them.
+pub fn set_folders() needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    set_folder(.CurrentUser, "User Shell Folders", "Desktop", DESKTOP)?
+    set_folder(.CurrentUser, "User Shell Folders", "Start Menu", "C:\\Users\\Player\\Start Menu")?
+    set_folder(.LocalMachine, "User Shell Folders", "Common Desktop", COMMON_DESKTOP)?
+    set_folder(.LocalMachine, "User Shell Folders", "Common Start Menu", COMMON_START)?
+}
+
+fn put(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(path[0..path.len() - gpm.library.file_name(path).len() - 1].clone())?
+    std.sys.write_text(path, "MZ")?
+}
+
+fn read(file: Vec<u8>) -> Vec<str> { gpm.programs.read_shortcut(file.view_of(), "C:\\here") }
+
+test "real shortcuts: to a script, with only a relative path, moved, and with a variable" {
+    provide { std.sys.Host } {
+        assert read(fixture("script")?) == [
+            "C:\\Users\\Player\\Documents\\Game\\darner-run\\play.cmd"
+            "C:\\here\\..\\Documents\\Game\\darner-run\\play.cmd"
+            "C:\\Users\\Player\\Documents\\Game\\darner-run\\play.cmd"
+        ]
+        assert read(fixture("relative")?) == [
+            "C:\\here\\..\\..\\..\\Program Files\\KDE Connect\\bin\\kdeconnect-app.exe"
+            "%USERPROFILE%\\kdeconnect-app.exe"
+        ]
+        assert read(fixture("moved")?) == [
+            "C:\\here\\..\\..\\..\\..\\..\\Program Files (x86)\\Battle.net\\Battle.net Launcher.exe"
+            "C:\\Program Files (x86)\\Battle.net\\Battle.net Launcher.exe"
+        ]
+        assert read(fixture("variable")?) == ["%windir%\\regedit.exe"]
+    }
+}
+
+test "a target is read in every form that Windows writes" {
+    for (link, expected) in [
+        (Link { target: "C:\\a\\b.exe" }, "C:\\a\\b.exe")
+        (Link { target: "C:\\Jogos\\Ação\\b.exe" }, "C:\\Jogos\\Ação\\b.exe")
+        // Only the one in UTF-16 has all the letters.
+        (Link { target: "C:\\?\\b.exe", wide_target: "C:\\ゲーム\\b.exe" }, "C:\\ゲーム\\b.exe")
+        // In a folder this PC shares, the path is in two parts.
+        (Link { target: "C:\\Shared", share: "\\\\PC\\Shared", rest: "a\\b.exe" }, "C:\\Shared\\a\\b.exe")
+        (Link { wide_target: "C:\\", rest: "a\\b.exe" }, "C:\\a\\b.exe")
+        (Link { relative: ".\\b.exe" }, "C:\\here\\.\\b.exe")
+        (Link { relative: "ação.exe", is_wide: false }, "C:\\here\\ação.exe")
+        (Link { relative: "..\\b.exe", start_in: "D:\\a" }, "C:\\here\\..\\b.exe|D:\\a\\b.exe")
+        // The folder it starts in says nothing without the name of the file.
+        (Link { start_in: "D:\\a" }, "")
+        (Link { variable: "%Games%\\b.exe", relative: "b.exe" }, "%Games%\\b.exe|C:\\here\\b.exe")
+        // On another PC, also through a letter of a drive.
+        (Link { share: "\\\\PC\\Games", rest: "b.exe", relative: "..\\b.exe" }, "")
+        (Link { target: "Z:\\b.exe", drive: 4, relative: "..\\b.exe" }, "")
+        // To a web address, or to something of Windows that is not a file.
+        (Link {}, "")
+    ] { assert std.text.join(read(link.bytes()), "|") == expected }
+}
+
+test "a shortcut cut anywhere never fails, and says nothing that the whole one does not" {
+    provide { std.sys.Host } {
+        let all = Link { target: "C:\\a\\b.exe", wide_target: "C:\\a\\b.exe", relative: "b.exe", start_in: "C:\\a", variable: "%A%\\b.exe" }
+        for file in [fixture("script")?, fixture("relative")?, fixture("moved")?, fixture("variable")?, all.bytes()] {
+            let whole = read(file)
+            assert !whole.is_empty()
+            for end in 0..file.len() {
+                for target in gpm.programs.read_shortcut(file[0..end], "C:\\here") { assert whole.contains(target) }
+            }
+        }
+    }
+}
+
+test "what is not a shortcut, or has numbers that lead outside it, says nothing" {
+    assert read([]).is_empty() && read(Vec.filled<u8>(76, 0)).is_empty() && read(Vec.filled<u8>(5000, 0xff)).is_empty()
+    let text: Vec<u8> = []
+    text.push_str("[InternetShortcut]\nURL=https://example.com/a/very/long/address/so/that/it/is/longer/than/the/header\n")
+    assert read(text).is_empty()
+    // The part about the target starts at 80. Each of its numbers in turn is the largest there is.
+    let places: Vec<u64> = [76, 80, 84, 88, 92, 96, 104]
+    for at in places {
+        let file = Link { target: "C:\\a\\b.exe" }.bytes()
+        for i in 0..4 { file[at + i] = 0xff }
+        assert read(file).len() <= 1
+    }
+    // A size of zero, which must not be read for ever.
+    let still = Link { target: "C:\\a\\b.exe" }.bytes()
+    for i in 80..84 { still[i] = 0 }
+    assert read(still).is_empty()
+}
+
+test "shortcuts lead to files that are there, by the first of their paths that is right" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        assert gpm.programs.shortcut_targets().is_empty()
+        set_folders()?
+        assert gpm.programs.shortcut_targets().is_empty()
+        let programs = "$COMMON_START\\Programs"
+        // One `..` more than there are folders stops at the drive, as in Windows.
+        put_shortcut("$programs\\Kits", "a.lnk", Link { relative: "..\\..\\..\\..\\..\\..\\..\\..\\Kit\\a.exe" }.bytes())?
+        put("C:\\Kit\\a.exe")?
+        put_shortcut(programs, "b.LNK", Link { target: "C:\\old\\b.exe", relative: "..\\b.exe", start_in: "D:\\b\\" }.bytes())?
+        put("D:\\b\\b.exe")?
+        put_shortcut(DESKTOP, "c.lnk", Link { target: "C:/c/./c.cmd" }.bytes())?
+        put("C:\\c\\c.cmd")?
+        put_shortcut(DESKTOP, "folder.lnk", Link { target: "C:\\c" }.bytes())?
+        put_shortcut(DESKTOP, "gone.lnk", Link { target: "C:\\gone\\g.exe" }.bytes())?
+        put_shortcut(DESKTOP, "drive.lnk", Link { target: "C:\\" }.bytes())?
+        put_shortcut(DESKTOP, "not.txt", Link { target: "C:\\Kit\\a.exe" }.bytes())?
+        let found = gpm.programs.shortcut_targets()
+        found.sort()
+        assert found == ["C:\\Kit\\a.exe", "C:\\c", "C:\\c\\c.cmd", "D:\\b\\b.exe"]
+    }
+}
+
+test "the variables of a target are the ones Windows has for the user and the PC" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        set_folders()?
+        for (path, text) in [
+            ("C:\\Users\\Player\\1.exe", "%USERPROFILE%\\1.exe"), ("E:\\Games\\2.exe", "%games%\\2.exe"), ("C:\\Windows\\3.exe", "%windir%\\3.exe")
+            ("C:\\Program Files\\4.exe", "%ProgramFiles%\\4.exe"), ("C:\\Program Files (x86)\\5.exe", "%ProgramFiles(x86)%\\5.exe")
+            // One nobody set, and a name that only looks like one.
+            ("C:\\6\\6.exe", "%Nothing%\\6\\6.exe"), ("C:\\100%\\50%\\7.exe", "C:\\100%\\50%\\7.exe")
+        ] {
+            put(path)?
+            put_shortcut(DESKTOP, "${gpm.library.file_name(path)}.lnk", Link { variable: text.clone() }.bytes())?
+        }
+        gpm.win.Registry.set_str(gpm.win.Key.new(.CurrentUser, "Volatile Environment"), "", "USERPROFILE", "C:\\Users\\Player")?
+        gpm.win.Registry.set_str(gpm.win.Key.new(.CurrentUser, "Environment"), "", "Games", "E:\\Games")?
+        gpm.win.Registry.set_str(gpm.win.Key.new(.LocalMachine, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"), "", "windir", "C:\\Windows")?
+        let windows = gpm.win.Key.new(.LocalMachine, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion")
+        gpm.win.Registry.set_str(windows, "", "ProgramFilesDir", "C:\\Program Files")?
+        gpm.win.Registry.set_str(windows, "", "ProgramFilesDir (x86)", "C:\\Program Files (x86)")?
+        let found = gpm.programs.shortcut_targets()
+        found.sort()
+        assert found == [
+            "C:\\100%\\50%\\7.exe", "C:\\Program Files (x86)\\5.exe", "C:\\Program Files\\4.exe", "C:\\Users\\Player\\1.exe", "C:\\Windows\\3.exe", "E:\\Games\\2.exe"
+        ]
+    }
+}

@@ -1,0 +1,128 @@
+/// The shortcut files of Windows, `.lnk`, read by their documented format, [MS-SHLLINK]:
+/// https://learn.microsoft.com/openspecs/windows_protocols/ms-shllink
+namespace gpm.programs
+
+priv const LINK_HEADER: u64 = 76
+/// The first part of the id that every shortcut has.
+priv const LINK_ID: u64 = 0x0002_1401
+/// In the volume a target was on: a drive of another PC.
+priv const REMOTE_DRIVE: u64 = 4
+/// The block at the end that has a target with environment variables: its signature, its size, and where
+/// its two texts start, the second one in UTF-16.
+priv const VARIABLES: u64 = 0xa000_0001
+priv const VARIABLES_SIZE: u64 = 788
+priv const VARIABLES_ANSI: u64 = 8
+priv const VARIABLES_WIDE: u64 = 268
+
+/// Where the shortcut can lead, the surest first, as it is written there: with environment variables, and
+/// with `..`. `folder` is the one the shortcut is in. Empty for one without a path, as to a web address,
+/// and for a target on another PC. Never fails: a file that is cut gives what comes before the cut.
+///
+/// Its ID list is not read: the format says that only Windows knows what is in it.
+pub fn read_shortcut(file: [u8], folder: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if file.len() < LINK_HEADER || number(file, 0, 4) != LINK_HEADER || number(file, 4, 4) != LINK_ID { return out }
+    let flags = number(file, 20, 4)
+    let at = LINK_HEADER
+    if flags & 1 != 0 { at += 2 + number(file, at, 2) }
+    if flags & 2 != 0 {
+        let size = number(file, at, 4)
+        // A size of zero would read this part again as the next one.
+        if size < 28 || at + size > file.len() { return out }
+        let info = file[at..at + size]
+        if is_remote(info) { return out }
+        let target = local_target(info)
+        if !target.is_empty() { out.push(move target) }
+        at += size
+    }
+    let wide = flags & 128 != 0
+    let _ = counted_text(file, mut at, flags & 4 != 0, wide)
+    let relative = counted_text(file, mut at, flags & 8 != 0, wide)
+    let start_in = counted_text(file, mut at, flags & 16 != 0, wide)
+    let _ = counted_text(file, mut at, flags & 32 != 0, wide)
+    let _ = counted_text(file, mut at, flags & 64 != 0, wide)
+    let target = target_with_variables(file, at)
+    if !target.is_empty() { out.push(move target) }
+    if !relative.is_empty() {
+        out.push(gpm.library.join_path(folder, relative))
+        // For a shortcut that is not where it was first written.
+        if !start_in.is_empty() { out.push(gpm.library.join_path(start_in, gpm.library.file_name(relative))) }
+    }
+    out
+}
+
+/// Whether the part about the target says that it is on another PC. One in a shared folder of this PC has
+/// a path of the network as well as its own.
+priv fn is_remote(info: [u8]) -> bool {
+    let kind = number(info, 8, 4)
+    if kind & 1 == 0 { return kind & 2 != 0 }
+    number(info, number(info, 12, 4) + 4, 4) == REMOTE_DRIVE
+}
+
+/// The whole path of the target. The UTF-16 one is there only when the other could not say it.
+priv fn local_target(info: [u8]) -> str {
+    if number(info, 8, 4) & 1 == 0 { return "" }
+    let has_wide = number(info, 4, 4) >= 36
+    let base = if has_wide { wide_text(info, number(info, 28, 4), info.len()) } else { "" }
+    if base.is_empty() { base = ansi_text(info, number(info, 16, 4), info.len()) }
+    let rest = if has_wide { wide_text(info, number(info, 32, 4), info.len()) } else { "" }
+    if rest.is_empty() { rest = ansi_text(info, number(info, 24, 4), info.len()) }
+    if base.is_empty() || rest.is_empty() { base } else { gpm.library.join_path(base, rest) }
+}
+
+/// Looks for it in the blocks from `at` on; empty when there is none.
+priv fn target_with_variables(file: [u8], at: u64) -> str {
+    let here = at
+    while true {
+        let size = number(file, here, 4)
+        // The last one has no signature.
+        if size < 8 || here + size > file.len() { return "" }
+        if number(file, here + 4, 4) == VARIABLES && size >= VARIABLES_SIZE {
+            let target = wide_text(file, here + VARIABLES_WIDE, here + VARIABLES_SIZE)
+            return if target.is_empty() { ansi_text(file, here + VARIABLES_ANSI, here + VARIABLES_WIDE) } else { target }
+        }
+        here += size
+    }
+    ""
+}
+
+/// The text at `at`, after its number of characters, which goes past both. Empty when the shortcut does
+/// not have it, or is cut: then so is everything after it.
+priv fn counted_text(file: [u8], mut at: u64, is_there: bool, wide: bool) -> str {
+    if !is_there { return "" }
+    let start = at + 2
+    let end = start + number(file, at, 2) * if wide { 2 } else { 1 }
+    if end > file.len() {
+        at = file.len()
+        return ""
+    }
+    at = end
+    if wide { wide_text(file, start, end) } else { ansi_text(file, start, end) }
+}
+
+/// Up to a NUL, or to `end`. In the language of the PC that made it, which the file does not name: read as
+/// Western. Where that is wrong the file is not found, and the relative path, in UTF-16, still leads to it.
+priv fn ansi_text(bytes: [u8], start: u64, end: u64) -> str {
+    let stop = start
+    while stop < end && bytes[stop] != 0 { stop += 1 }
+    if start >= stop { "" } else { std.text.from_windows_1252(bytes[start..stop]) }
+}
+
+/// Up to a NUL, or to `end`.
+priv fn wide_text(bytes: [u8], start: u64, end: u64) -> str {
+    let units: Vec<u16> = []
+    let at = start
+    while at + 2 <= end && number(bytes, at, 2) != 0 {
+        units.push(number(bytes, at, 2).to_u16())
+        at += 2
+    }
+    std.utf16.utf16_to_utf8_lossy(units.view_of())
+}
+
+/// The number in these `size` bytes, the lowest first; 0 when they are not all there.
+priv fn number(bytes: [u8], at: u64, size: u64) -> u64 {
+    if at + size > bytes.len() { return 0 }
+    let n: u64 = 0
+    for i in 0..size { n = n | (bytes[at + i].to_u64() << (i * 8)) }
+    n
+}
