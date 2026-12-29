@@ -64,21 +64,24 @@ test "the larp.exe that Vodka Continued keeps in its cache is not LarpMoreBetter
     }
 }
 
-test "every Known Program with a single exe is found by it" {
+/// An entry can be hidden by one before it, or have a path that is not relative to the folder of the program.
+test "every Known Program is found by the exe that runs the game and by its launchers" {
     provide { std.sys.MemFs } {
-        for (kind, name, exe) in [
-            ("Port", "Ocarina of Time (Ship of Harkinian)", "soh.exe"), ("Port", "Majora's Mask (2 Ship 2 Harkinian)", "2ship.exe")
-            ("Port", "Majora's Mask (Zelda 64: Recompiled)", "Zelda64Recompiled.exe"), ("Port", "Mario Kart 64 (SpaghettiKart)", "Spaghettify.exe")
-            ("Port", "Twilight Princess (Dusklight)", "dusklight.exe"), ("Port", "Sonic Unleashed (Unleashed Recompiled)", "UnleashedRecomp.exe")
-            ("Port", "GTA VI (Darner)", "darner.exe")
-            ("Emulator", "shadPS4", "shadPS4.exe"), ("Emulator", "RPCS3", "rpcs3.exe"), ("Emulator", "PCSX2", "pcsx2-qt.exe")
-            ("Emulator", "DuckStation", "duckstation-qt-x64-ReleaseLTCG.exe"), ("Emulator", "PPSSPP", "PPSSPPWindows64.exe"), ("Emulator", "Cemu", "Cemu.exe")
-            ("Emulator", "Ryujinx", "Ryujinx.exe"), ("Emulator", "xemu", "xemu.exe"), ("Emulator", "Xenia", "xenia.exe"), ("Emulator", "RetroArch", "retroarch.exe")
-        ] {
-            let folder = "D:\\${name.replace(":", "")}"
-            put("$folder\\$exe")?
-            let .Some(g) = gpm.programs.identify(gpm.programs.known_programs(), "$folder\\$exe") else { assert false; return }
-            assert g.name == name && g.store.name() == kind && g.install_dir == .Some(folder.clone()) && g.exe_path == .Some("$folder\\$exe")
+        let known = gpm.programs.known_programs()
+        for i in 0..known.len() {
+            let k = known[i]
+            // One for each entry: two can be layouts of the same program.
+            let folder = "D:\\$i"
+            put("$folder\\${k.exe}")?
+            for file in k.beside { put("$folder\\$file")? }
+            let program: Option<gpm.library.Game> = .Some(gpm.library.Game {
+                name: k.name.clone(), store: k.kind, install_dir: .Some(folder.clone()), exe_path: .Some("$folder\\${k.exe}")
+            })
+            assert k.kind.is_program() && gpm.programs.identify(known, "$folder\\${k.exe}") == program
+            for launcher in k.launchers {
+                put("$folder\\$launcher")?
+                assert gpm.programs.identify(known, "$folder\\$launcher") == program
+            }
         }
     }
 }

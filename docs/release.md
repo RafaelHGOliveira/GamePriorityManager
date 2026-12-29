@@ -21,8 +21,9 @@ Emulators GPM recognises by their exe.
    `[[bin]]`, the packaging script) or from the archive listing of a release zip under 50 MB, listed with
    `python -I -m zipfile -l`, never extracted or run. Confirm the one that runs the game, not the launcher.
    Check the Port Manifest's `start.program` and `start.opens`.
-3. Record the source (file and line, or release tag) and the date. Leave out what you cannot confirm, and
-   say in the release text which ones are missing. Do not guess an exe name.
+3. Record the source (file and line, or release tag) and the date in `docs/known-programs.md`, which has a row
+   for each entry of the list. Leave out what you cannot confirm, and say in the release text which ones are
+   missing. Do not guess an exe name.
 
 ## 1. Rehearse
 

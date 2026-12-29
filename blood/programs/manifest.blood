@@ -84,16 +84,10 @@ pub fn port_folder(path: str) -> Option<str> needs { std.sys.Fs } {
     if !gpm.library.is_file(file) { return .None }
     let here = file
     for _ in 0..2 {
-        here = folder_of(here)
+        here = gpm.library.folder_of(here)
         if manifest_in(here).is_some() { return .Some(move here) }
     }
     .None
-}
-
-/// Without its last separator, unless it is a drive; empty when there is none.
-priv fn folder_of(path: str) -> str {
-    let name = gpm.library.file_name(path)
-    gpm.library.without_last_separator(path[0..path.len() - name.len()].clone())
 }
 
 /// The Port that the manifest in `folder` tells of. Its exe is sure only when Windows recognised it as a
@@ -117,14 +111,13 @@ priv fn port_in(recognised: Vec<str>, folder: str) -> Option<gpm.library.Game> n
 priv fn recognised_in(recognised: Vec<str>, folder: str, starts: Vec<str>) -> Vec<gpm.library.ExeFile> needs { std.sys.Fs } {
     let out: Vec<gpm.library.ExeFile> = []
     let seen: Vec<str> = []
-    let above = gpm.library.path_key(gpm.library.join_path(folder, ""))
     for path in recognised {
-        let key = gpm.library.path_key(path)
-        if !key.starts_with(above) || seen.contains(key) || starts.contains(key[above.len()..key.len()].clone()) { continue }
+        let .Some(relative) = gpm.library.path_below(path, folder) else { continue }
+        if seen.contains(relative) || starts.contains(relative) { continue }
         let exe = path.replace("/", "\\")
         if !gpm.library.is_file(exe) { continue }
         out.push(gpm.library.ExeFile { size: gpm.library.size_of(exe), path: move exe })
-        seen.push(move key)
+        seen.push(move relative)
     }
     out
 }

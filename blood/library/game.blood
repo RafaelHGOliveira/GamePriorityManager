@@ -93,6 +93,23 @@ pub fn has_exe(games: Vec<Game>, exe_path: Option<str>) -> bool {
 /// Whether both are there and lead to the same place, however they are written.
 pub fn same_path(a: Option<str>, b: Option<str>) -> bool { a is .Some(x) && b is .Some(y) && path_key(x) == path_key(y) }
 
+/// What follows `folder` in `path`, as `path_key` writes it; `.None` when `path` is not below it. The folder
+/// itself counts only with its last separator, which `join_path(path, "")` gives it.
+pub fn path_below(path: str, folder: str) -> Option<str> {
+    let key = path_key(path)
+    let above = path_key(join_path(folder, ""))
+    if key.starts_with(above) { .Some(key[above.len()..key.len()].clone()) } else { .None }
+}
+
+/// The folder of the file at `path`, without its last separator unless it is a drive; empty when there is none.
+pub fn folder_of(path: str) -> str { without_last_separator(path[0..path.len() - file_name(path).len()].clone()) }
+
+/// Whether the file at `path` is in the install folder of this game or next to its exe. Not in the folders below.
+fn Game.has_beside(g: Game, path: str) -> bool {
+    let folder: Option<str> = .Some(folder_of(path))
+    same_path(g.install_dir, folder) || g.exe_path is .Some(exe) && same_path(.Some(folder_of(exe)), folder)
+}
+
 /// Whether the exe of this game is the one at `path`.
 pub fn Game.is_on(g: Game, path: str) -> bool { g.exe_path is .Some(exe) && path_key(exe) == path_key(path) }
 

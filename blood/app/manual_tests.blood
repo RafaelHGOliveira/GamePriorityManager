@@ -81,6 +81,18 @@ test "a game that cannot be saved is explained and leaves the list" {
     }
 }
 
+test "a game that cannot be saved is said after a failed Apply, not in its place" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.refuse_apply()
+        std.sys.Fs.remove(FILE)?
+        std.sys.Fs.make_dir_all(FILE)?
+        r.click(add_button())
+        r.answer(.Some("C:\\b.exe"))
+        assert r.status().starts_with("$REFUSED — Could not add the game: C:\\GPM\\games.json: ") && r.count() == "1 pending"
+    }
+}
+
 test "removing takes out every Manual Game with that exe path and no other" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
         install_steam()?

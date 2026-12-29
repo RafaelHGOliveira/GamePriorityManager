@@ -117,7 +117,7 @@ priv fn State.is_listed(mut s: State, exe: str) -> bool needs { std.sys.Fs } fai
     true
 }
 
-fn State.fail_add(mut s: State, path: str, kind: std.sys.IoKind) { s.status = "Could not add the game: $path: $kind" }
+fn State.fail_add(mut s: State, path: str, kind: std.sys.IoKind) { s.add_failure("Could not add the game: $path: $kind") }
 
 fn State.fail_pick(mut s: State, code: u32) {
     s.picking = false

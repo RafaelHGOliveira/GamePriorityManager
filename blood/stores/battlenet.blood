@@ -1,4 +1,4 @@
-/// The installed Battle.net games, from the launcher's own database and from the Windows list of
+/// The installed Battle.net games, from the client's own database and from the Windows list of
 /// installed programs. Neither has all of them: World of Warcraft can be in the database alone.
 namespace gpm.stores
 
@@ -76,10 +76,9 @@ priv fn blizzard_id(uninstall: str) -> Option<str> {
 
 /// Whether the program is one of these products. `folder` can be the one above that of the edition.
 priv fn has_product(games: Vec<gpm.library.Game>, id: str, folder: str) -> bool {
-    let below = gpm.library.path_key(gpm.library.join_path(folder, ""))
     for g in games {
         if g.store_id is .Some(known) && known == id { return true }
-        if g.install_dir is .Some(d) && gpm.library.path_key(gpm.library.join_path(d, "")).starts_with(below) { return true }
+        if g.install_dir is .Some(d) && gpm.library.path_below(gpm.library.join_path(d, ""), folder).is_some() { return true }
     }
     false
 }

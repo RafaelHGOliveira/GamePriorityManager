@@ -46,12 +46,7 @@ fn Config.is_removed(c: Config, g: Game) -> bool {
 /// or in its install folder counts too, such as its launcher. Not in the folders below: a program can
 /// be in a folder that has all of the user's games.
 pub fn Config.was_removed(c: Config, path: str) -> bool {
-    let folder = Game.manual(path).install_dir
-    for r in c.removed_games {
-        if r.is_on(path) { return true }
-        if !r.store.is_program() { continue }
-        if same_path(r.install_dir, folder) || r.exe_path is .Some(exe) && same_path(Game.manual(exe).install_dir, folder) { return true }
-    }
+    for r in c.removed_games { if r.is_on(path) || r.store.is_program() && r.has_beside(path) { return true } }
     false
 }
 

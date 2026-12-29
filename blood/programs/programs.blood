@@ -22,7 +22,7 @@ pub fn scan() -> Vec<gpm.library.Game> needs { std.sys.Fs, gpm.win.Registry } {
             continue
         }
         // It can be a script, or the folder itself: what counts is what is there.
-        folders.push(if gpm.library.is_file(target) { folder_of(target) } else { target.clone() })
+        folders.push(if gpm.library.is_file(target) { gpm.library.folder_of(target) } else { target.clone() })
         if port_folder(target) is .Some(folder) { folders.push(folder.clone()) }
     }
     let seen: Vec<str> = []
@@ -36,7 +36,7 @@ pub fn scan() -> Vec<gpm.library.Game> needs { std.sys.Fs, gpm.win.Registry } {
     games
 }
 
-/// The Port in `folder` itself, without a Trace to it: a Known Program, or else what a Port Manifest
+/// The Port or Emulator in `folder` itself, without a Trace to it: a Known Program, or else what a Port Manifest
 /// there says. `recognised` has the exes that Windows recognised as games, from anywhere. Slow: never
 /// call it on the UI loop.
 pub fn in_folder(known: Vec<KnownProgram>, recognised: Vec<str>, folder: str) -> Option<gpm.library.Game> needs { std.sys.Fs } {

@@ -1,4 +1,5 @@
-/// Manual Games: the ones the user adds by picking an exe.
+/// What the user adds by hand: Manual Games, among them the Suggested Games that were accepted, and the Ports and
+/// Emulators that GPM recognised from an exe or found in a folder.
 namespace gpm.library
 
 /// Named after the file, with its folder as the install folder.
@@ -6,10 +7,7 @@ pub fn Game.manual(exe_path: str) -> Game {
     let file = file_name(exe_path)
     let dot = file.len()
     for i in 0..file.len() { if file.byte(i) == '.' { dot = i } }
-    let folder = exe_path[0..exe_path.len() - file.len()].clone()
-    // Only a drive keeps its separator: `C:` alone is not its root.
-    if folder.len() > 3 { folder = folder[0..folder.len() - 1].clone() }
-    Game { name: file[0..dot].clone(), store: .Manual, install_dir: .Some(move folder), exe_path: .Some(exe_path.clone()) }
+    Game { name: file[0..dot].clone(), store: .Manual, install_dir: .Some(folder_of(exe_path)), exe_path: .Some(exe_path.clone()) }
 }
 
 /// Adds what the user picked: a Manual Game, or a Port or Emulator on `exe`, which wins over the one GPM
