@@ -10,7 +10,8 @@ priv struct MemEntry { key: str, name: str, value: MemValue }
 pub service MemoryRegistry {
     /// `HKCU\path\sub|name = value`, one per value, in the order they were first written.
     fn dump() -> Vec<str>
-    /// From now on Windows refuses to write or delete `value` under this exe; "" allows everything.
+    /// From now on Windows refuses to write or delete `value` under this exe, or anywhere when that
+    /// is ""; both "" allow everything.
     fn deny(exe: str, value: str)
     /// From now on Windows refuses to read the key of this exe.
     fn lock(exe: str)
@@ -19,7 +20,7 @@ pub service MemoryRegistry {
 priv struct Denial { exe: str = "", value: str = "", locked: str = "" }
 
 priv fn mem_check(denied: Shared<Mutex<Denial>>, sub: str, name: str) fails { RegError } {
-    let hit = denied.with_mutex { mut d => !d.exe.is_empty() && std.text.lower(sub).starts_with("${d.exe}\\") && d.value == name }
+    let hit = denied.with_mutex { mut d => !d.value.is_empty() && d.value == name && (d.exe.is_empty() || std.text.lower(sub).starts_with("${d.exe}\\")) }
     if hit { fail RegError { code: 5 } }
 }
 
@@ -97,7 +98,8 @@ pub layer Registry.Memory: Registry, MemoryRegistry {
         let key = mem_key(k, sub)
         state.with_mutex { mut st => mem_set(mut st, key, name, .Dword(value)) }
     }
-    fn set_str(k: Key, sub: str, name: str, value: str) {
+    fn set_str(k: Key, sub: str, name: str, value: str) fails { RegError } {
+        mem_check(denied, sub, name)?
         let key = mem_key(k, sub)
         state.with_mutex { mut st => mem_set(mut st, key, name, .Text(value.clone())) }
     }

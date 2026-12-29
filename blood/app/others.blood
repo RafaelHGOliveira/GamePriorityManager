@@ -87,6 +87,8 @@ priv fn draw_other(s: State, i: u64, p: Palette, mut v: ui.View<Msg>) {
                 v.spacer("io_gap", .Fixed(IO_GAP), .Hug)
                 v.col("io", ui.Box { w: .Fixed(IO_W), h: .Fixed(BUTTON_H) }) { mut v => draw_choice(s, i, .OtherIo, mut v) }
             }
+            // The place of the Graphics Preference columns.
+            v.spacer("no_graphics", .Fixed(GRAPHICS_GAP + GPU_W + (if s.settings.windowed_column { GRAPHICS_GAP + WINDOWED_W } else { 0.0 })), .Hug)
             v.col("dot", ui.Box { w: .Fixed(DOT_W) }) { mut v =>
                 if edit.is_pending() { v.text_box("text", "●", .Fill, .Hug, dot) }
             }

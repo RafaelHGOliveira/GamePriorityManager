@@ -361,9 +361,13 @@ test "the dropdown and Discard work by keyboard alone" {
         assert r.cpu(0) == .Some("Above Normal") && r.scene.focused() == gpm.app.cpu_button(0)
 
         r.press(.Tab)
+        assert r.scene.focused() == gpm.app.choice_button(0, .Gpu)
+        r.press(.Tab)
         assert r.scene.focused() == gpm.app.remove_button(1)
         r.press(.Tab)
         assert r.scene.focused() == gpm.app.cpu_button(1)
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.choice_button(1, .Gpu)
         r.press(.Tab)
         assert r.scene.focused() == gpm.app.others_toggle()
         r.press(.Tab)

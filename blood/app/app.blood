@@ -64,6 +64,8 @@ pub struct Row {
     pub linked: bool
     /// Its exe in `State.icons`; `.None` without an exe.
     pub icon: Option<u64> = .None
+    /// Its entry in `State.changes.graphics`, shared only with rows of the same path.
+    pub graphics: Option<u64> = .None
 }
 
 /// A row to scroll into view, and the list it is in.
@@ -92,6 +94,8 @@ pub struct State {
     reveal: Option<Reveal> = .None
     /// An Apply is running: the button does nothing until it ends.
     pub applying: bool = false
+    /// The last Apply wrote a Graphics Preference, which stands even if its Priority Overrides did not.
+    graphics_written: bool = false
     /// Ops files are named after this, unique to the process, and how many there were.
     ops_prefix: str
     applies: u64 = 0
@@ -141,7 +145,7 @@ fn State.matches(s: State, i: u64) -> bool {
 /// The entry in `State.changes.overrides` that `column` edits in row `i`.
 priv fn State.edit_at(s: State, i: u64, column: Column) -> Option<u64> {
     match column {
-        .Cpu | .Io => s.rows[i].edit
+        .Cpu | .Io | .Gpu | .Windowed => s.rows[i].edit
         .OtherCpu | .OtherIo => .Some(s.others[i].edit)
     }
 }
@@ -155,6 +159,8 @@ priv fn State.chosen(s: State, i: u64, column: Column) -> Option<u64> {
             .None
         }
         .Io | .OtherIo => io_chosen(s.changes.overrides[e])
+        .Gpu => s.gpu_chosen(i)
+        .Windowed => s.windowed_chosen(i)
     }
 }
 
@@ -164,6 +170,8 @@ priv fn State.chosen_label(s: State, i: u64, column: Column) -> str {
     match column {
         .Cpu | .OtherCpu => CPU_LABELS[k].clone()
         .Io | .OtherIo => IO_LABELS[k].clone()
+        .Gpu => GPU_LABELS[k].clone()
+        .Windowed => WINDOWED_LABELS[k].clone()
     }
 }
 
@@ -176,6 +184,8 @@ pub fn choice_button(i: u64, column: Column) -> ui.Id {
     let cell = match column {
         .Cpu => row_id(i).child("line").child("cpu")
         .Io => row_id(i).child("line").child("io")
+        .Gpu => row_id(i).child("line").child("gpu")
+        .Windowed => row_id(i).child("line").child("windowed")
         .OtherCpu => other_id(i).child("line").child("cpu")
         .OtherIo => other_id(i).child("line").child("io")
     }
@@ -199,6 +209,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let last = match m.column {
                 .Cpu | .OtherCpu => CPU_LABELS.len() - 1
                 .Io | .OtherIo => IO_LABELS.len() - 1
+                .Gpu => GPU_LABELS.len() - 1
+                .Windowed => WINDOWED_LABELS.len() - 1
             }
             let at = if down { std.num.min(m.at + 1, last) } else if m.at > 0 { m.at - 1 } else { 0 }
             s.menu = .Some(Menu { at, ..m })
@@ -210,12 +222,14 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 match m.column {
                     .Cpu | .OtherCpu => s.changes.overrides[e].cpu = CPU_CHOICES[option]
                     .Io | .OtherIo => s.changes.overrides[e].io = IO_CHOICES[option]
+                    .Gpu => s.pick_gpu(m.row, option)
+                    .Windowed => s.pick_windowed(m.row, option)
                 }
             }
             s.close_menu(mut cmds)
         }
         .StepRow { row, column, down } => match column {
-            .Cpu | .Io => s.step_row(row, column, down, mut cmds)
+            .Cpu | .Io | .Gpu | .Windowed => s.step_row(row, column, down, mut cmds)
             .OtherCpu | .OtherIo => s.step_other(row, column, down, mut cmds)
         }
         .FocusRow { row, column } => cmds.focus(choice_button(row, column))
@@ -335,7 +349,7 @@ const ROW_H: f32 = 40.0
 const ROW_GAP: f32 = 2.0
 priv const ICON_W: f32 = 28.0
 priv const ICON_SIDE: f32 = 20.0
-priv const BUTTON_H: f32 = 34.0
+const BUTTON_H: f32 = 34.0
 priv const APPLY_W: f32 = 80.0
 priv const ADD_W: f32 = 104.0
 
@@ -378,6 +392,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         v.spacer("io_gap", .Fixed(IO_GAP), .Hug)
                         v.text_box("io", "I/O", .Fixed(IO_W), .Hug, head)
                     }
+                    draw_graphics_head(s, head, mut v)
                     v.spacer("dot", .Fixed(DOT_W), .Hug)
                 }
                 v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule })
@@ -402,6 +417,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             match m.column {
                 .Cpu | .OtherCpu => draw_menu(m, CPU_LABELS, chosen, p, mut v)
                 .Io | .OtherIo => draw_menu(m, IO_LABELS, chosen, p, mut v)
+                .Gpu => draw_menu(m, GPU_LABELS, chosen, p, mut v)
+                .Windowed => draw_menu(m, WINDOWED_LABELS, chosen, p, mut v)
             }
         }
         if s.settings_open { draw_settings(s, p, mut v) }
@@ -451,6 +468,7 @@ priv fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
                 if row.edit is .Some(_) { draw_choice(s, i, .Cpu, mut v) }
             }
             if s.settings.io_column { draw_io(s, i, mut v) }
+            draw_graphics(s, i, mut v)
             v.col("dot", ui.Box { w: .Fixed(DOT_W) }) { mut v =>
                 if s.is_pending(i) { v.text_box("text", "●", .Fill, .Hug, dot) }
             }
@@ -482,12 +500,14 @@ fn draw_choice(s: State, i: u64, column: Column, mut v: ui.View<Msg>) {
 }
 
 priv fn State.is_pending(s: State, i: u64) -> bool {
+    if s.is_graphics_pending(i) { return true }
     if s.rows[i].edit is .Some(e) { s.changes.overrides[e].is_pending() } else { false }
 }
 
 /// Why the last Apply could not write this row.
 priv fn State.error(s: State, i: u64) -> Option<str> {
-    if s.rows[i].edit is .Some(e) { s.changes.overrides[e].error.clone() } else { .None }
+    if s.rows[i].edit is .Some(e) && s.changes.overrides[e].error.is_some() { return s.changes.overrides[e].error.clone() }
+    s.graphics_error(i)
 }
 
 priv fn State.marks(s: State, i: u64) -> Vec<Mark> {
