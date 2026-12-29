@@ -16,8 +16,8 @@ pub enum Job {
     Locate { exe: str, path: str }
     /// Looks for the Port or Emulator that the exe the user picked belongs to. `found` has the ones in `games.json`.
     Recognise { path: str, found: Vec<gpm.library.Game> }
-    /// The next step of the search of a folder, from where `at` is.
-    SearchFolder { number: u64, at: gpm.programs.FolderSearch }
+    /// The next step of the search of a folder, from where `at` is. `listed` has the Ports and Emulators in the list.
+    SearchFolder { number: u64, at: gpm.programs.FolderSearch, listed: Vec<gpm.library.Game> }
 }
 
 pub enum Done {
@@ -30,7 +30,7 @@ pub enum Done {
     LocateFailed { path: str, code: i32 }
     /// `.None` when GPM does not know the exe at `path`.
     Recognised { path: str, game: Option<gpm.library.Game> }
-    SearchedFolder { number: u64, at: gpm.programs.FolderSearch }
+    SearchedFolder { number: u64, result: Searched }
     /// The answer to the file dialog; `.None` when it was cancelled.
     Picked(Option<str>)
     PickFailed(u32)
@@ -111,7 +111,7 @@ pub fn Job.run(j: Job) -> Done needs { std.sys.Fs, gpm.win.Registry, gpm.win.Ele
             .Found { load, scanned: scan, found: gpm.library.resolve(known, scanned) }
         }
         .Recognise { path, found } => .Recognised { path: path.clone(), game: gpm.programs.recognise(path, found) }
-        .SearchFolder { number, at } => search_step(number, at)
+        .SearchFolder { number, at, listed } => .SearchedFolder { number, result: search_step(at, listed) }
         .Locate { exe, path } => try {
             .Located { exe: exe.clone(), path: path.clone(), now: gpm.graphics.read(gpm.graphics.key(), path)? }
         } catch { gpm.win.RegError { code } => .LocateFailed { path: path.clone(), code } }
@@ -138,7 +138,7 @@ pub fn State.finish(mut s: State, done: Done) needs { std.sys.Fs } {
         .Located { exe, path, now } => s.finish_locate(exe, path, now)
         .LocateFailed { path, code } => s.fail_locate(path, code)
         .Recognised { path, game } => s.finish_recognise(path, game)
-        .SearchedFolder { number, at } => s.finish_folder_step(number, at)
+        .SearchedFolder { number, result } => s.finish_folder_step(number, result)
         .Picked(picked) => s.finish_pick(picked)
         .PickFailed(code) => s.fail_pick(code)
     }

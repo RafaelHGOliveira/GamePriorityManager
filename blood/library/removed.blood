@@ -67,9 +67,9 @@ priv fn Config.remember_removal(mut c: Config, g: Game) {
     if !c.removed_games.contains(removed) { c.removed_games.push(move removed) }
 }
 
-/// Whether `g` is the game that was removed as `r`. The folder alone does not tell, because several
-/// Emulators can share one, and the exe alone does not either, because an update can move it.
-priv fn Game.is_same_game(r: Game, g: Game) -> bool {
+/// Whether `g` is the game that was removed, or found before, as `r`. The folder alone does not tell, because
+/// several Emulators can share one, and the exe alone does not either, because an update can move it.
+fn Game.is_same_game(r: Game, g: Game) -> bool {
     if same_path(r.exe_path, g.exe_path) { return true }
     if !g.store.is_program() { return false }
     // As in the list: a guess in the folder of a Manual Game is most likely the same game.

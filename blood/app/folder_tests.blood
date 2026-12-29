@@ -286,6 +286,70 @@ test "a search that ends during a scan waits for it" {
     }
 }
 
+test "searches that end during a scan are all used when it ends" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        put_file("D:\\x\\rpcs3.exe")?
+        put_larp("E:\\y")?
+        for folder in ["D:\\two\\1", "D:\\two\\2", "E:\\3"] { put_file("$folder\\xemu.exe")? }
+        let r = open_empty()?
+        r.click(rescan_button())
+        let scan = r.job()
+        for folder in ["D:\\x", "D:\\gone", "E:\\y", "D:\\two", "E:\\3"] {
+            r.start_search(folder)
+            let step = r.job()
+            r.end(step)
+        }
+        assert r.state.take_job() is .None && r.rows().is_empty()
+        r.end(scan)
+        r.finish_load()
+        assert r.rows() == [LARP_ROW, RPCS3_ROW]
+        assert r.status() == "Added RPCS3, $LARP_NAME — Could not read the folder D:\\gone"
+        // The third one joins the question about the two that the search before found.
+        assert r.copies() == ["D:\\two\\1", "D:\\two\\2", "E:\\3"]
+        r.pick_copy(2)
+        assert r.copies().is_empty() && r.rows() == [LARP_ROW, RPCS3_ROW, "xemu/Emulator/xemu.exe"]
+        assert r.state.rows[2].game.exe_path == .Some("E:\\3\\xemu.exe")
+    }
+}
+
+test "copies found by different searches are asked about, also while an edit is pending" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        for folder in ["D:\\1", "D:\\2"] { put_file("$folder\\rpcs3.exe")? }
+        let r = start(["a"])?
+        r.choose(0, 5)
+        // The same folder twice is one copy.
+        for folder in ["D:\\1", "D:\\1", "D:\\2"] {
+            assert r.copies().is_empty()
+            r.start_search(folder)
+            r.finish_jobs()
+        }
+        assert r.copies() == ["D:\\1", "D:\\2"] && r.rows() == ["a/Manual/a.exe"] && r.count() == "1 pending"
+        r.pick_copy(1)
+        r.click(root().child("bar").child("discard"))
+        r.finish_jobs()
+        assert r.rows() == ["a/Manual/a.exe", RPCS3_ROW] && r.state.rows[1].game.exe_path == .Some("D:\\2\\rpcs3.exe")
+    }
+}
+
+/// The fake files answer at once, so what this says is when GPM looks: in the job, and not once it has ended.
+test "whether a listed copy is still there is looked at in the job of the search" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_larp()?
+        put_larp("D:\\backup")?
+        let r = open()
+        r.start_search("D:\\")
+        let step = r.job()
+        provide { gpm.win.ElevatedWorker.InProcess } {
+            let done = step.run()
+            std.sys.Fs.remove("$LARP\\larp.exe")?
+            r.state.finish(done)
+        }
+        r.scene.invalidate()
+        r.finish_load()
+        assert r.copies() == ["$LARP (in the list)", "D:\\backup"]
+    }
+}
+
 test "what was found waits for the pending edits, and drops none" {
     for discards in [true, false] {
         provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {

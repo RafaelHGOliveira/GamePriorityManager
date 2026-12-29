@@ -159,11 +159,11 @@ pub struct State {
     /// The search of a folder that runs, and how many there were.
     folder_search: Option<FolderSearching> = .None
     folder_searches: u64 = 0
-    /// One that ended, until no load runs.
-    searched: Option<gpm.programs.FolderSearch> = .None
-    /// What joins the list from it, once nothing is pending.
+    /// The ones that ended, until no load runs.
+    searched: Vec<Searched> = []
+    /// What joins the list from them, once nothing is pending.
     found_in_folder: Vec<gpm.library.Game> = []
-    /// Its questions to the user. The first one is on screen while `copies_open`.
+    /// Their questions to the user. The first one is on screen while `copies_open`.
     copies: Vec<Copies> = []
     copies_open: bool = false
     /// A game to remove, which `take_job` does because it touches `games.json`.

@@ -107,11 +107,14 @@ priv fn has_all(folder: str, files: Vec<str>) -> bool needs { std.sys.Fs } {
 
 /// The exes that Windows recognised as games and that are of no Port or Emulator GPM can identify, also not
 /// of a Port whose setup has not ended. From this Trace only: a shortcut or a Graphics Preference mostly
-/// leads to another kind of program. Slow: never call it on the UI loop.
+/// leads to another kind of program. None on another PC, because every load looks at each file and one that
+/// is off would hold it up. Slow: never call it on the UI loop.
 pub fn unidentified_games() -> Vec<str> needs { std.sys.Fs, gpm.win.Registry } fails { gpm.win.RegError } {
     let known = known_programs()
+    let network = network_drives()
     let out: Vec<str> = []
     for path in recognised_games()? {
+        if on_this_pc(network, path).is_none() { continue }
         if !gpm.library.is_file(path) || identify(known, path).is_some() || port_folder(path).is_some() || is_of_unfinished(known, path) { continue }
         out.push(path.clone())
     }

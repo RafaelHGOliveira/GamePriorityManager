@@ -64,8 +64,8 @@ pub fn resolve(c: Config, scanned: Option<Vec<Game>>) -> Resolved needs { std.sy
 /// The Ports and Emulators in `c` stay whether or not the scan found them again: a Trace can go before its Port.
 priv fn Resolved.add_programs(mut out: Resolved, c: Config, scanned: Option<Vec<Game>>) needs { std.sys.Fs } {
     for g in c.found_programs.clone() ?? [] {
-        // Forgotten only by a scan: until then its drive may just be disconnected.
-        if scanned.is_none() || c.on_disk(g).is_some() { out.programs.push(g.clone()) }
+        // Forgotten only by a scan that finds its drive without it: no Trace may lead to it again.
+        if scanned.is_none() || c.on_disk(g).is_some() || is_drive_away(g.exe_path ?? "") { out.programs.push(g.clone()) }
     }
     if scanned is .Some(s) { for g in s { if g.store.is_program() && !c.is_removed(g) { let _ = add_found(mut out.programs, g) } } }
     for g in out.programs {
@@ -80,19 +80,27 @@ priv fn Resolved.add_programs(mut out: Resolved, c: Config, scanned: Option<Vec<
     }
 }
 
-/// Adds a Port that was found, or updates the one it already is: that has the same exe, or the same
-/// folder when either exe is a guess. A guess never replaces an exe that is sure. Answers its position.
+/// Adds a Port that was found, or updates the one it already is: an update can move its exe and leave the
+/// old one behind. A guess never replaces an exe that is sure. Answers its position.
 priv fn add_found(mut programs: Vec<Game>, g: Game) -> u64 {
     for i in 0..programs.len() {
         let old = programs[i].clone()
-        let has_guess = old.needs_exe_confirmation || g.needs_exe_confirmation
-        if !same_path(old.exe_path, g.exe_path) && !(has_guess && same_path(old.install_dir, g.install_dir)) { continue }
-        // The user's exe choice is kept by the folder as it was first written.
-        if old.needs_exe_confirmation || !g.needs_exe_confirmation { programs[i] = Game { install_dir: old.install_dir.clone(), ..g.clone() } }
+        if !old.is_same_game(g) { continue }
+        // The user's exe choice is kept by its first `store_id`.
+        if old.needs_exe_confirmation || !g.needs_exe_confirmation {
+            programs[i] = Game { store_id: old.store_id.clone(), install_dir: old.install_dir.clone(), ..g.clone() }
+        }
         return i
     }
-    programs.push(g.clone())
+    programs.push(Game { store_id: .Some(join_path(g.install_dir ?? "", g.name)), ..g.clone() })
     programs.len() - 1
+}
+
+/// Whether the drive of this file, or the shared folder of another PC that it is in, does not answer.
+fn is_drive_away(path: str) -> bool needs { std.sys.Fs } {
+    let parts = path.replace("/", "\\").split("\\")
+    let root = if parts.len() > 3 && parts[0].is_empty() { "\\\\${parts[2]}\\${parts[3]}\\" } else { "${parts[0]}\\" }
+    try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(root))?; false } catch { std.sys.IoError { .. } => true }
 }
 
 /// The game with its exe, the user's own first, while that file exists.
