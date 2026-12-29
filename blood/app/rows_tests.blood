@@ -227,6 +227,36 @@ test "a taller window and a closed section have rows all the way down" {
     }
 }
 
+/// Lays the window out again without drawing, which is all `ui` does while a border is dragged.
+fn Running.drag_border(mut r: Running, height: f32) {
+    r.scene.input_with(mut r.state, .Resize { width: gpm.app.WIDTH, height }, gpm.app.draw) { mut st, move msg, move cmds =>
+        gpm.app.on(mut st, move msg, mut cmds)
+        move cmds
+    }
+    // With a view that depends on the height, `ui` does not even do that.
+    assert !r.scene.slab.v.reads_viewport
+    let kind = r.scene.step_with(r.state, mut r.window, ui.OutlineText { advance: 6.0 }, gpm.app.draw)
+    assert !(kind is ui.engine.FrameKind.Rebuild { .. })
+}
+
+test "a border dragged down shows rows before the drag ends" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(many())?
+        r.wheel(210.0)
+        let before = r.check_view(all_of(r))
+        assert r.rows().len() < 30
+        // The mouse leaves the window to reach its border: Windows then says it is at -1, -1.
+        r.input(.Move { x: -1.0, y: -1.0 })
+        r.drag_border(900.0)
+        assert r.check_view(all_of(r)) >= before + 6
+        r.drag_border(2160.0)
+        assert r.check_view(all_of(r)) >= before + 36
+        r.drag_border(500.0)
+        r.input(.Move { x: 300.0, y: 300.0 })
+        assert r.check_view(all_of(r)) > 5 && r.rows().len() < 30
+    }
+}
+
 test "a load that leaves fewer rows while scrolled to the end shows them" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let r = start(many())?

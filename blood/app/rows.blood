@@ -8,12 +8,18 @@ namespace gpm.app
 const ROW_PITCH: f32 = ROW_H + ROW_GAP
 /// Rows drawn beyond each end of the view. The view can move this far before others are drawn.
 priv const ROWS_AHEAD: u64 = 4
+/// The tallest a border can be dragged to: the height of a 4K screen at 100%. While it is dragged `ui`
+/// only lays out again what was drawn before, so with the mouse outside the window, where the borders
+/// are, there are rows for all of it. Nothing scrolls meanwhile, so they cost no frame of a scroll.
+priv const DRAGGED_H: f32 = 2160.0
 
 @derive(Copy)
 pub struct DrawnRows {
     /// Positions. At first, what fits in the window as it opens.
     first: u64 = 0
     end: u64 = 16
+    /// With the rows for a dragged border.
+    is_tall: bool = false
     /// The row with the keyboard focus, and the element that has it. Without its row the focus is lost.
     focused_row: Option<u64> = .None
     focused: ui.Id = ui.Id.none()
@@ -57,10 +63,13 @@ fn State.prepare_rows(mut s: State, mut w: ui.Scene<Msg>) {
     let top = std.num.max(w.eph.scroll_at(list_id(), w.now_ns).x, 0.0)
     // Down to the end of the window and not of the list: what is below the list can shrink, and a
     // resized window has its new size before the list does.
-    let bottom = top + std.num.max(w.vp().h - list.y, 0.0)
+    let is_tall = w.eph.pointer_x < 0.0 || w.eph.pointer_y < 0.0
+    let height = if is_tall { std.num.max(w.vp().h, DRAGGED_H) } else { w.vp().h }
+    let bottom = top + std.num.max(height - list.y, 0.0)
     let first = (top / ROW_PITCH).to_u64()
     let end = (bottom / ROW_PITCH).to_u64() + 1
-    if first >= s.drawn.first && end <= s.drawn.end { return }
+    if is_tall == s.drawn.is_tall && first >= s.drawn.first && end <= s.drawn.end { return }
+    s.drawn.is_tall = is_tall
     s.drawn.first = if first > ROWS_AHEAD { first - ROWS_AHEAD } else { 0 }
     s.drawn.end = end + ROWS_AHEAD
     w.invalidate()
