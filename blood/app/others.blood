@@ -3,8 +3,8 @@
 /// those of the rows.
 ///
 /// Windows knows them by name only, and a Graphics Preference needs the whole path (ADR 0001). GPM
-/// takes the path from the Graphics Preferences there are, or else from the user. It is not saved: once
-/// the user picks something other than Default, Windows has it.
+/// takes the path from the Graphics Preferences there are, or else from the user. It is kept until GPM
+/// closes and not saved: once the user picks something other than Default, Windows has it.
 namespace gpm.app
 
 @derive(Copy)
@@ -52,9 +52,34 @@ fn State.locate_other(mut s: State, exe: str, path: str) {
         return
     }
     s.status = ""
+    // Now and not once it is read: a load may start before that, and has to include it.
+    s.located.push(path.clone())
+    s.jobs.push(.Locate { exe: exe.clone(), path: path.clone() })
+}
+
+fn State.finish_locate(mut s: State, exe: str, path: str, now: gpm.graphics.Preference) {
     for i in 0..s.others.len() {
-        if s.changes.overrides[s.others[i].edit].now.exe == exe { s.others[i].graphics = .Some(s.changes.add_graphics(path)) }
+        if s.changes.overrides[s.others[i].edit].now.exe == exe { s.others[i].graphics = .Some(s.changes.add_graphics(path, now)) }
     }
+}
+
+/// The path is forgotten, or every load after this one could fail on it.
+fn State.fail_locate(mut s: State, path: str, code: i32) {
+    let kept: Vec<str> = []
+    for l in s.located { if l != path { kept.push(l.clone()) } }
+    s.located = move kept
+    s.status = "Could not read the GPU of $path: ${gpm.win.reg_error_text(code)}"
+}
+
+fn files_in(paths: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for path in paths { if gpm.library.is_file(path) { out.push(path.clone()) } }
+    out
+}
+
+/// Several files can have the name of the override, and its GPU is that of one of them.
+fn State.other_path_text(s: State, i: u64) -> str {
+    if s.others[i].graphics is .Some(g) { "GPU settings are for ${s.changes.graphics[g].path}" } else { "" }
 }
 
 priv fn State.is_other_pending(s: State, i: u64) -> bool {
@@ -144,6 +169,7 @@ priv fn draw_other(s: State, i: u64, p: Palette, mut v: ui.View<Msg>) {
         v.row("line", ui.Box { h: .Fill, align: .Center, style: line }) { mut v =>
             v.row("exe", ui.Box { h: .Fixed(LINE_H), gap: 4.0, align: .Center, style: cell }) { mut v =>
                 v.text("text", edit.now.exe, name)
+                if other.graphics.is_some() { explain(i, .OtherPath, mut v) }
                 if other.orphaned { draw_mark(i, .Orphaned, p, mut v) }
             }
             v.col("cpu", ui.Box { w: .Fixed(CPU_W), h: .Fixed(BUTTON_H) }) { mut v => draw_choice(s, i, .OtherCpu, mut v) }

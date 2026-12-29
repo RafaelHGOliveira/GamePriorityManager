@@ -216,6 +216,7 @@ test "the user shows the exe of an override once, and from the next Apply on Win
         assert r.other_gpu(0) == .None && r.status() == "That is not voicemeeterpro.exe: other.exe"
         r.click(gpm.app.locate_button(0))
         r.answer(.Some("C:\\Tools\\VoiceMeeterPro.EXE"))
+        r.finish_load()
         // Only the path is known now: no game was added and nothing is pending.
         assert r.other_gpu(0) == .Some("Windows default") && r.count() == "0 pending" && r.status() == ""
         assert r.rows() == ["a/Manual/a.exe"] && r.state.take_job() is .None && r.other_gpu(1) == .None
@@ -228,6 +229,114 @@ test "the user shows the exe of an override once, and from the next Apply on Win
         let again = open()
         again.click(gpm.app.others_toggle())
         assert again.other_gpu(0) == .Some("High performance")
+    }
+}
+
+test "a file that comes back after the load has its GPU read when the user shows it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        set_others()?
+        // On a drive that is not there yet.
+        set_gpu_value("E:\\Tools\\VoiceMeeterPro.exe", "GpuPreference=2;")?
+        let r = start(["a"])?
+        r.toggle_windowed_column()
+        r.click(gpm.app.others_toggle())
+        assert r.other_gpu(0) == .None
+        put_file("E:\\Tools\\VoiceMeeterPro.exe")?
+        r.click(gpm.app.locate_button(0))
+        r.answer(.Some("E:\\Tools\\VoiceMeeterPro.exe"))
+        r.finish_load()
+        assert r.other_gpu(0) == .Some("High performance") && r.count() == "0 pending"
+        r.choose_other(0, .OtherWindowed, 1)
+        r.apply_all()
+        assert gpu_value("E:\\Tools\\VoiceMeeterPro.exe")? == .Some("GpuPreference=2;SwapEffectUpgradeEnable=1;")
+    }
+}
+
+/// Shows the exe of the first override in the middle of a Rescan: before its registry read is asked
+/// for, or while that runs.
+fn check_shown_during_load(is_reading: bool) needs { std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker } fails { std.sys.IoError } {
+    let r = start(["a"])?
+    r.click(gpm.app.others_toggle())
+    r.click(rescan_button())
+    let load = r.job()
+    if is_reading {
+        r.end(load)
+        load = r.job()
+    }
+    r.click(gpm.app.locate_button(0))
+    r.answer(.Some("C:\\Tools\\VoiceMeeterPro.exe"))
+    let locate = r.job()
+    // The search has a thread of its own and can end last; the two reads share one.
+    if is_reading {
+        r.end(load)
+        r.end(locate)
+    } else {
+        r.end(locate)
+        r.end(load)
+        r.end(r.job())
+    }
+    assert r.other_gpu(0) == .Some("Windows default") && r.state.take_job() is .None
+    r.click(rescan_button())
+    r.finish_load()
+    assert r.other_gpu(0) == .Some("Windows default")
+}
+
+test "an exe shown while a load runs is not lost, and a Rescan keeps it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        set_others()?
+        put_file("C:\\Tools\\VoiceMeeterPro.exe")?
+        check_shown_during_load(false)?
+        check_shown_during_load(true)?
+    }
+}
+
+test "an exe whose GPU cannot be read keeps its button, and the next load leaves it out" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        set_others()?
+        put_file("C:\\Tools\\VoiceMeeterPro.exe")?
+        let r = start(["a"])?
+        r.click(gpm.app.others_toggle())
+        r.click(gpm.app.locate_button(0))
+        r.answer(.Some("C:\\Tools\\VoiceMeeterPro.exe"))
+        let _ = r.job()
+        r.state.finish(.LocateFailed { path: "C:\\Tools\\VoiceMeeterPro.exe", code: 5 })
+        r.scene.invalidate()
+        r.frame()
+        assert r.other_gpu(0) == .None && r.status() == "Could not read the GPU of C:\\Tools\\VoiceMeeterPro.exe: access denied"
+        r.click(rescan_button())
+        r.finish_load()
+        assert r.other_gpu(0) == .None && r.text(gpm.app.locate_button(0)) == .Some("Find exe...")
+    }
+}
+
+test "with several copies of an exe, the mouse on its name says which one the GPU is for" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        set_others()?
+        for folder in ["C:\\One", "D:\\Two"] {
+            set_gpu_value("$folder\\Uninstalled.exe", "GpuPreference=2;")?
+            put_file("$folder\\Uninstalled.exe")?
+        }
+        let r = start(["a"])?
+        r.click(gpm.app.others_toggle())
+        assert r.hint_at(other_cell(1, "exe").child("text")) == .Some("GPU settings are for C:\\One\\Uninstalled.exe")
+        // Its path is not known.
+        assert r.hint_at(other_cell(0, "exe").child("text")) == .None
+    }
+}
+
+test "a path too long for the window is cut under the mouse" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        set_others()?
+        let folder = "C:"
+        for _ in 0..12 { folder.push("\\a folder with a long name") }
+        set_gpu_value("$folder\\Uninstalled.exe", "GpuPreference=2;")?
+        put_file("$folder\\Uninstalled.exe")?
+        let r = start(["a"])?
+        r.click(gpm.app.others_toggle())
+        let shown = r.hint_at(other_cell(1, "exe").child("text")) ?? ""
+        assert shown.starts_with("GPU settings are for C:\\a folder") && shown.ends_with("…")
+        let .Some(box) = r.scene.rect_of(gpm.app.hint_box()) else { assert false; return }
+        assert box.x >= 0.0 && box.x + box.w <= gpm.app.WIDTH
     }
 }
 
