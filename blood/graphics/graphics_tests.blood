@@ -30,6 +30,8 @@ test "what the registry has, and the Graphics Preference it is read as" {
         assert read_as("gpupreference= 2;")? == pref(.Some(2), .None)
         assert read_as("GpuPreference=banana;junk;Foo=bar;")? == pref(.None, .None)
         assert read_as("GpuPreference=99999999999;")? == pref(.None, .None)
+        // Neither 2 nor 1 once cut to 32 bits.
+        assert read_as("GpuPreference=4294967298;SwapEffectUpgradeEnable=4294967297;")? == pref(.None, .None)
         assert read_as("")? == pref(.None, .None)
     }
 }
