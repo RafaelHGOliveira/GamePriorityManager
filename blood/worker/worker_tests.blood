@@ -101,18 +101,15 @@ test "an ops file that is missing or not a batch gives a rejected report, exit 4
 }
 
 test "on the real registry, Default on everything leaves no key behind" {
-    provide { gpm.win.Advapi, gpm.win.Registry.Live, std.sys.MemFs, std.sys.Clock.Live } {
-        let id = "blood-worker-${std.sys.Clock.now()}"
-        let parent = gpm.win.Key.new(.CurrentUser, "Software\\GPM-Test")
-        let root = gpm.win.Key.new(.CurrentUser, "Software\\GPM-Test\\$id")
+    provide { gpm.win.Advapi, gpm.win.Registry.Live, std.sys.MemFs, gpm.win.scratch_tests.Os } {
+        let t = gpm.win.scratch_tests.Scratch.new("worker")
+        defer { t.clean() }
         std.sys.Fs.make_dir_all("C:\\Temp")?
         std.sys.write_text(OPS, "[{\"exe\":\"a.exe\",\"cpu\":3,\"io\":1}]")?
-        assert gpm.worker.run(OPS, root) == 0
-        assert root.get_dword("a.exe\\PerfOptions", "CpuPriorityClass")? == .Some(3)
+        t.same(gpm.worker.run(OPS, t.key), 0)?
+        t.same(t.key.get_dword("a.exe\\PerfOptions", "CpuPriorityClass")?, .Some(3))?
         std.sys.write_text(OPS, "[{\"exe\":\"a.exe\",\"cpu\":null,\"io\":null}]")?
-        assert gpm.worker.run(OPS, root) == 0
-        assert !root.exists("a.exe")?
-        parent.delete_if_empty(id)?
-        assert !parent.exists(id)?
+        t.same(gpm.worker.run(OPS, t.key), 0)?
+        t.is_true(!t.key.exists("a.exe")?, "no key is left")?
     }
 }

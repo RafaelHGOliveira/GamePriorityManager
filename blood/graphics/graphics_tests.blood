@@ -75,25 +75,17 @@ test "a path that is not absolute or not an exe, and an unknown GPU, are refused
     }
 }
 
-extern service Clock {
-    fn pid() -> u32 = "GetCurrentProcessId"
-    fn ticks() -> u64 = "GetTickCount64"
-}
-
 test "on the real registry, other values stay and only GPM's own goes" {
-    provide { gpm.win.Advapi, gpm.win.Registry.Live, Clock } {
-        let parent = gpm.win.Key.new(.CurrentUser, "Software\\GPM-Test")
-        let id = "blood-graphics-${Clock.pid()}-${Clock.ticks()}"
-        let k = gpm.win.Key.new(.CurrentUser, "Software\\GPM-Test\\$id")
+    provide { gpm.win.Advapi, gpm.win.Registry.Live, gpm.win.scratch_tests.Os } {
+        let t = gpm.win.scratch_tests.Scratch.new("graphics")
+        defer { t.clean() }
         let other = "D:\\Other\\other.exe"
-        k.set_str("", other, "GpuPreference=1;")?
-        gpm.graphics.write(k, EXE, pref(.Some(2), .Some(false)))?
-        assert k.get_str("", EXE)? == .Some("GpuPreference=2;SwapEffectUpgradeEnable=0;")
-        assert gpm.graphics.read(k, EXE)? == pref(.Some(2), .Some(false))
-        gpm.graphics.write(k, EXE, pref(.None, .None))?
-        assert k.value_names("")? == [other.clone()] && k.get_str("", other)? == .Some("GpuPreference=1;")
-        k.delete_value("", other)?
-        parent.delete_if_empty(id)?
-        assert !parent.exists(id)?
+        t.key.set_str("", other, "GpuPreference=1;")?
+        gpm.graphics.write(t.key, EXE, pref(.Some(2), .Some(false)))?
+        t.same(t.key.get_str("", EXE)?, .Some("GpuPreference=2;SwapEffectUpgradeEnable=0;"))?
+        t.same(gpm.graphics.read(t.key, EXE)?, pref(.Some(2), .Some(false)))?
+        gpm.graphics.write(t.key, EXE, pref(.None, .None))?
+        t.same(t.key.value_names("")?, [other.clone()])?
+        t.same(t.key.get_str("", other)?, .Some("GpuPreference=1;"))?
     }
 }

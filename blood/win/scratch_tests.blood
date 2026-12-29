@@ -1,0 +1,79 @@
+/// A key of the real registry for one test, under `HKCU\Software\GPM-Test`, that goes away also when
+/// the test fails:
+///
+///     let t = gpm.win.scratch_tests.Scratch.new("name")
+///     defer { t.clean() }
+///
+/// A failed `assert` ends the process at once, without what was deferred. So while the key is there,
+/// check with `t.same` and `t.is_true` and a `?`: they fail like any other call. A trap still leaves it.
+namespace gpm.win.scratch_tests
+
+pub extern service Os {
+    priv fn pid() -> u32 = "GetCurrentProcessId"
+    priv fn ticks() -> u64 = "GetTickCount64"
+}
+
+pub const PARENT: str = "Software\\GPM-Test"
+
+pub struct Scratch {
+    /// Its name below `PARENT`.
+    pub id: str
+    pub key: gpm.win.Key
+}
+
+/// What a check found instead of what it wanted.
+@derive(Eq, Show)
+pub struct Wrong { pub what: str }
+
+/// Unique to this run of this test. Nothing is written yet.
+pub fn Scratch.new(name: str) -> Scratch needs { Os } {
+    let id = "blood-$name-${Os.pid()}-${Os.ticks()}"
+    let key = gpm.win.Key.new(.CurrentUser, "$PARENT\\$id")
+    Scratch { id: move id, key: move key }
+}
+
+/// Removes the key and all below it.
+pub fn Scratch.clean(t: Scratch) needs { gpm.win.Advapi } {
+    let is_left = try {
+        let parent = gpm.win.Key.new(.CurrentUser, PARENT)
+        empty(parent, t.id)?
+        parent.exists(t.id)?
+    } catch { gpm.win.RegError { .. } => true }
+    assert !is_left
+}
+
+/// Deepest first.
+priv fn empty(k: gpm.win.Key, sub: str) needs { gpm.win.Advapi } fails { gpm.win.RegError } {
+    for s in k.subkeys(sub)? { empty(k, "$sub\\$s")? }
+    for v in k.value_names(sub)? { k.delete_value(sub, v)? }
+    k.delete_if_empty(sub)?
+}
+
+pub fn Scratch.same<T: std.Eq + std.Show>(_t: Scratch, got: T, want: T) fails { Wrong } {
+    if got != want { fail Wrong { what: "got ${std.text.show(got)}, want ${std.text.show(want)}" } }
+}
+
+pub fn Scratch.is_true(_t: Scratch, ok: bool, what: str) fails { Wrong } { if !ok { fail Wrong { what: what.clone() } } }
+
+/// As a test that fails halfway.
+priv fn fails_halfway(t: Scratch) needs { gpm.win.Advapi } fails { gpm.win.RegError, Wrong } {
+    defer { t.clean() }
+    t.key.set_dword("a.exe\\PerfOptions", "CpuPriorityClass", 3)?
+    t.key.set_dword("b.exe", "x", 1)?
+    t.key.set_str("", "text", "y")?
+    t.same(t.key.get_dword("b.exe", "x")?, .Some(2))?
+}
+
+test "a test that fails leaves no key behind" {
+    provide { gpm.win.Advapi, Os } {
+        let t = Scratch.new("fails")
+        let why = try {
+            fails_halfway(t)?
+            ""
+        } catch {
+            Wrong { what } => move what
+            gpm.win.RegError { code } => gpm.win.reg_error_text(code)
+        }
+        assert why.starts_with("got ") && !gpm.win.Key.new(.CurrentUser, PARENT).exists(t.id)?
+    }
+}
