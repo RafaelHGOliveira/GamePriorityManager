@@ -54,8 +54,8 @@ and `build` need it. All four can run at the same time.
 - Without a window `ui` measures 7.8 points for each character, and no test sees a stale frame.
 - The icon test with 600 games can reach its 30 s limit when several suites run at once: run it alone.
 - In `games.json`, `store` is a number (Manual is 5; Port, 6, and Emulator, 7, are only in `foundPrograms` and
-  `removedGames`; Battle.net, 8, only in `newStoreGames`). A name there makes the app fall back to defaults
-  without a word.
+  `removedGames`; Battle.net, 8, and Rockstar, 9, only in `newStoreGames`). A name there makes the app fall
+  back to defaults without a word.
 
 ## The real window
 

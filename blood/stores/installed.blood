@@ -30,3 +30,8 @@ pub fn installed_programs() -> Vec<InstalledProgram> needs { gpm.win.Registry } 
     }
     out
 }
+
+/// Its exes are searched for in all of it, so never a whole drive, a network or a relative path.
+priv fn can_be_game_folder(folder: str) -> bool {
+    folder.len() > 3 && folder.byte(1) == ':' && folder.byte(2) == '\\' && !"$folder\\".contains("\\..\\")
+}

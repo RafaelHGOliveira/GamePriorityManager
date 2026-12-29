@@ -50,7 +50,7 @@ test "a missing or corrupt file gives defaults" {
     provide { std.sys.MemFs } {
         assert gpm.library.Config.load(PATH)? == gpm.library.Config {}
         assert gpm.library.Config {}.theme == "auto"
-        for bad in ["", "{", "[]", "{\"manualGames\":[{\"name\":\"X\",\"store\":9}]}"] {
+        for bad in ["", "{", "[]", "{\"manualGames\":[{\"name\":\"X\",\"store\":10}]}"] {
             assert load(bad)? == gpm.library.Config {}
         }
     }

@@ -1,5 +1,6 @@
-# Makes what a release publishes, in -Out: GPM-<version>.exe and release-notes.md, the text of the
-# release with the size and SHA-256 of that exe. Creates no tag and no release.
+# Makes what a release publishes, in -Out: GPM.exe and release-notes.md, the text of the release with
+# the size and SHA-256 of that exe. Creates no tag and no release.
+# The name is the same in every release, capitals included: installed copies look for it to update.
 # -Notes is the text to fill in: .github/release-notes/blood.md.
 param(
     [Parameter(Mandatory)][string]$Version,
@@ -12,7 +13,7 @@ $ErrorActionPreference = 'Stop'
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 New-Item -ItemType Directory -Force $Out | Out-Null
 
-$packaged = Join-Path $Out "GPM-$Version.exe"
+$packaged = Join-Path $Out 'GPM.exe'
 Copy-Item -LiteralPath $Exe -Destination $packaged
 $sha = (Get-FileHash -LiteralPath $packaged -Algorithm SHA256).Hash.ToLowerInvariant()
 $size = ((Get-Item -LiteralPath $packaged).Length / 1MB).ToString('0.0', [cultureinfo]::InvariantCulture) + ' MB'

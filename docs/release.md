@@ -1,7 +1,8 @@
 # Release procedure
 
 The tag decides what is published. `.github/workflows/release.yml` builds, tests, and creates the
-GitHub Release with `GPM-<tag>.exe`, its size and its SHA-256.
+GitHub Release with `GPM.exe`, its size and its SHA-256. The exe has that name in every release from
+v2.1.0 on, capitals included: installed copies look for it to update (v2.0.0 has `GPM-v2.0.0.exe`).
 
 | Tag | Published as |
 |---|---|
@@ -33,8 +34,9 @@ gh run watch
 gh run download <run id> -n release-<tag> -D rehearsal
 ```
 
-The download has the exe and `release-notes.md`, the text of the release. Read it, and compare the
-SHA-256 in it with `Get-FileHash` of the exe.
+The download has `GPM.exe` and `release-notes.md`, the text of the release. Read it, and compare the
+SHA-256 in it with `Get-FileHash rehearsal/GPM.exe`. Check the capitals of the name with
+`Get-ChildItem rehearsal`: Windows opens `gpm.exe` too, but the update does not find it on GitHub.
 
 Always pass both `--ref` and `rehearsal=true`. Without `--ref`, GitHub runs the workflow of `main`
 and builds the code there. A branch from before rehearsals existed has a workflow that
@@ -56,14 +58,24 @@ PC that elevates without a prompt. The release text says what was not tested.
 
 ## 3. Publish
 
+**A published release reaches every user at once.** Each GPM from v2.1.0 on asks GitHub for the latest
+release when it opens, and offers it. Only a pre-release is not offered.
+
+**Never remove, rename or replace the exe of a published release.** The update downloads that file and
+checks it against the SHA-256 GitHub's API gives for it (`digest`), so without the exe nobody can
+update, and a replaced one breaks the update for whoever is downloading it and no longer matches the
+release text. Fix a bad release with a higher version: GPM never offers the same version again, or an
+older one.
+
 Only when the maintainer orders the tag. Find the last one with `git tag --sort=-v:refname`.
 
 1. `version` in `blood/package.blood` must be the tag's `X.Y.Z`: Windows shows it in the exe's properties.
 2. Tag the commit that was tested, on `main`: `git tag <tag> <commit>`, then `git push origin <tag>`.
-3. Follow it with `gh run watch`, then check with `gh release view <tag>` that the exe is there and
-   that a beta says it is a pre-release.
+3. Follow it with `gh run watch`, then check with `gh release view <tag> --json isPrerelease,assets,body`
+   that `GPM.exe` is there, that its `digest` is the SHA-256 in the text, and that a beta says it is a
+   pre-release.
 
 A manual run with `rehearsal=false` publishes too, but only from the tag itself (`--ref <tag>`), for
-when the run of the push failed.
+when the run of the push failed. Once the release has its exe, the workflow refuses to publish it again.
 
 Antivirus vendors may flag new unsigned exes. The release text says so and links to what GPM writes.

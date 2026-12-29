@@ -1,0 +1,53 @@
+/// The games the Rockstar launcher installed, one of the Beta Sources: it was never tried on a real
+/// install. They are only in the Windows list of installed programs.
+namespace gpm.stores
+
+/// Both are in the command that removes anything the launcher installed, the second before the id of the
+/// title. The program it runs can be the launcher, or an uninstaller in the folder of the game.
+priv const ROCKSTAR_MODE: str = " -enablefullmode"
+priv const ROCKSTAR_ID: str = " -uninstall="
+
+/// Without their exe: the launcher does not say which one it is.
+pub fn scan_rockstar() -> Vec<gpm.library.Game> needs { gpm.win.Registry } {
+    let games: Vec<gpm.library.Game> = []
+    for p in installed_programs() {
+        let .Some(id) = rockstar_id(p.uninstall) else { continue }
+        if !can_be_game_folder(p.folder) { continue }
+        games.push(gpm.library.Game { name: p.name.clone(), store: .Rockstar, store_id: .Some(id.clone()), install_dir: .Some(p.folder.clone()) })
+    }
+    games
+}
+
+/// `.None` for a program of someone else, for the launcher and for its SDK, the Social Club.
+priv fn rockstar_id(uninstall: str) -> Option<str> {
+    let command = std.text.lower(uninstall)
+    if !command.contains(ROCKSTAR_MODE) { return .None }
+    let parts = command.split(ROCKSTAR_ID)
+    if parts.len() < 2 { return .None }
+    let id = parts[1].split(" ")[0].replace("\"", "")
+    if id.is_empty() || id == "launcher" || id == "socialclub" { .None } else { .Some(move id) }
+}
+
+/// The exes that run the game with this id, relative to its folder. Some have a `Play*.exe` next to them,
+/// which only starts the game.
+pub fn known_rockstar_exes(id: str) -> Vec<str> {
+    match id {
+        "gta5" => ["GTA5.exe"]
+        "gta5_gen9" => ["GTA5_Enhanced.exe"]
+        "gta4" => ["GTAIV.exe"]
+        "gta3" => ["gta3.exe"]
+        "gtavc" => ["gta-vc.exe"]
+        // It has been seen with both names.
+        "gtasa" => ["gta_sa.exe", "gta-sa.exe"]
+        "gta3unreal" => ["Gameface\\Binaries\\Win64\\LibertyCity.exe"]
+        "gtavcunreal" => ["Gameface\\Binaries\\Win64\\ViceCity.exe"]
+        "gtasaunreal" => ["Gameface\\Binaries\\Win64\\SanAndreas.exe"]
+        "rdr" => ["RDR.exe"]
+        "rdr2" => ["RDR2.exe"]
+        "mp3" => ["MaxPayne3.exe"]
+        "lanoire" => ["LANoire.exe"]
+        "lanoirevr" => ["LANoireVR.exe"]
+        "bully" => ["Bully.exe"]
+        _ => []
+    }
+}

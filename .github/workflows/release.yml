@@ -122,12 +122,24 @@ jobs:
           name: release-${{ needs.build.outputs.version }}
           path: package
 
+      # The action would replace the exe, which installed copies may be downloading (docs/release.md).
+      - name: Refuse a version that is already out
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          if gh release view "$VERSION" --json assets --jq '.assets[].name' | grep -qx 'GPM.exe'; then
+            echo "::error::$VERSION is already published: fix it with a higher version"
+            exit 1
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: ${{ needs.build.outputs.version }}
           name: GPM ${{ needs.build.outputs.version }}
           prerelease: ${{ needs.build.outputs.beta == 'true' }}
-          files: package/GPM-${{ needs.build.outputs.version }}.exe
+          files: package/GPM.exe
           fail_on_unmatched_files: true
           body_path: package/release-notes.md
