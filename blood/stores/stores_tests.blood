@@ -1,8 +1,8 @@
 /// Epic, GOG and the Beta Sources, and the scan of every Store together.
 namespace gpm.stores.stores_tests
 
-/// The file the C# tests use too, seen from `blood/`, where `blood test` runs.
-const ROCKET_LEAGUE: str = "../tests/GPM.Core.Tests/Fixtures/epic/RocketLeague.item"
+/// Seen from `blood/`, where `blood test` runs.
+const ROCKET_LEAGUE: str = "fixtures/epic/RocketLeague.item"
 
 const GOG: str = "SOFTWARE\\WOW6432Node\\GOG.com\\Games"
 const EA: str = "SOFTWARE\\WOW6432Node\\Electronic Arts"
@@ -31,7 +31,7 @@ fn install_all() needs { std.sys.Fs, gpm.win.Registry } fails { std.sys.IoError,
     set(UBISOFT, "635", "InstallDir", "D:/Ubisoft/Anno 1800/")?
 }
 
-test "the Epic fixture shared with the C# tests" {
+test "the Epic fixture" {
     provide { std.sys.Host } {
         let .Some(g) = gpm.stores.epic_game(gpm.library.read_lossy(ROCKET_LEAGUE)?) else { assert false; return }
         assert shown([g.clone()]) == ["Epic|Rocket League|Sugar|C:\\Program Files\\Epic Games\\rocketleague|C:\\Program Files\\Epic Games\\rocketleague\\Binaries\\Win64\\RocketLeague.exe"]

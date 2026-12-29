@@ -2,9 +2,7 @@ name: release
 
 # Builds the portable exe on a Windows runner and publishes it as a GitHub Release.
 # Free on GitHub-hosted runners for public repos.
-#   v2.0.0 and later          the Blood app (ADR 0005)
-#   v0.*, v1.*                the C# app
-#   with -beta or -beta.N     a pre-release
+# With -beta or -beta.N it is a pre-release. v0 and v1 were the C# app, archived (ADR 0005): refused.
 # Triggered by pushing a v* tag. The Actions "Run workflow" button only rehearses, unless
 # `rehearsal` is unticked: it does the same and keeps what it would publish as an artifact.
 on:
@@ -29,7 +27,6 @@ jobs:
     timeout-minutes: 30
     outputs:
       version: ${{ steps.ver.outputs.version }}
-      # Only for the publish job: the steps here go by `app`.
       beta: ${{ steps.ver.outputs.beta }}
       publish: ${{ steps.ver.outputs.publish }}
     steps:
@@ -63,80 +60,42 @@ jobs:
           fi
           BETA=false
           if [[ "$VERSION" == *-beta* ]]; then BETA=true; fi
-          APP=blood
-          if [[ "$VERSION" =~ ^v[01]\. ]]; then APP=csharp; fi
+          if [[ "$VERSION" =~ ^v[01]\. ]]; then
+            echo "::error::$VERSION is the archived C# app: its code is at the tag csharp-final"
+            exit 1
+          fi
           # Without its tag, GitHub would create it on the default branch, which may not be what was built.
           if [ "$PUBLISH" = "true" ] && [ "$REF" != "refs/tags/$VERSION" ]; then
             echo "::error::A version is published from its own tag: push $VERSION"
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "app=$APP" >> "$GITHUB_OUTPUT"
           echo "beta=$BETA" >> "$GITHUB_OUTPUT"
           echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
-          echo "$VERSION, app: $APP, beta: $BETA, publish: $PUBLISH"
+          echo "$VERSION, beta: $BETA, publish: $PUBLISH"
 
-      # --- The C# app ---
-      - uses: actions/setup-dotnet@v6
-        if: steps.ver.outputs.app == 'csharp'
-        with:
-          dotnet-version: 10.0.x
-
-      - name: Build (C#)
-        if: steps.ver.outputs.app == 'csharp'
-        run: dotnet build GamePriorityManager.sln -c Release
-
-      - name: Test (C#)
-        if: steps.ver.outputs.app == 'csharp'
-        run: dotnet test tests/GPM.Core.Tests -c Release --no-build
-
-      # Self-contained WPF, single-file, native libs bundled for self-extract
-      # (no trimming/AOT support for WPF).
-      - name: Publish portable exe (C#)
-        if: steps.ver.outputs.app == 'csharp'
-        run: >
-          dotnet publish src/GPM.App -c Release -r win-x64
-          --self-contained true
-          -p:PublishSingleFile=true
-          -p:IncludeNativeLibrariesForSelfExtract=true
-          -o out/release
-
-      - name: Package (C#)
-        if: steps.ver.outputs.app == 'csharp'
-        env:
-          VERSION: ${{ steps.ver.outputs.version }}
-        run: >
-          ./scripts/package-release.ps1 -Version $env:VERSION -Repository $env:GITHUB_REPOSITORY
-          -Exe out/release/GPM.App.exe -Notes .github/release-notes/csharp.md -Out out/package
-
-      # --- The Blood app, with the same steps as ci.yml ---
+      # The same steps as ci.yml.
       - name: Set up Blood
-        if: steps.ver.outputs.app == 'blood'
         run: ./scripts/setup-blood.ps1 -Dir "$env:RUNNER_TEMP\blood-toolchain"
 
-      - name: Fetch packages (Blood)
-        if: steps.ver.outputs.app == 'blood'
+      - name: Fetch packages
         working-directory: blood
         run: blood pkg fetch
 
-      - name: Check and lint (Blood)
-        if: steps.ver.outputs.app == 'blood'
+      - name: Check and lint
         run: ./scripts/check-blood.ps1
 
       # --frozen: exactly the packages in package.lock.
-      - name: Test (Blood)
-        if: steps.ver.outputs.app == 'blood'
+      - name: Test
         working-directory: blood
         env:
           BLOOD_CPU: x86-64
         run: blood test --frozen
 
-      - name: Build (Blood)
-        if: steps.ver.outputs.app == 'blood'
+      - name: Build
         run: ./scripts/build-blood.ps1
 
-      - name: Package (Blood)
-        if: steps.ver.outputs.app == 'blood'
+      - name: Package
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: >
