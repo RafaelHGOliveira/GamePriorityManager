@@ -27,8 +27,9 @@ and `build` need it. All four can run at the same time.
   in each `match`; a new saved setting is a field of `Settings`, a line in `Settings.of` and in
   `Settings.put`, and a control in `draw_settings`.
 - `programs/` finds Ports and Emulators. `known.blood` is only the list of Known Programs, `traces.blood` has a
-  function for each Trace, `manifest.blood` reads Port Manifests, and `programs.blood` goes from a Trace, or with
-  `in_folder` from a folder, to the program. `library/resolve.blood` decides which join the list.
+  function for each Trace, `shortcuts.blood` reads a `.lnk`, `manifest.blood` reads Port Manifests, and
+  `programs.blood` goes from a Trace, or with `in_folder` from a folder, to the program. `library/resolve.blood`
+  decides which join the list.
 - A new Store goes at the end of `Store` and `STORES` in `library/game.blood` and in `Store.is_new`, and its scan
   in `stores/stores.blood`. `stores/installed.blood` has the Windows list of installed programs.
 - A game added by hand goes through `State.add_game` in `app/manual.blood` and `Config.add` in

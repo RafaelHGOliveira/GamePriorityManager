@@ -10,13 +10,23 @@ pub fn scan() -> Vec<gpm.library.Game> needs { std.sys.Fs, gpm.win.Registry } {
     traces.append_move(with_graphics_preference() catch { gpm.win.RegError { .. } => [] })
     let known = known_programs()
     let games: Vec<gpm.library.Game> = []
-    let seen: Vec<str> = []
+    let folders: Vec<str> = []
     for trace in traces {
         if identify(known, trace) is .Some(g) {
             games.push(g.clone())
+        } else if port_folder(trace) is .Some(folder) { folders.push(folder.clone()) }
+    }
+    for target in shortcut_targets() {
+        if identify(known, target) is .Some(g) {
+            games.push(g.clone())
             continue
         }
-        let .Some(folder) = port_folder(trace) else { continue }
+        // It can be a script, or the folder itself: what counts is what is there.
+        folders.push(if gpm.library.is_file(target) { folder_of(target) } else { target.clone() })
+        if port_folder(target) is .Some(folder) { folders.push(folder.clone()) }
+    }
+    let seen: Vec<str> = []
+    for folder in folders {
         // Once for each folder: looking at all of its exes is slow.
         let key = gpm.library.path_key(folder)
         if seen.contains(key) { continue }

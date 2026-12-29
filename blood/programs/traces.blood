@@ -20,3 +20,128 @@ pub fn recognised_games() -> Vec<str> needs { gpm.win.Registry } fails { gpm.win
 pub fn with_graphics_preference() -> Vec<str> needs { gpm.win.Registry } fails { gpm.win.RegError } {
     gpm.win.Registry.value_names(gpm.graphics.key(), "")?
 }
+
+priv const EXPLORER: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"
+priv const WINDOWS: str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion"
+priv const PC_VARIABLES: str = "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"
+/// 1 MB. A real one has a few KB.
+priv const MAX_SHORTCUT: u64 = 1048576
+/// Folders inside each other in the Start menu. Only there, because a desktop can hold anything.
+priv const START_MENU_LEVELS: u64 = 8
+
+/// The files and folders that the shortcuts on the desktop and in the Start menu lead to, of the user and
+/// of all users. Only the ones that are there, so one to a web address is not. Reads files: never call it
+/// on the UI loop.
+///
+/// Asking for a file on another PC that is off waits until Windows gives up. So nothing here looks at one.
+pub fn shortcut_targets() -> Vec<str> needs { std.sys.Fs, gpm.win.Registry } {
+    let out: Vec<str> = []
+    let network = network_drives()
+    for (hive, name) in [
+        (gpm.win.Hive.CurrentUser, "Desktop"), (gpm.win.Hive.CurrentUser, "Start Menu")
+        (gpm.win.Hive.LocalMachine, "Common Desktop"), (gpm.win.Hive.LocalMachine, "Common Start Menu")
+    ] {
+        let .Some(top) = windows_folder(network, hive, name) else { continue }
+        let folders: Vec<str> = [move top]
+        for _ in 0..if name.ends_with("Desktop") { 1 } else { START_MENU_LEVELS } {
+            let below: Vec<str> = []
+            for folder in folders {
+                let entries = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => continue }
+                for e in entries {
+                    let path = gpm.library.join_path(folder, e.name)
+                    // A link to a folder is not one, so it is not followed.
+                    if e.kind is .Dir {
+                        below.push(move path)
+                        continue
+                    }
+                    if !std.text.lower(e.name).ends_with(".lnk") { continue }
+                    let file = std.sys.Fs.read_regular_bounded(path, MAX_SHORTCUT) catch { std.sys.IoError { .. } => continue }
+                    if first_there(network, read_shortcut(file.view_of(), folder)) is .Some(target) { out.push(target.clone()) }
+                }
+            }
+            folders = move below
+        }
+    }
+    out
+}
+
+/// Where Windows says that this folder is. The first list has the moved ones, as to OneDrive.
+priv fn windows_folder(network: Vec<str>, hive: gpm.win.Hive, name: str) -> Option<str> needs { gpm.win.Registry } {
+    for list in ["User Shell Folders", "Shell Folders"] {
+        // Its environment variables come replaced.
+        let folder = gpm.win.Registry.get_str(gpm.win.Key.new(hive, EXPLORER), list, name) catch { gpm.win.RegError { .. } => continue }
+        if folder is .Some(f) && on_this_pc(network, f) is .Some(path) { return .Some(path.clone()) }
+    }
+    .None
+}
+
+/// The first of these paths that has a file or a folder on this PC.
+priv fn first_there(network: Vec<str>, paths: Vec<str>) -> Option<str> needs { std.sys.Fs, gpm.win.Registry } {
+    for p in paths {
+        let .Some(path) = on_this_pc(network, with_variables(p)) else { continue }
+        let is_there = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?; true } catch { std.sys.IoError { .. } => false }
+        if is_there { return .Some(path.clone()) }
+    }
+    .None
+}
+
+/// The path without `.` and `..`, which stop at the drive as in Windows. `.None` for a whole drive, for a
+/// path that is not absolute, and for one on another PC.
+priv fn on_this_pc(network: Vec<str>, path: str) -> Option<str> {
+    let parts: Vec<str> = []
+    for part in path.replace("/", "\\").split("\\") {
+        // The two at the start of the name of another PC are lost, and then it is not absolute.
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            if parts.len() > 1 { let _ = parts.pop() ?? "" }
+            continue
+        }
+        parts.push(part.clone())
+    }
+    if parts.len() < 2 || parts[0].len() != 2 || parts[0].byte(1) != ':' || network.contains(std.text.lower(parts[0])) { return .None }
+    .Some(std.text.join(parts, "\\"))
+}
+
+/// The drives that are a folder of another PC, as `z:`. Only the ones Windows connects again at each start.
+priv fn network_drives() -> Vec<str> needs { gpm.win.Registry } {
+    let out: Vec<str> = []
+    let letters = gpm.win.Registry.subkeys(gpm.win.Key.new(.CurrentUser, "Network"), "") catch { gpm.win.RegError { .. } => [] }
+    for letter in letters { out.push("${std.text.lower(letter)}:") }
+    out
+}
+
+/// The text with each `%NAME%` replaced. One that nobody set stays as it is.
+priv fn with_variables(text: str) -> str needs { gpm.win.Registry } {
+    let parts = text.split("%")
+    let out = parts[0].clone()
+    let i: u64 = 1
+    while i < parts.len() {
+        // Without another `%` after it, it is not a name.
+        if i + 1 < parts.len() && variable(parts[i]) is .Some(value) {
+            out.push(value)
+            out.push(parts[i + 1])
+            i += 2
+            continue
+        }
+        out.push("%")
+        out.push(parts[i])
+        i += 1
+    }
+    out
+}
+
+/// From where Windows makes them, because `Env` cannot be used on another thread.
+priv fn variable(name: str) -> Option<str> needs { gpm.win.Registry } {
+    if name.is_empty() { return .None }
+    let lower = std.text.lower(name)
+    for (hive, key, value) in [
+        (gpm.win.Hive.CurrentUser, "Volatile Environment", name.clone()), (gpm.win.Hive.CurrentUser, "Environment", name.clone())
+        (gpm.win.Hive.LocalMachine, PC_VARIABLES, name.clone())
+        (gpm.win.Hive.LocalMachine, WINDOWS, if lower == "programfiles" { "ProgramFilesDir" } else if lower == "programfiles(x86)" { "ProgramFilesDir (x86)" } else { "" })
+    ] {
+        if value.is_empty() { continue }
+        let found = gpm.win.Registry.get_str(gpm.win.Key.new(hive, key), "", value) catch { gpm.win.RegError { .. } => continue }
+        if found is .Some(v) && !v.is_empty() { return .Some(v.clone()) }
+    }
+    .None
+}
