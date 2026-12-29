@@ -9,6 +9,20 @@ GitHub Release with `GPM-<tag>.exe`, its size and its SHA-256.
 | the same, with `-beta` or `-beta.N` | pre-release |
 | `v0.*`, `v1.*` | refused: the C# app is archived, its code is at the tag `csharp-final` |
 
+## 0. Known Programs
+
+Before the rehearsal, update the Known Programs list, `blood/programs/known.blood`: the Ports and
+Emulators GPM recognises by their exe.
+
+1. Look for new Ports: `gh search code --filename recomplauncher.json "start" --limit 100 --json repository,path`
+   (a project's Port Manifest), and for new Emulators in their projects' releases.
+2. Confirm each exe from the project's own source (the CMake `add_executable` or `OUTPUT_NAME`, the Cargo
+   `[[bin]]`, the packaging script) or from the archive listing of a release zip under 50 MB, listed with
+   `python -I -m zipfile -l`, never extracted or run. Confirm the one that runs the game, not the launcher.
+   Check the Port Manifest's `start.program` and `start.opens`.
+3. Record the source (file and line, or release tag) and the date. Leave out what you cannot confirm, and
+   say in the release text which ones are missing. Do not guess an exe name.
+
 ## 1. Rehearse
 
 A manual run does everything except creating the release, and cannot write to the repository:
