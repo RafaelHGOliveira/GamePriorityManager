@@ -33,6 +33,24 @@ test "a game name that does not fit ends in an ellipsis, and is whole under the 
     }
 }
 
+test "the whole name goes away with the cut one, though the mouse did not move" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        for is_filtered in [true, false] {
+            let r = start_with([manual(SOULS, .Some("C:\\1\\a.exe")), manual("Doom", .Some("C:\\2\\b.exe"))])?
+            r.toggle_io_column()
+            r.toggle_windowed_column()
+            r.input(.Focus { id: search_field() })
+            assert r.hint_at(cell(0, "name")) == .Some(SOULS)
+            // Still under the mouse and still cut.
+            r.input(.Commit { text: "o" })
+            assert r.text(gpm.app.hint_box().child("text")) == .Some(SOULS)
+            if is_filtered { r.input(.Commit { text: "om" }) } else { r.input(.Resize { width: 1700.0, height: gpm.app.HEIGHT }) }
+            assert r.text(name_cell(0)) == if is_filtered { .None } else { .Some(SOULS) }
+            assert r.text(gpm.app.hint_box().child("text")) == .None
+        }
+    }
+}
+
 test "the room for a name is what the layout gives it, and follows the window" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let long = ""

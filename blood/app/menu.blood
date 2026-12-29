@@ -31,6 +31,8 @@ fn Typed.find(mut t: Typed, options: [str], at: u64, text: str, at_ns: u64) -> O
     let is_new = at_ns > t.at_ns + TYPING_NS || t.text == letters
     let word = if is_new { move letters } else { "${t.text}$letters" }
     t.at_ns = at_ns
+    // Also when it leads nowhere: the next letter must not go on from the old word.
+    if is_new { t.text = "" }
     let n = options.len()
     for k in 0..n {
         let i = (at + k + (if is_new { 1 } else { 0 })) % n

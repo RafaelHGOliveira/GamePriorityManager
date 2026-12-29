@@ -95,6 +95,23 @@ test "dragging the thumb scrolls the list, and changes nothing else" {
     }
 }
 
+test "a drag ends when its bar goes away" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(many())?
+        let (x, y) = r.pull(.Games, 100.0)
+        r.input(.Focus { id: search_field() })
+        r.input(.Commit { text: "game 101" })
+        assert r.scene.rect_of(thumb_of(.Games)).is_none()
+        r.input(.Up { x, y })
+        for _ in 0..8 { r.press(.Backspace) }
+        assert r.state.search == ""
+        r.wheel(-1_000_000.0)
+        assert r.check_thumb(.Games, 60) == 0.0
+        r.wheel(84.0)
+        assert r.scene.scroll_of(gpm.app.list_id()) == 84.0
+    }
+}
+
 test "Other Overrides have a bar too, and the wheel works over both" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         for i in 0..30 { gpm.priority.write(gpm.priority.ifeo(), "tool${10 + i}.exe", .Some(5), .None)? }

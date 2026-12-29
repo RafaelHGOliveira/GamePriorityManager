@@ -96,6 +96,7 @@ fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.
             // Only a new frame can bring other rows into view or change how tall a list is.
             if !(kind is ui.engine.FrameKind.Idle) {
                 s.follow_scrolls(mut w)
+                s.drop_lost_hint(mut w)
                 let exes = s.wanted_icons(w)
                 if !exes.is_empty() {
                     busy += 1

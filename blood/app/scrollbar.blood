@@ -108,7 +108,8 @@ fn State.scroll_from_bars(mut s: State, mut w: ui.Scene<Msg>) {
     let .Some(d) = s.bars.drag else { return }
     let at = w.eph.scroll_at(d.list.id(), w.now_ns).x
     let from = d.from ?? at
-    s.bars.drag = if d.ended { .None } else { .Some(BarDrag { from: .Some(from), ..d }) }
+    // `ui` ends a drag without a word when the thumb goes away.
+    s.bars.drag = if d.ended || !w.is_dragging() { .None } else { .Some(BarDrag { from: .Some(from), ..d }) }
     let .Some(bar) = s.bar(d.list) else { return }
     if bar.travel > 0.0 { let _ = w.eph.scroll_by(d.list.id(), from + d.dy * bar.most / bar.travel - at, bar.most, w.now_ns) }
 }

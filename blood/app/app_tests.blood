@@ -63,6 +63,7 @@ fn Running.frame(mut r: Running) {
         r.state.prepare(mut r.scene)
         let _ = r.scene.step_with(r.state, mut r.window, ui.OutlineText { advance: 6.0 }, gpm.app.draw)
         r.state.follow_scrolls(mut r.scene)
+        r.state.drop_lost_hint(mut r.scene)
         if !r.scene.wants_frame_now() { return }
     }
 }
@@ -421,6 +422,9 @@ test "typing in an open dropdown goes to the option that starts with it" {
         // Nothing starts with it.
         r.type_after(5000, "z")
         assert r.scene.focused() == gpm.app.menu_item(5)
+        // It was a new word all the same, so this is no "hn".
+        r.type_after(300, "n")
+        assert r.scene.focused() == gpm.app.menu_item(3)
         r.type_after(5000, "B")
         assert r.scene.focused() == gpm.app.menu_item(2)
         r.press(.Enter)

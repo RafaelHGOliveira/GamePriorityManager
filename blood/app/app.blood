@@ -345,6 +345,15 @@ pub fn skip_silent_stop(mut w: ui.Scene<Msg>, from: ui.Id) {
     }
 }
 
+/// Takes the explanation away when the mouse is no longer on what it explains. `ui` does not say so
+/// when that is gone from under a mouse that stays. Call it after each new frame.
+pub fn State.drop_lost_hint(mut s: State, mut w: ui.Scene<Msg>) {
+    let .Some(h) = s.hint else { return }
+    if w.eph.input_hover is .Some(at) && at.owner.key == h.mark.element(h.row).bits { return }
+    s.hint = .None
+    w.invalidate()
+}
+
 /// What depends on where the last frame put things. Call it before each frame.
 pub fn State.prepare(mut s: State, mut w: ui.Scene<Msg>) {
     if s.stale {
@@ -571,6 +580,19 @@ priv fn Mark.row(m: Mark, i: u64) -> ui.Id {
     match m {
         .Orphaned | .OtherFailed => other_id(i)
         .Name | .Linked | .Generic | .Debugger | .Failed => row_id(i)
+    }
+}
+
+/// What the mouse has to be on: the element `explain` follows.
+priv fn Mark.element(m: Mark, i: u64) -> ui.Id {
+    let line = m.row(i).child("line")
+    match m {
+        .Name => line.child("name")
+        .Linked => line.child("exe").child("linked")
+        .Generic => line.child("exe").child("generic")
+        .Debugger => line.child("exe").child("debugger")
+        .Orphaned => line.child("exe").child("orphaned")
+        .Failed | .OtherFailed => line.child("dot")
     }
 }
 
