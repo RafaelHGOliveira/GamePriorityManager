@@ -62,6 +62,9 @@ standard account on this PC. The other parts can stay here. The default of Windo
       sorted by name, each with its icon, Store and exe.
 - [ ] Compare with the Stores themselves. **See:** no game missing, and no tool, runtime or
       redistributable listed as a game. Write which Stores are installed here: `__`
+- [ ] Look for your ports and emulators, and for the Battle.net games. **See:** one row for each port ("Port") and
+      emulator ("Emulator"), on the exe that runs the game and not its launcher, and one for each installed edition
+      of a Battle.net game, without the Battle.net client. Installed here: `__`
 - [ ] Look in the folder. **See:** `games.json` next to `gpm.exe`.
 - [ ] Close and start again. **See:** the list at once, without "Scanning stores...".
 - [ ] Press Rescan. **See:** "Scanning stores..." again, Rescan faded until it ends, the same list.
@@ -364,8 +367,9 @@ Never have both open at once: each writes `games.json`.
 
 ## Not covered by this test
 
-- Stores that are not installed where it ran. Epic, GOG, EA and Ubisoft were never tried on real
+- Stores that are not installed where it ran. Epic, GOG, EA, Ubisoft and Rockstar were never tried on real
   installs: if one of them is installed here, say so in part 1.
+- Emulators and ports that are not installed where it ran.
 - A PC without Direct3D 12, where GPM should say why it cannot open.
 - A processor without AVX2.
 - Whether a game really runs on the chosen GPU: GPM only tells Windows.

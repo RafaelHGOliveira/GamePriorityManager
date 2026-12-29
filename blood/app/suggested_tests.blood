@@ -123,6 +123,7 @@ test "an answer given while a scan runs holds when it ends" {
                 let late: Option<gpm.app.Done> = if scan_ends_first { .Some(find.run()) } else { .None }
                 r.answer_offer(0, add)
                 r.state.finish(late ?? find.run())
+                r.scene.invalidate()
                 r.finish_load()
                 assert r.suggestions().is_empty() && !r.state.loading && r.status() == ""
                 assert r.rows().len() == (if add { 1 } else { 0 }) && r.suggestions_later().is_empty()
