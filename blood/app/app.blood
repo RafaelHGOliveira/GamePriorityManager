@@ -24,14 +24,14 @@ pub enum Mark { Linked, Generic, Debugger, Failed }
 @derive(Eq)
 pub enum Msg {
     Search(str)
-    OpenMenu(u64)
+    OpenMenu { row: u64, column: Column }
     CloseMenu
     /// The keyboard moves in the open menu; true is down.
     StepMenu(bool)
     Pick(u64)
-    /// The keyboard goes from this row to the next one; true is down.
-    StepRow { row: u64, down: bool }
-    FocusRow(u64)
+    /// The keyboard goes from this row to the next one, in the same column; true is down.
+    StepRow { row: u64, column: Column, down: bool }
+    FocusRow { row: u64, column: Column }
     Hover { row: u64, mark: Option<Mark> }
     Discard
     Apply
@@ -119,43 +119,75 @@ fn State.matches(s: State, i: u64) -> bool {
     s.search.trim().is_empty() || std.text.lower(s.rows[i].game.name).contains(std.text.lower(s.search))
 }
 
-/// The option showing for row `i`; `.None` for a value GPM does not offer.
-priv fn State.chosen(s: State, i: u64) -> Option<u64> {
+/// The option showing in `column` for row `i`; `.None` for a value GPM does not offer.
+priv fn State.chosen(s: State, i: u64, column: Column) -> Option<u64> {
     let .Some(e) = s.rows[i].edit else { return .None }
-    for k in 0..CPU_CHOICES.len() { if CPU_CHOICES[k] == s.changes.overrides[e].cpu { return .Some(k) } }
-    .None
+    match column {
+        .Cpu => {
+            for k in 0..CPU_CHOICES.len() { if CPU_CHOICES[k] == s.changes.overrides[e].cpu { return .Some(k) } }
+            .None
+        }
+        .Io => io_chosen(s.changes.overrides[e])
+    }
+}
+
+/// What the button of a dropdown says.
+priv fn State.chosen_label(s: State, i: u64, column: Column) -> str {
+    let .Some(k) = s.chosen(i, column) else { return "" }
+    match column {
+        .Cpu => CPU_LABELS[k].clone()
+        .Io => IO_LABELS[k].clone()
+    }
 }
 
 pub fn list_id() -> ui.Id { ui.key("window").child("root").child("card").child("rows") }
 
 pub fn row_id(i: u64) -> ui.Id { list_id().index(i) }
 
-pub fn cpu_button(i: u64) -> ui.Id { row_id(i).child("line").child("cpu").child("choice").child("button") }
+/// The button of the dropdown of row `i` in `column`.
+pub fn choice_button(i: u64, column: Column) -> ui.Id {
+    let line = row_id(i).child("line")
+    let cell = match column {
+        .Cpu => line.child("cpu")
+        .Io => line.child("io")
+    }
+    cell.child("choice").child("button")
+}
+
+pub fn cpu_button(i: u64) -> ui.Id { choice_button(i, .Cpu) }
 
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Search(text) => s.search = move text
-        .OpenMenu(row) => {
-            let at = s.chosen(row) ?? 0
-            s.menu = .Some(Menu { row, at, anchor: nowhere() })
+        .OpenMenu { row, column } => {
+            let at = s.chosen(row, column) ?? 0
+            s.menu = .Some(Menu { row, column, at, anchor: nowhere() })
             s.hint = .None
             cmds.focus(menu_item(at))
         }
         .CloseMenu => s.close_menu(mut cmds)
         .StepMenu(down) => {
             let .Some(m) = s.menu else { return }
-            let last = CPU_LABELS.len() - 1
+            let last = match m.column {
+                .Cpu => CPU_LABELS.len() - 1
+                .Io => IO_LABELS.len() - 1
+            }
             let at = if down { std.num.min(m.at + 1, last) } else if m.at > 0 { m.at - 1 } else { 0 }
             s.menu = .Some(Menu { at, ..m })
             cmds.focus(menu_item(at))
         }
         .Pick(option) => {
             let .Some(m) = s.menu else { return }
-            if s.rows[m.row].edit is .Some(e) { s.changes.overrides[e].cpu = CPU_CHOICES[option] }
+            if s.rows[m.row].edit is .Some(e) {
+                match m.column {
+                    .Cpu => s.changes.overrides[e].cpu = CPU_CHOICES[option]
+                    .Io => s.changes.overrides[e].io = IO_CHOICES[option]
+                }
+            }
             s.close_menu(mut cmds)
         }
-        .StepRow { row, down } => s.step_row(row, down, mut cmds)
-        .FocusRow(row) => cmds.focus(cpu_button(row))
+        .StepRow { row, column, down } => s.step_row(row, column, down, mut cmds)
+        .FocusRow { row, column } => cmds.focus(choice_button(row, column))
         .Hover { row, mark } => s.hint = if mark is .Some(m) { .Some(Hint { row, mark: m, anchor: nowhere() }) } else { .None }
         .Discard => {
             s.changes.discard()
@@ -179,13 +211,13 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 
 /// The focus goes back to the button, so the keyboard continues from there.
 priv fn State.close_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.menu is .Some(m) { cmds.focus(cpu_button(m.row)) }
+    if s.menu is .Some(m) { cmds.focus(choice_button(m.row, m.column)) }
     s.menu = .None
 }
 
 /// The keyboard goes to the next row that has a dropdown. Tab alone stops at the rows on screen,
 /// because `ui` does not focus what is scrolled out: hence first the scroll, then the focus.
-priv fn State.step_row(mut s: State, row: u64, down: bool, mut cmds: ui.Cmds<Msg>) {
+priv fn State.step_row(mut s: State, row: u64, column: Column, down: bool, mut cmds: ui.Cmds<Msg>) {
     let target: Option<u64> = .None
     for i in 0..s.rows.len() {
         if s.rows[i].edit.is_none() || !s.matches(i) { continue }
@@ -193,7 +225,7 @@ priv fn State.step_row(mut s: State, row: u64, down: bool, mut cmds: ui.Cmds<Msg
     }
     let .Some(i) = target else { return }
     s.reveal = .Some(i)
-    cmds.after(std.time.millis(1), .FocusRow(i))
+    cmds.after(std.time.millis(1), .FocusRow { row: i, column })
 }
 
 /// Whether `id` only listens to the mouse: there is nothing to press or type in.
@@ -247,7 +279,7 @@ pub fn State.prepare(mut s: State, mut w: ui.Scene<Msg>) {
             if w.eph.scroll_by(list_id(), by, w.scroll_of(list_id()) + std.num.max(by, 0.0), w.now_ns) { w.invalidate() }
         }
     }
-    if s.menu is .Some(m) && w.rect_of(cpu_button(m.row)) is .Some(anchor) && anchor != m.anchor {
+    if s.menu is .Some(m) && w.rect_of(choice_button(m.row, m.column)) is .Some(anchor) && anchor != m.anchor {
         s.menu = .Some(Menu { anchor, ..m })
         w.invalidate()
     }
@@ -306,6 +338,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     v.text_box("store", "SOURCE", .Fixed(STORE_W), .Hug, head)
                     v.text_box("exe", "EXECUTABLE", .Fixed(EXE_W), .Hug, head)
                     v.text_box("cpu", "CPU", .Fixed(CPU_W), .Hug, head)
+                    if s.settings.io_column {
+                        v.spacer("io_gap", .Fixed(IO_GAP), .Hug)
+                        v.text_box("io", "I/O", .Fixed(IO_W), .Hug, head)
+                    }
                     v.spacer("dot", .Fixed(DOT_W), .Hug)
                 }
                 v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule })
@@ -324,7 +360,13 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
         if s.hint is .Some(h) { draw_hint(h, s.mark_text(h.row, h.mark), p, mut v) }
-        if s.menu is .Some(m) { draw_menu(m, CPU_LABELS, s.chosen(m.row), p, mut v) }
+        if s.menu is .Some(m) {
+            let chosen = s.chosen(m.row, m.column)
+            match m.column {
+                .Cpu => draw_menu(m, CPU_LABELS, chosen, p, mut v)
+                .Io => draw_menu(m, IO_LABELS, chosen, p, mut v)
+            }
+        }
         if s.settings_open { draw_settings(s, p, mut v) }
     }
 }
@@ -366,8 +408,9 @@ priv fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
             }
             if is_manual { draw_remove(i, p, mut v) }
             v.col("cpu", ui.Box { w: .Fixed(CPU_W), h: .Fixed(BUTTON_H) }) { mut v =>
-                if row.edit is .Some(_) { draw_choice(s, i, mut v) }
+                if row.edit is .Some(_) { draw_choice(s, i, .Cpu, mut v) }
             }
+            if s.settings.io_column { draw_io(s, i, mut v) }
             v.col("dot", ui.Box { w: .Fixed(DOT_W) }) { mut v =>
                 if s.is_pending(i) { v.text_box("text", "●", .Fill, .Hug, dot) }
             }
@@ -377,7 +420,7 @@ priv fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
 }
 
 /// The button of a dropdown; `draw_menu` draws what it opens. Up and Down go to the next row.
-priv fn draw_choice(s: State, i: u64, mut v: ui.View<Msg>) {
+fn draw_choice(s: State, i: u64, column: Column, mut v: ui.View<Msg>) {
     let p = s.palette()
     let t = p.base
     let button = v.style(ui.Style {
@@ -385,12 +428,12 @@ priv fn draw_choice(s: State, i: u64, mut v: ui.View<Msg>) {
         font: ui.Font.sized(13.0, ui.FACE_REGULAR), pad: ui.Insets { left: 10.0, top: 8.0, right: 28.0, bottom: 8.0 }
     })
     let arrow = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: 8.0, bottom: 0.0 } })
-    let is_open = s.menu is .Some(m) && m.row == i
+    let is_open = s.menu is .Some(m) && m.row == i && m.column == column
     v.stack("choice", ui.Box { h: .Fill }) { mut v =>
-        v.button_box("button", if s.chosen(i) is .Some(k) { CPU_LABELS[k] } else { "" }, .Fill, .Fill, button, .OpenMenu(i))
+        v.button_box("button", s.chosen_label(i, column), .Fill, .Fill, button, .OpenMenu { row: i, column })
         v.describe(if is_open { ui.EXPANDED } else { 0 }, "")
-        v.on_key(.Down, ui.Mods {}, .StepRow { row: i, down: true })
-        v.on_key(.Up, ui.Mods {}, .StepRow { row: i, down: false })
+        v.on_key(.Down, ui.Mods {}, .StepRow { row: i, column, down: true })
+        v.on_key(.Up, ui.Mods {}, .StepRow { row: i, column, down: false })
         v.row("arrow", ui.Box { h: .Fill, align: .Center, justify: .End, style: arrow }) { mut v =>
             v.decorative()
             v.system_symbol("symbol", "chevron.down", 14.0, 11.0, 1, .Color { color: t.muted })
