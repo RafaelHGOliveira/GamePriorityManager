@@ -15,6 +15,8 @@ pub fn Edit.is_pending(e: Edit) -> bool { e.cpu != e.now.cpu || e.io != e.now.io
 pub struct PendingChanges {
     /// One per exe filename, so Linked Rows cannot disagree: they refer to the same entry.
     pub overrides: Vec<Edit> = []
+    /// One per exe path.
+    pub graphics: Vec<GraphicsEdit> = []
 }
 
 /// Reads what Windows has for these exes; repeated names, in any case, give one entry.
@@ -37,6 +39,7 @@ pub fn PendingChanges.find(p: PendingChanges, exe: str) -> Option<u64> {
 pub fn PendingChanges.count(p: PendingChanges) -> u64 {
     let n: u64 = 0
     for e in p.overrides { if e.is_pending() { n += 1 } }
+    for e in p.graphics { if e.is_pending() { n += 1 } }
     n
 }
 
@@ -47,6 +50,7 @@ pub fn PendingChanges.discard(mut p: PendingChanges) {
         p.overrides[i].io = p.overrides[i].now.io
         p.overrides[i].error = .None
     }
+    p.discard_graphics()
 }
 
 /// The batch for the Elevated Worker. Both values of an exe go together, because a missing one

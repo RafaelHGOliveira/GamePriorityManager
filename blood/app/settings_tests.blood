@@ -38,7 +38,6 @@ test "saving a setting leaves the rest of games.json alone" {
             detected_games: [gpm.library.Game { name: "Doom", store: .Steam, install_dir: .Some("C:\\d"), exe_path: .None }]
             managed_exes: ["a.exe"]
             show_io_column: true
-            show_windowed_column: true
             beta_sources_enabled: true
             theme: "dark"
         }
@@ -118,6 +117,11 @@ test "the settings work by keyboard alone, and Escape closes the panel" {
         r.turn()
         assert saved()?.theme == "light" && r.scene.focused() == gpm.app.theme_choice("light")
         r.press(.Tab)
+        assert r.scene.focused() == gpm.app.settings_check("windowed")
+        r.press(.Space)
+        r.turn()
+        assert saved()?.show_windowed_column && r.scene.focused() == gpm.app.settings_check("windowed")
+        r.press(.Tab)
         assert r.scene.focused() == gpm.app.theme_choice("auto")
         r.press(.Escape)
         assert r.text(gpm.app.theme_choice("auto")) == .None
@@ -139,7 +143,8 @@ test "Tab stops only at what can be used, in both directions" {
         let bar = root().child("bar")
         let stops = [
             search_field(), tools.child("settings"), tools.child("rescan"), tools.child("add")
-            gpm.app.remove_button(0), gpm.app.cpu_button(0), gpm.app.remove_button(1), gpm.app.cpu_button(1)
+            gpm.app.remove_button(0), gpm.app.cpu_button(0), gpm.app.choice_button(0, .Gpu)
+            gpm.app.remove_button(1), gpm.app.cpu_button(1), gpm.app.choice_button(1, .Gpu)
             bar.child("discard"), bar.child("apply")
         ]
         for round in 0..2 {
@@ -155,9 +160,10 @@ test "Tab stops only at what can be used, in both directions" {
         r.input(.Focus { id: gpm.app.settings_button() })
         r.press(.Enter)
         assert r.scene.focused() == gpm.app.theme_choice("auto")
-        for name in ["light", "dark", "auto", "light"] {
+        let panel = [gpm.app.settings_check("windowed"), gpm.app.theme_choice("light"), gpm.app.theme_choice("dark"), gpm.app.theme_choice("auto")]
+        for i in 0..panel.len() + 1 {
             r.tab(true)
-            assert r.scene.focused() == gpm.app.theme_choice(name) && r.scene.focus_visible()
+            assert r.scene.focused() == panel[i % panel.len()] && r.scene.focus_visible()
         }
     }
 }

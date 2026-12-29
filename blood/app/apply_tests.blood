@@ -231,8 +231,8 @@ test "Apply works by keyboard and keeps the focus" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
         let r = start(["a"])?
         r.choose(0, 5)
-        r.press(.Tab)
-        r.press(.Tab)
+        // Past the GPU of the row and Discard.
+        for _ in 0..3 { r.press(.Tab) }
         assert r.scene.focused() == root().child("bar").child("apply")
         r.press(.Enter)
         r.work()

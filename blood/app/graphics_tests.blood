@@ -1,0 +1,296 @@
+/// Graphics Preferences through the running app: the two columns, what is pending, and Apply.
+namespace gpm.app.app_tests
+
+/// The exe path `start` gives a game.
+fn path_of(name: str) -> str { "C:\\g\\$name\\$name.EXE" }
+
+fn gpu_value(path: str) -> Option<str> needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    gpm.win.Registry.get_str(gpm.graphics.key(), "", path)?
+}
+
+fn set_gpu_value(path: str, value: str) needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    gpm.win.Registry.set_str(gpm.graphics.key(), "", path, value)?
+}
+
+/// What is shown in row `i`; `.None` when there is nothing to choose with.
+fn Running.gpu(r: Running, i: u64) -> Option<str> { r.text(gpm.app.choice_button(i, .Gpu)) }
+
+fn Running.windowed(r: Running, i: u64) -> Option<str> { r.text(gpm.app.choice_button(i, .Windowed)) }
+
+fn Running.choose_gpu(mut r: Running, row: u64, option: u64) {
+    r.click(gpm.app.choice_button(row, .Gpu))
+    r.click(gpm.app.menu_item(option))
+}
+
+fn Running.choose_windowed(mut r: Running, row: u64, option: u64) {
+    r.click(gpm.app.choice_button(row, .Windowed))
+    r.click(gpm.app.menu_item(option))
+}
+
+fn Running.toggle_windowed_column(mut r: Running) needs { std.sys.Fs, gpm.win.Registry } {
+    r.click(gpm.app.settings_button())
+    r.click(gpm.app.settings_check("windowed"))
+    r.turn()
+    r.press(.Escape)
+}
+
+/// Clicks Apply and lets all of it end, prompt included.
+fn Running.apply_all(mut r: Running) needs { std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker } {
+    r.click_apply()
+    while r.state.take_job() is .Some(job) { r.end(job) }
+    assert !r.state.applying
+}
+
+test "each row shows the Graphics Preference Windows has now" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        set_gpu_value(path_of("b"), "GpuPreference=1;SwapEffectUpgradeEnable=1;")?
+        set_gpu_value("c:\\G\\C\\c.exe", "SwapEffectUpgradeEnable=0;GpuPreference=2;")?
+        set_gpu_value(path_of("d"), "GpuPreference=9;SwapEffectUpgradeEnable=9;")?
+        let r = start(["a", "b", "c", "d"])?
+        r.toggle_windowed_column()
+        assert r.gpu(0) == .Some("Windows default") && r.windowed(0) == .Some("Default")
+        assert r.gpu(1) == .Some("Power saving") && r.windowed(1) == .Some("On")
+        assert r.gpu(2) == .Some("High performance") && r.windowed(2) == .Some("Off")
+        // A value GPM does not know reads as Default, as in v1.2.0.
+        assert r.gpu(3) == .Some("Windows default") && r.windowed(3) == .Some("Default")
+        assert r.count() == "0 pending"
+        assert gpm.app.GPU_LABELS == ["Windows default", "Power saving", "High performance"]
+        assert gpm.app.WINDOWED_LABELS == ["Default", "On", "Off"]
+    }
+}
+
+test "a row without an exe has no Graphics Preference to edit" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start_with([manual("lost", .None)])?
+        r.toggle_windowed_column()
+        assert r.rows() == ["lost/Manual/"] && r.gpu(0) == .None && r.windowed(0) == .None
+    }
+}
+
+test "the Windowed column is hidden until the settings show it, which is saved and survives a restart" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let head = root().child("card").child("head")
+        let r = start(["a"])?
+        assert r.text(head.child("gpu")) == .Some("GPU")
+        assert r.text(head.child("windowed")) == .None && r.windowed(0) == .None
+        r.toggle_windowed_column()
+        assert r.text(head.child("windowed")) == .Some("WINDOWED") && r.windowed(0) == .Some("Default")
+        assert saved()?.show_windowed_column
+
+        let again = open()
+        assert again.windowed(0) == .Some("Default")
+        again.toggle_windowed_column()
+        assert again.windowed(0) == .None && !saved()?.show_windowed_column
+    }
+}
+
+test "Linked Rows keep their own Graphics Preference, and rows with the same path share one" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start_with([
+            manual("one", .Some("C:\\1\\cs2.exe")), manual("one again", .Some("c:\\1\\CS2.exe")), manual("two", .Some("D:\\2\\CS2.exe"))
+        ])?
+        assert has_mark(r, 0, "linked") && has_mark(r, 2, "linked")
+        r.choose_gpu(0, 2)
+        assert r.gpu(0) == .Some("High performance") && r.gpu(1) == .Some("High performance") && r.gpu(2) == .Some("Windows default")
+        assert r.has_dot(0) && r.has_dot(1) && !r.has_dot(2)
+        assert r.count() == "1 pending"
+        // Apart from the Priority Override, which all three share.
+        r.choose(2, 5)
+        assert r.has_dot(2) && r.count() == "2 pending"
+    }
+}
+
+test "the dot follows either half of the row, and Discard restores both" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        set_gpu_value(path_of("a"), "GpuPreference=1;")?
+        let before = gpm.win.MemoryRegistry.dump()
+        let r = start(["a"])?
+        r.toggle_windowed_column()
+        r.choose_gpu(0, 2)
+        r.choose_windowed(0, 1)
+        // One per exe path, however many of its two values changed.
+        assert r.has_dot(0) && r.count() == "1 pending"
+        r.choose(0, 5)
+        assert r.count() == "2 pending"
+        r.choose(0, 0)
+        assert r.has_dot(0) && r.count() == "1 pending"
+        r.choose_windowed(0, 0)
+        r.choose_gpu(0, 1)
+        assert !r.has_dot(0) && r.count() == "0 pending"
+
+        r.choose(0, 5)
+        r.choose_gpu(0, 0)
+        r.choose_windowed(0, 2)
+        r.click(root().child("bar").child("discard"))
+        assert r.cpu(0) == .Some("Default") && r.gpu(0) == .Some("Power saving") && r.windowed(0) == .Some("Default")
+        assert !r.has_dot(0) && r.count() == "0 pending"
+        assert gpm.win.MemoryRegistry.dump() == before
+    }
+}
+
+test "changing only Graphics Preferences raises no prompt and leaves everything else as it was" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        set_gpu_value(path_of("a"), "AutoHDREnable=2097;GpuPreference=1;")?
+        set_gpu_value(path_of("b"), "GpuPreference=2;")?
+        set_gpu_value("D:\\other\\other.exe", "GpuPreference=1;")?
+        let r = start(["a", "b"])?
+        r.toggle_windowed_column()
+        r.choose_gpu(0, 2)
+        r.choose_windowed(0, 2)
+        r.choose_gpu(1, 0)
+        r.apply_all()
+        assert gpm.win.WorkerControl.prompts() == 0
+        assert gpu_value(path_of("a"))? == .Some("AutoHDREnable=2097;GpuPreference=2;SwapEffectUpgradeEnable=0;")
+        assert gpu_value(path_of("b"))? == .None
+        assert gpu_value("D:\\other\\other.exe")? == .Some("GpuPreference=1;")
+        assert gpm.win.MemoryRegistry.dump().len() == 2
+        assert r.count() == "0 pending" && !r.has_dot(0) && r.status() == ""
+        assert r.gpu(0) == .Some("High performance") && r.gpu(1) == .Some("Windows default")
+        // GPM manages Priority Overrides only.
+        assert managed()?.is_empty()
+    }
+}
+
+test "a change in the Windowed column counts and is applied when it is hidden" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.toggle_windowed_column()
+        r.choose_windowed(0, 1)
+        r.toggle_windowed_column()
+        assert r.windowed(0) == .None && r.has_dot(0) && r.count() == "1 pending"
+        r.apply_all()
+        assert gpu_value(path_of("a"))? == .Some("SwapEffectUpgradeEnable=1;") && r.count() == "0 pending"
+    }
+}
+
+test "Graphics Preferences are written before the prompt" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.choose_gpu(0, 2)
+        r.choose(0, 5)
+        r.click_apply()
+        r.work()
+        assert gpm.win.WorkerControl.prompts() == 0 && r.state.applying
+        assert gpu_value(path_of("a"))? == .Some("GpuPreference=2;") && cpu_of("a.exe")? == .None
+        assert r.count() == "1 pending"
+        r.work()
+        assert gpm.win.WorkerControl.prompts() == 1 && !r.state.applying
+        assert cpu_of("a.exe")? == .Some(3) && r.count() == "0 pending" && r.status() == ""
+    }
+}
+
+test "a declined prompt says the GPU changes were applied, only when one was" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        gpm.win.WorkerControl.next(.Decline)
+        r.choose_gpu(0, 2)
+        r.choose(0, 5)
+        r.apply_all()
+        assert r.status() == "Apply cancelled — GPU changes were applied, CPU/I-O changes are still pending"
+        assert gpu_value(path_of("a"))? == .Some("GpuPreference=2;") && r.count() == "1 pending"
+
+        // The one before does not count.
+        r.apply_all()
+        assert r.status() == "Apply cancelled"
+
+        // Nor does one that failed.
+        gpm.win.MemoryRegistry.deny("", path_of("a"))
+        r.choose_gpu(0, 1)
+        r.apply_all()
+        assert r.status() == "Apply cancelled" && r.count() == "2 pending"
+        assert r.row_error(0) == .Some("access denied")
+    }
+}
+
+test "a refused batch says the GPU changes were applied, only when one was" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.choose_gpu(0, 2)
+        // The app never offers Realtime: a tampered state stands in for a tampered file.
+        r.state.changes.overrides[0].cpu = .Some(4)
+        r.apply_all()
+        assert r.status() == "Apply failed: invalid cpu value 4 for a.exe. GPU changes were applied; CPU/I-O rows still marked pending were not written."
+        assert gpu_value(path_of("a"))? == .Some("GpuPreference=2;") && cpu_of("a.exe")? == .None && r.count() == "1 pending"
+        r.apply_all()
+        assert r.status() == "Apply failed: invalid cpu value 4 for a.exe. Rows still marked pending were not written."
+    }
+}
+
+test "a Graphics Preference that cannot be written stays pending with its error, and a retry clears it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["bad", "good"])?
+        r.choose_gpu(0, 2)
+        r.choose_gpu(1, 2)
+        gpm.win.MemoryRegistry.deny("", path_of("bad"))
+        r.apply_all()
+        assert r.count() == "1 pending" && r.has_dot(0) && !r.has_dot(1) && r.status() == ""
+        assert r.row_error(0) == .Some("access denied") && r.gpu(0) == .Some("High performance")
+        assert gpu_value(path_of("bad"))? == .None && gpu_value(path_of("good"))? == .Some("GpuPreference=2;")
+        gpm.win.MemoryRegistry.deny("", "")
+        r.apply_all()
+        assert r.count() == "0 pending" && gpu_value(path_of("bad"))? == .Some("GpuPreference=2;")
+        r.choose_gpu(0, 1)
+        assert r.has_dot(0) && r.row_error(0) == .None
+    }
+}
+
+test "Discard clears the error of a Graphics Preference" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["bad"])?
+        r.choose_gpu(0, 2)
+        gpm.win.MemoryRegistry.deny("", path_of("bad"))
+        r.apply_all()
+        r.click(root().child("bar").child("discard"))
+        r.choose_gpu(0, 2)
+        assert r.has_dot(0) && r.row_error(0) == .None
+    }
+}
+
+test "a GPU picked while an Apply runs stays pending" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.choose_gpu(0, 2)
+        r.click_apply()
+        let .Some(job) = r.state.take_job() else { assert false; return }
+        r.choose_gpu(0, 1)
+        r.end(job)
+        assert gpu_value(path_of("a"))? == .Some("GpuPreference=2;")
+        assert r.gpu(0) == .Some("Power saving") && r.count() == "1 pending"
+    }
+}
+
+test "Up and Down stay in the GPU column, and its menu works by keyboard" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(["a", "b"])?
+        r.input(.Focus { id: gpm.app.choice_button(0, .Gpu) })
+        r.step(.Down)
+        assert r.scene.focused() == gpm.app.choice_button(1, .Gpu)
+        r.press(.Enter)
+        assert r.scene.focused() == gpm.app.menu_item(0)
+        for _ in 0..5 { r.press(.Down) }
+        assert r.scene.focused() == gpm.app.menu_item(2)
+        r.press(.Enter)
+        assert r.gpu(1) == .Some("High performance") && r.gpu(0) == .Some("Windows default")
+        assert r.scene.focused() == gpm.app.choice_button(1, .Gpu)
+    }
+}
+
+test "with the Windowed column on, every column and its menu fit in the window" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(["a"])?
+        r.toggle_windowed_column()
+        let .Some(name) = r.scene.rect_of(cell(0, "name")) else { assert false; return }
+        let .Some(gpu) = r.scene.rect_of(cell(0, "gpu")) else { assert false; return }
+        let .Some(windowed) = r.scene.rect_of(cell(0, "windowed")) else { assert false; return }
+        let .Some(dot) = r.scene.rect_of(cell(0, "dot")) else { assert false; return }
+        assert name.w > 150.0 && gpu.x + gpu.w <= windowed.x && windowed.x + windowed.w <= dot.x
+        assert dot.x + dot.w <= gpm.app.WIDTH
+        let head = root().child("card").child("head")
+        let .Some(gpu_head) = r.scene.rect_of(head.child("gpu")) else { assert false; return }
+        let .Some(windowed_head) = r.scene.rect_of(head.child("windowed")) else { assert false; return }
+        assert gpu_head.x == gpu.x && windowed_head.x == windowed.x
+        r.click(gpm.app.choice_button(0, .Windowed))
+        let .Some(item) = r.scene.rect_of(gpm.app.menu_item(2)) else { assert false; return }
+        assert item.x >= windowed.x && item.x + item.w <= windowed.x + windowed.w
+    }
+}

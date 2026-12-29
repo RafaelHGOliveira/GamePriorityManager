@@ -82,7 +82,10 @@ priv fn State.show(mut s: State, found: Vec<gpm.library.Game>, move changes: gpm
     s.icons.retry_missing()
     for g in games {
         let row = Row { game: g.clone(), edit: .None, linked: false }
-        if g.exe_path is .Some(path) { row.icon = .Some(s.icons.entry(path)) }
+        if g.exe_path is .Some(path) {
+            row.icon = .Some(s.icons.entry(path))
+            row.graphics = s.changes.find_graphics(path)
+        }
         if g.exe_name() is .Some(exe) {
             row.edit = s.changes.find(exe)
             let same: u64 = 0

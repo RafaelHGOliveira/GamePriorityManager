@@ -3,9 +3,14 @@
 /// Here each is a layer over the whole window, placed below its anchor, or above without room.
 namespace gpm.app
 
+/// The columns with a dropdown.
+@derive(Copy, Eq)
+pub enum Column { Cpu, Gpu, Windowed }
+
 @derive(Copy)
 pub struct Menu {
     pub row: u64
+    pub column: Column
     /// The option the keyboard is on.
     pub at: u64
     /// The button. Known only after a frame, so `State.prepare` fills it.
