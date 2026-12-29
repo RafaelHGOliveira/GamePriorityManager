@@ -29,19 +29,44 @@ fn work(jobs: std.sync.Channel<gpm.app.Job>, done: std.sync.Channel<gpm.app.Done
     }
 }
 
-/// `ui.Window.run_with`, with `State.prepare` before each frame and the jobs on two other threads.
-fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker, std.tasks.Tasks } {
+/// A background thread of its own for icons: an exe on a slow disk holds back no Apply, load or scan.
+fn work_icons(exes: std.sync.Channel<Vec<str>>, done: std.sync.Channel<Vec<Option<gpm.win.Icon>>>) needs { gpm.win.ExeIcons } {
+    loop {
+        let batch = exes.recv() catch { std.sync.ChannelClosed {} => break }
+        let _ = done.try_send(gpm.app.read_icons(batch))
+    }
+}
+
+/// Puts the icons of a batch in the window.
+fn upload_icons(mut sh: ui.Window, mut s: gpm.app.State, read: Vec<Option<gpm.win.Icon>>) needs { ui.WindowHost } {
+    for up in s.finish_icons(read) {
+        let image = sh.replace_image(up.old, up.icon.rgba.view_of(), up.icon.size, up.icon.size)
+        if image.is_none() { sh.release_image(up.old) }
+        s.icon_uploaded(up.slot, image)
+    }
+}
+
+/// `ui.Window.run_with`, with `State.prepare` before each frame and the jobs and icons on other threads.
+fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker, gpm.win.ExeIcons, std.tasks.Tasks } {
     let w = ui.Scene.open<gpm.app.Msg>(4096, gpm.app.WIDTH, gpm.app.HEIGHT)
     let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let jobs: std.sync.Channel<gpm.app.Job> = std.sync.Channel.new(0)
     let searches: std.sync.Channel<gpm.app.Job> = std.sync.Channel.new(0)
     let done: std.sync.Channel<gpm.app.Done> = std.sync.Channel.new(0)
+    let icons: std.sync.Channel<Vec<str>> = std.sync.Channel.new(0)
+    let icons_done: std.sync.Channel<Vec<Option<gpm.win.Icon>>> = std.sync.Channel.new(0)
     scope {
         let background = fork { work(jobs, done) }
         let searching = fork { work(searches, done) }
+        let drawing = fork { work_icons(icons, icons_done) }
         let open = true
         let busy: u64 = 0
         while open {
+            if icons_done.try_recv() is .Ok(read) {
+                busy -= 1
+                upload_icons(mut sh, mut s, read)
+                w.invalidate()
+            }
             if done.try_recv() is .Ok(result) {
                 busy -= 1
                 s.finish(result)
@@ -56,6 +81,14 @@ fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.
             // Windows can refuse a frame that comes too soon after another. It stays pending, and has to
             // be presented again or the screen shows the one before until the next event.
             if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() { let _ = sh.present(mut w, kind, w.wants_frame()) }
+            // Only a new frame can bring other rows into view.
+            if !(kind is ui.engine.FrameKind.Idle) {
+                let exes = s.wanted_icons(w)
+                if !exes.is_empty() {
+                    busy += 1
+                    let _ = icons.try_send(move exes)
+                }
+            }
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
             let wait = if w.wants_frame() || sh.has_pending_submit() { ACTIVE_MS } else if busy > 0 { JOB_MS } else { IDLE_MS }
             open = sh.poll_inputs_with(wait, mut into, mut w, mut s, ui.OutlineText {}, gpm.app.draw) { mut st, move msg, move cmds =>
@@ -69,9 +102,13 @@ fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.
         if busy > 0 { Win.exit(0) }
         std.sync.Channel.close(jobs)
         std.sync.Channel.close(searches)
+        std.sync.Channel.close(icons)
         let _ = background.join()
         let _ = searching.join()
+        let _ = drawing.join()
     }
+    std.sync.Channel.release(move icons)
+    std.sync.Channel.release(move icons_done)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move searches)
     std.sync.Channel.release(move done)
@@ -84,7 +121,7 @@ pub fn main() -> u8 {
         if args.len() == 2 && args[0] == "--apply" {
             return provide { gpm.win.Advapi, gpm.win.Registry.Live } { gpm.worker.run(args[1], gpm.priority.ifeo()) }
         }
-        provide { ui.WindowHost, gpm.win.Advapi, gpm.win.Registry.Live, gpm.win.Shell, gpm.win.ElevatedWorker.Live, Win, std.tasks.PoolTasks } {
+        provide { ui.WindowHost, gpm.win.Advapi, gpm.win.Registry.Live, gpm.win.Shell, gpm.win.ElevatedWorker.Live, gpm.win.Icons, gpm.win.ExeIcons.Live, Win, std.tasks.PoolTasks } {
             let sh = ui.Window.open(gpm.app.WIDTH, gpm.app.HEIGHT, gpm.app.TITLE, .Dark, .Standard {})
             if !sh.is_open() {
                 tell("GPM could not open its window. It needs Direct3D 12: update Windows and the graphics driver, then try again.")

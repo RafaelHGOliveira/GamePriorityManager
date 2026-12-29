@@ -1,0 +1,192 @@
+/// Icons through the running app, with a graphics card made of a list.
+namespace gpm.app.app_tests
+
+/// What each image slot of the window holds: the path of the exe it came from.
+struct Card { held: Vec<str> = [], uploads: u64 = 0 }
+
+/// An id for the slot. Only equality matters, and `ui` lets no one else make more than 64.
+fn card_id(slot: u64) -> ui.ImageId {
+    let .Some(id) = ui.ExternalSlot.new((slot % 64 + 1).to_u32()) else { return ui.ImageId.none() }
+    ui.ImageId.external(id)
+}
+
+/// Runs one batch of icons as the icon thread and the UI loop do; false when none was wanted.
+fn Running.icon_batch(mut r: Running, mut card: Card) -> bool needs { gpm.win.ExeIcons } {
+    let exes = r.state.wanted_icons(r.scene)
+    if exes.is_empty() { return false }
+    // Nothing else is asked for meanwhile.
+    assert r.state.wanted_icons(r.scene).is_empty()
+    r.end_icons(gpm.app.read_icons(exes), mut card)
+    true
+}
+
+fn Running.end_icons(mut r: Running, read: Vec<Option<gpm.win.Icon>>, mut card: Card) {
+    for up in r.state.finish_icons(read) {
+        let exe = std.text.from_utf8_lossy(up.icon.rgba.view_of())
+        if up.slot == card.held.len() {
+            assert up.old.is_none()
+            card.held.push("")
+        }
+        assert up.old.is_none() || up.old == card_id(up.slot)
+        card.held[up.slot] = ""
+        assert !card.held.contains(exe)
+        card.held[up.slot] = move exe
+        card.uploads += 1
+        r.state.icon_uploaded(up.slot, card_id(up.slot))
+    }
+    assert card.held.len() < 256
+    r.scene.invalidate()
+    r.frame()
+}
+
+fn Running.all_icons(mut r: Running, mut card: Card) needs { gpm.win.ExeIcons } { while r.icon_batch(mut card) {} }
+
+fn icon_cell(i: u64) -> ui.Id { cell(i, "icon") }
+
+/// The exe whose icon is drawn in row `i`; `.None` when the place is empty.
+fn Running.icon(r: Running, i: u64, card: Card) -> Option<str> {
+    let d = r.scene.slab.v.decl
+    let .Some(node) = d.find(icon_cell(i).child("image")) else { return .None }
+    for shown in d.images {
+        if shown.node != node { continue }
+        // The ids repeat every 64 slots, the exe tells which one it is.
+        for slot in 0..card.held.len() {
+            if card_id(slot) == shown.image && r.state.rows[i].game.exe_path == .Some(card.held[slot].clone()) { return .Some(card.held[slot].clone()) }
+        }
+        return .Some("wrong icon")
+    }
+    .None
+}
+
+/// How many rows are on screen, even in part. All of them must have their own icon.
+fn Running.check_icons(r: Running, card: Card) -> u64 {
+    let .Some(list) = r.scene.rect_of(gpm.app.list_id()) else { assert false; return 0 }
+    let seen: u64 = 0
+    for i in 0..r.state.rows.len() {
+        let .Some(row) = r.scene.rect_of(gpm.app.row_id(i)) else { continue }
+        if row.y + row.h <= list.y || row.y >= list.y + list.h { continue }
+        seen += 1
+        assert r.icon(i, card) == r.state.rows[i].game.exe_path
+    }
+    seen
+}
+
+test "the list shows before the icons, and rows far from the view are not read" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ExeIcons.Memory } {
+        let r = start(many())?
+        let card = Card {}
+        assert r.rows().len() == 60 && r.icon(0, card) == .None
+        let .Some(empty) = r.scene.rect_of(icon_cell(0)) else { assert false; return }
+        r.all_icons(mut card)
+        assert r.icon(0, card) == .Some("C:\\g\\game 100\\game 100.EXE")
+        assert r.scene.rect_of(icon_cell(0)) == .Some(empty)
+        let seen = r.check_icons(card)
+        assert seen > 8 && seen < 20
+        let reads = gpm.win.IconFiles.reads()
+        assert reads.len() >= seen && reads.len() <= seen + 12 && card.uploads == reads.len()
+        // From the top: what is in view comes first.
+        for i in 0..seen { assert reads[i] == "C:\\g\\game ${100 + i}\\game ${100 + i}.EXE" }
+        assert r.icon(40, card) == .None
+    }
+}
+
+test "600 games: every visible row has its icon down to the end and back" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ExeIcons.Memory } {
+        let names: Vec<str> = []
+        for i in 0..600 { names.push("game ${1000 + i}") }
+        let r = start(names)?
+        let card = Card {}
+        for dy in [400.0f32, -400.0] {
+            for _ in 0..70 {
+                r.input(.Wheel { x: 300.0, y: 300.0, dy })
+                r.all_icons(mut card)
+                assert r.check_icons(card) > 8
+            }
+            // The turning point, and the top again.
+            assert r.is_in_view(if dy > 0.0 { 599 } else { 0 })
+        }
+        // It did go through more icons than there is room for, and reused the room.
+        assert card.uploads > 600 && card.held.len() == gpm.app.ICON_SLOTS
+    }
+}
+
+test "scrolling past rows does not queue their icons" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ExeIcons.Memory } {
+        let r = start(many())?
+        let card = Card {}
+        let asked = r.state.wanted_icons(r.scene)
+        assert asked.len() == gpm.app.ICON_BATCH
+        for _ in 0..60 { r.input(.Wheel { x: 300.0, y: 300.0, dy: 100.0 }) }
+        r.end_icons(gpm.app.read_icons(asked), mut card)
+        r.all_icons(mut card)
+        let seen = r.check_icons(card)
+        assert r.is_in_view(59) && gpm.win.IconFiles.reads().len() <= gpm.app.ICON_BATCH + seen + 12
+        assert r.icon(20, card) == .None
+    }
+}
+
+test "a slow scroll brings icons a batch at a time, before their rows show" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ExeIcons.Memory } {
+        let r = start(many())?
+        let card = Card {}
+        r.all_icons(mut card)
+        for _ in 0..60 {
+            r.input(.Wheel { x: 300.0, y: 300.0, dy: 30.0 })
+            let _ = r.check_icons(card)
+            let before = card.uploads
+            if r.icon_batch(mut card) { assert card.uploads == before + gpm.app.ICON_BATCH }
+        }
+        assert r.icon(50, card).is_some()
+    }
+}
+
+test "rows with the same exe share one read and one image" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ExeIcons.Memory } {
+        let r = start_with([manual("a", .Some("C:\\1\\x.exe")), manual("b", .Some("c:\\1\\X.EXE")), manual("c", .Some("C:\\2\\x.exe"))])?
+        let card = Card {}
+        r.all_icons(mut card)
+        assert gpm.win.IconFiles.reads() == ["C:\\1\\x.exe", "C:\\2\\x.exe"] && card.uploads == 2
+        assert r.scene.rect_of(icon_cell(1).child("image")).is_some()
+        // Searching does not read them again.
+        r.input(.Focus { id: search_field() })
+        r.input(.Commit { text: "b" })
+        r.all_icons(mut card)
+        assert card.uploads == 2
+    }
+}
+
+test "a missing exe leaves an empty space, is not read again until a load, and then is" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ExeIcons.Memory } {
+        let gone = "C:\\g\\a\\a.EXE"
+        gpm.win.IconFiles.remove(gone)
+        let r = start_with([manual("a", .Some(gone.clone())), manual("b", .Some("C:\\b.exe")), manual("c", .None)])?
+        let card = Card {}
+        r.all_icons(mut card)
+        assert r.icon(0, card) == .None && r.icon(1, card) == .Some("C:\\b.exe") && r.icon(2, card) == .None
+        for i in 0..3 {
+            let .Some(space) = r.scene.rect_of(icon_cell(i)) else { assert false; return }
+            let .Some(name) = r.scene.rect_of(cell(i, "name")) else { assert false; return }
+            let .Some(first) = r.scene.rect_of(cell(0, "name")) else { assert false; return }
+            assert space.w == 28.0 && space.h == 20.0 && name.x == first.x
+        }
+        r.all_icons(mut card)
+        assert gpm.win.IconFiles.reads().len() == 2
+
+        gpm.win.IconFiles.restore(gone)
+        r.state.load(false)
+        r.finish_load()
+        r.all_icons(mut card)
+        assert r.icon(0, card) == .Some(gone) && card.uploads == 2
+    }
+}
+
+test "an icon the window refuses leaves an empty space" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ExeIcons.Memory } {
+        let r = start(["a"])?
+        let exes = r.state.wanted_icons(r.scene)
+        for up in r.state.finish_icons(gpm.app.read_icons(exes)) { r.state.icon_uploaded(up.slot, ui.ImageId.none()) }
+        r.scene.invalidate()
+        r.frame()
+        assert r.icon(0, Card {}) == .None && r.state.wanted_icons(r.scene).is_empty()
+    }
+}

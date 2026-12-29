@@ -44,6 +44,8 @@ pub struct Row {
     pub edit: Option<u64>
     /// Another row has the same exe filename.
     pub linked: bool
+    /// Its exe in `State.icons`; `.None` without an exe.
+    pub icon: Option<u64> = .None
 }
 
 pub struct State {
@@ -51,6 +53,7 @@ pub struct State {
     /// Sorted by name.
     pub rows: Vec<Row> = []
     pub changes: gpm.changes.PendingChanges = gpm.changes.PendingChanges {}
+    icons: Icons = Icons {}
     pub search: str = ""
     pub status: str = ""
     pub menu: Option<Menu> = .None
@@ -91,7 +94,7 @@ priv fn State.status_text(s: State) -> str {
 }
 
 /// The games whose name contains the search text, ignoring case.
-priv fn State.matches(s: State, i: u64) -> bool {
+fn State.matches(s: State, i: u64) -> bool {
     s.search.trim().is_empty() || std.text.lower(s.rows[i].game.name).contains(std.text.lower(s.search))
 }
 
@@ -192,8 +195,10 @@ priv const EXE_W: f32 = 230.0
 priv const CPU_W: f32 = 140.0
 priv const DOT_W: f32 = 24.0
 priv const LINE_H: f32 = 18.0
-priv const ROW_H: f32 = 40.0
-priv const ROW_GAP: f32 = 2.0
+const ROW_H: f32 = 40.0
+const ROW_GAP: f32 = 2.0
+priv const ICON_W: f32 = 28.0
+priv const ICON_SIDE: f32 = 20.0
 priv const BUTTON_H: f32 = 34.0
 priv const APPLY_W: f32 = 80.0
 
@@ -226,6 +231,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
             v.col("card", ui.Box { h: .Fill, gap: 6.0, style: card }) { mut v =>
                 v.row("head", ui.Box { style: head_row }) { mut v =>
+                    v.spacer("icon", .Fixed(ICON_W), .Hug)
                     v.text_box("name", "GAME", .Fill, .Hug, head)
                     v.text_box("store", "SOURCE", .Fixed(STORE_W), .Hug, head)
                     v.text_box("exe", "EXECUTABLE", .Fixed(EXE_W), .Hug, head)
@@ -267,6 +273,13 @@ priv fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
     let dot = v.style(ui.Style { color: .Some(if s.error(i).is_some() { warning_color() } else { pending_color() }), font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center) })
     v.stack_ix(i, ui.Box { h: .Fixed(ROW_H) }) { mut v =>
         v.row("line", ui.Box { h: .Fill, align: .Center, style: line }) { mut v =>
+            v.col("icon", ui.Box { w: .Fixed(ICON_W), h: .Fixed(ICON_SIDE) }) { mut v =>
+                let image = s.icons.image(row.icon)
+                if !image.is_none() {
+                    v.image("image", ui.Size { w: ICON_SIDE, h: ICON_SIDE }, image)
+                    v.decorative()
+                }
+            }
             // `ui` wraps text that does not fit; one line of height and a clip keep rows equal.
             v.col("name", ui.Box { h: .Fixed(LINE_H), style: cell }) { mut v => v.text("text", row.game.name, name) }
             v.col("store", ui.Box { w: .Fixed(STORE_W) }) { mut v => ui.kit.badge(mut v, "text", row.game.store.name(), .Neutral, .Dark) }

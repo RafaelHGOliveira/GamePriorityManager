@@ -1,7 +1,17 @@
 /// An exe's own icon as pixels, for the game list.
 namespace gpm.win
 
-pub extern service Icons {
+/// Icon reading as a service a test can replace. It takes milliseconds: not for the UI loop.
+pub shareable service ExeIcons {
+    /// See `icon_of`.
+    fn read(exe: str) -> Option<Icon>
+}
+
+pub layer ExeIcons.Live: ExeIcons needs { Icons } {
+    fn read(exe: str) -> Option<Icon> { icon_of(exe) }
+}
+
+pub shareable extern service Icons {
     priv fn attributes(@ptr path: [u16]) -> u32 = "GetFileAttributesW"
     /// Writes to `path` (MAX_PATH units) and `index`. An exe without icons gets the generic one.
     priv fn extract(instance: u64, @ptr mut path: [u16], mut index: u16) -> u64 = "ExtractAssociatedIconW"
