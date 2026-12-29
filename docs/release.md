@@ -29,8 +29,9 @@ Always pass both `--ref` and `rehearsal=true`. Without `--ref`, GitHub runs the 
 and builds the code there. A branch from before rehearsals existed has a workflow that
 **publishes**; with `rehearsal=true` it refuses the unknown input instead.
 
-The release is built again from the tag, and two builds of the same commit are not byte for byte
-equal: the published exe has another SHA-256 than the rehearsed one.
+The release is built again from the tag. For the Blood app the exe has come out byte for byte equal: the
+CI build, the rehearsal and the release of v2.0.0 have the same SHA-256, so compare them. Do not count
+on it for a build made on another PC, nor for the C# app.
 
 The texts are in `.github/release-notes/`: `csharp.md` and `blood.md`.
 

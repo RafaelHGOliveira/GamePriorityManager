@@ -1,4 +1,4 @@
-# GPM is ported from C#/WPF to Blood, and C# stays official until parity
+# GPM is ported from C#/WPF to Blood, which is official since v2.0.0
 
 GPM is being rewritten in Blood to ship a small native exe with no bundled .NET runtime (the self-contained WPF build of v1.2.0 is 146 MB), and because a real project is a good way to exercise the language. When the two goals conflict, a working app wins. Staying on WPF was the safe alternative; it was rejected because WPF supports neither trimming nor AOT, so the size cannot come down.
 

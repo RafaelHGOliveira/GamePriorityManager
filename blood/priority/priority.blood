@@ -48,13 +48,11 @@ pub fn read(root: gpm.win.Key, exe: str) -> PriorityOverride needs { gpm.win.Reg
 pub fn read_all(root: gpm.win.Key) -> Vec<PriorityOverride> needs { gpm.win.Registry } fails { gpm.win.RegError } {
     let out: Vec<PriorityOverride> = []
     for exe in gpm.win.Registry.subkeys(root, "")? {
-        try {
-            let found = read(root, exe)?
-            if found.cpu.is_some() || found.io.is_some() { out.push(move found) }
-        } catch {
-            gpm.win.RegError { code } if code == ACCESS_DENIED => {}
+        let readable: Option<PriorityOverride> = try { .Some(read(root, exe)?) } catch {
+            gpm.win.RegError { code } if code == ACCESS_DENIED => .None
             e => fail e
         }
+        if readable is .Some(found) && (found.cpu.is_some() || found.io.is_some()) { out.push(found.clone()) }
     }
     out
 }
