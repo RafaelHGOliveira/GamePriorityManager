@@ -14,14 +14,30 @@ single elevation prompt. It can also pick the GPU each game runs on.
 ## Download
 
 Get the [latest release](https://github.com/Rafaelh9siX/GamePriorityManager/releases/latest):
-one native exe of about 2.6 MB, written in [Blood](https://github.com/anomalyco/blood),
-with nothing to install.
+`GPM.exe`, one native exe of about 2.6 MB, written in
+[Blood](https://github.com/anomalyco/blood), with nothing to install.
 
 ### Requirements
 
 - 64-bit Windows, with a graphics card and driver that support **Direct3D 12**.
   Without it GPM cannot open its window, and says so.
 - AVX2 is not needed.
+
+### Updates
+
+From v2.1.0 on, **GPM contacts GitHub each time it opens**, once, to ask for the
+latest release of this repository. There is no setting to turn that off. It uses no
+account and sends nothing about you or your games; as with any download, GitHub sees
+your IP address. Without internet, GPM opens as usual.
+
+If there is a newer version, GPM says so and links to what changed. It downloads and
+installs it only when you click, and checks the file against the SHA-256 that GitHub
+gives for it. Your `games.json` stays as it is. If GPM cannot write to its own folder,
+it gives you only the link.
+
+**v2.0.0 does not have this**: replace it by hand, once. Close GPM, put the new
+`GPM.exe` in the same folder, delete `GPM-v2.0.0.exe` and keep the `games.json` next
+to it. A shortcut to the old exe has to be made again.
 
 ### The old version (v1)
 

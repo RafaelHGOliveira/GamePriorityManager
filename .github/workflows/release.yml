@@ -128,6 +128,6 @@ jobs:
           tag_name: ${{ needs.build.outputs.version }}
           name: GPM ${{ needs.build.outputs.version }}
           prerelease: ${{ needs.build.outputs.beta == 'true' }}
-          files: package/GPM-${{ needs.build.outputs.version }}.exe
+          files: package/GPM.exe
           fail_on_unmatched_files: true
           body_path: package/release-notes.md
