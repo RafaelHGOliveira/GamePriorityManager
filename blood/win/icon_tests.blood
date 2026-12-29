@@ -18,8 +18,9 @@ test "a Windows exe has a drawn icon with transparent corners" {
     }
 }
 
-test "a missing file has no icon" {
+test "a missing file, or a folder, has no icon" {
     provide { gpm.win.Icons } {
+        assert gpm.win.icon_of("C:\\Windows").is_none()
         assert gpm.win.icon_of("C:\\gpm-no-such-file.exe").is_none()
     }
 }

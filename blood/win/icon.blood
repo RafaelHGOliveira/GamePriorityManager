@@ -50,13 +50,15 @@ pub struct Icon { pub rgba: Vec<u8>, pub size: u64 }
 priv const SIDE: u64 = 32
 priv const MAX_PATH: u64 = 260
 priv const INVALID_FILE_ATTRIBUTES: u32 = 0xffff_ffff
+priv const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10
 
 /// `.None` when the file is missing, unreadable or has a path too long for the shell.
 pub fn icon_of(exe: str) -> Option<Icon> needs { Icons } {
     let path = std.sys.utf8_to_utf16_nul(exe)
     if path.len() > MAX_PATH { return .None }
-    // The shell answers with a generic icon even for a file that is not there.
-    if Icons.attributes(path.view_of()) == INVALID_FILE_ATTRIBUTES { return .None }
+    // The shell answers with a generic icon even for a file that is not there, and has one for folders.
+    let attributes = Icons.attributes(path.view_of())
+    if attributes == INVALID_FILE_ATTRIBUTES || attributes & FILE_ATTRIBUTE_DIRECTORY != 0 { return .None }
     while path.len() < MAX_PATH { path.push(0) }
     let into: [u16] = path.slice_mut(0, MAX_PATH)
     let index: u16 = 0

@@ -174,3 +174,20 @@ test "the chosen exe wins while its file exists, and stays out of the cache" {
         assert !r.is_new && r.detected == c.detected_games
     }
 }
+
+test "a folder where the exe should be is no exe" {
+    provide { std.sys.MemFs } {
+        put("C:\\e\\Game.exe")?
+        std.sys.Fs.make_dir_all("C:\\folder.exe")?
+        // v1.2.0 cached the install folder when an Epic manifest had no exe.
+        let epic = gpm.library.Game { name: "E", store: .Epic, store_id: .Some("E"), install_dir: .Some("C:\\e"), exe_path: .Some("C:\\e") }
+        let c = gpm.library.Config { detected_games: [epic] }
+        c.exe_choices.insert("Epic:E", "C:\\folder.exe")
+        let r = gpm.library.resolve(c, .None)
+        assert r.is_new && r.games[0].exe_path == .Some("C:\\e\\Game.exe") && r.detected == r.games
+        // The same for the curated one.
+        std.sys.Fs.make_dir_all(CS2)?
+        std.sys.write_text("C:\\s\\cs2\\real.exe", "MZ")?
+        assert scan_of(steam("CS2", "730", .None)).exe_path == .Some("C:\\s\\cs2\\real.exe")
+    }
+}

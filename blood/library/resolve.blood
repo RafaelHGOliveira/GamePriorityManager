@@ -87,4 +87,8 @@ priv fn Game.find_exe(mut g: Game) needs { std.sys.Fs } {
     g.exe_candidates = pick.candidates.clone()
 }
 
-priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+/// Only a file, or a link to one: a folder is no exe, and the Elevated Worker refuses a whole batch
+/// for one name that does not end in `.exe`.
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind == .File } catch { std.sys.IoError { .. } => false }
+}
