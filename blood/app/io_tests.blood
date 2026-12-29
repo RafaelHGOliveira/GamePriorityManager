@@ -109,7 +109,7 @@ test "CPU and I/O changes to one exe are one Pending Change, and Discard restore
 
 test "Linked Rows share the I/O priority" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
-        let games = [manual("one", .Some("C:\\1\\cs2.exe")), manual("two", .Some("D:\\2\\CS2.exe"))]
+        let games: Vec<gpm.library.Game> = [manual("one", .Some("C:\\1\\cs2.exe")), manual("two", .Some("D:\\2\\CS2.exe"))]
         gpm.library.Config { manual_games: move games, show_io_column: true }.save("C:\\GPM\\games.json")?
         let r = open()
         r.choose_io(1, 4)
