@@ -47,6 +47,10 @@ _Avoid_: port config, recomp file
 A program that runs games made for a console. It is one row, and its Priority Override reaches every game it runs.
 _Avoid_: Port, console app
 
+**Program**:
+A Port or an Emulator: what GPM finds by its files, because no Store installs it.
+_Avoid_: app, tool
+
 **Known Programs**:
 The Ports and Emulators GPM ships knowing by name, each with the exe that runs the game, which is often not the one the user opens.
 _Avoid_: database, whitelist, curated list
