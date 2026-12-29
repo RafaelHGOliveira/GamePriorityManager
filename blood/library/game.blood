@@ -80,13 +80,15 @@ pub fn without_last_separator(folder: str) -> str {
 
 /// Whether one of these games has its exe at this path, however it is written.
 pub fn has_exe(games: Vec<Game>, exe_path: Option<str>) -> bool {
-    let .Some(wanted) = exe_path else { return false }
-    let key = path_key(wanted)
-    for g in games { if g.exe_path is .Some(p) && path_key(p) == key { return true } }
+    for g in games { if same_path(g.exe_path, exe_path) { return true } }
     false
 }
 
-priv fn path_key(path: str) -> str { std.text.lower(path.replace("/", "\\")) }
+/// Whether both are there and lead to the same place, however they are written.
+pub fn same_path(a: Option<str>, b: Option<str>) -> bool { a is .Some(x) && b is .Some(y) && path_key(x) == path_key(y) }
+
+/// The same for every way to write a path.
+pub fn path_key(path: str) -> str { std.text.lower(path.replace("/", "\\")) }
 
 /// The exe filename in lowercase,which is what Windows keys a Priority Override by.
 pub fn Game.exe_name(g: Game) -> Option<str> {

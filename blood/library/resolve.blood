@@ -52,21 +52,49 @@ pub fn resolve(c: Config, scanned: Option<Vec<Game>>) -> Resolved needs { std.sy
 
 /// The Ports and Emulators in `c` stay whether or not the scan found them again: a Trace can go before its Port.
 priv fn Resolved.add_programs(mut out: Resolved, c: Config, scanned: Option<Vec<Game>>) needs { std.sys.Fs } {
-    let known = c.found_programs.clone() ?? []
-    if scanned is .Some(s) {
-        for g in s { if g.store.is_program() && !has_exe(known, g.exe_path) { known.push(g.clone()) } }
-    }
-    for g in known {
-        let chosen = c.with_choice(g)
-        let is_there = chosen.is_some() || (g.exe_path is .Some(exe) && is_file(exe))
+    for g in c.found_programs.clone() ?? [] {
         // Forgotten only by a scan: until then its drive may just be disconnected.
-        if is_there || scanned.is_none() { out.programs.push(g.clone()) }
-        if !is_there { continue }
-        let game = chosen ?? g.clone()
+        if scanned.is_none() || c.on_disk(g).is_some() { out.programs.push(g.clone()) }
+    }
+    if scanned is .Some(s) { for g in s { if g.store.is_program() { out.add_found(g) } } }
+    for g in out.programs {
+        let .Some(game) = c.on_disk(g) else { continue }
+        if has_exe(out.games, game.exe_path) { continue }
         // The Store's row can be on another exe of the folder.
         if game.store == .Emulator && is_in_store_game(out.detected, game.exe_path) { continue }
-        if !has_exe(out.games, game.exe_path) { out.games.push(move game) }
+        // The user or a Store has an exe of that folder, so another one that is a guess is most likely
+        // the same game again.
+        if game.needs_exe_confirmation && has_game_below(out.games, game.install_dir) { continue }
+        out.games.push(game.clone())
     }
+}
+
+/// Adds a Port that a scan found, or updates the one it already is: that has the same exe, or the same
+/// folder when either exe is a guess. A guess never replaces an exe that is sure.
+priv fn Resolved.add_found(mut out: Resolved, g: Game) {
+    for i in 0..out.programs.len() {
+        let old = out.programs[i].clone()
+        let has_guess = old.needs_exe_confirmation || g.needs_exe_confirmation
+        if !same_path(old.exe_path, g.exe_path) && !(has_guess && same_path(old.install_dir, g.install_dir)) { continue }
+        // The user's exe choice is kept by the folder as it was first written.
+        if old.needs_exe_confirmation || !g.needs_exe_confirmation { out.programs[i] = Game { install_dir: old.install_dir.clone(), ..g.clone() } }
+        return
+    }
+    out.programs.push(g.clone())
+}
+
+/// The game with its exe, the user's own first, while that file exists.
+priv fn Config.on_disk(c: Config, g: Game) -> Option<Game> needs { std.sys.Fs } {
+    if c.with_choice(g) is .Some(chosen) { return .Some(chosen.clone()) }
+    if g.exe_path is .Some(exe) && is_file(exe) { .Some(g.clone()) } else { .None }
+}
+
+/// Whether a Store game or a Manual Game has its exe in `folder` or below.
+priv fn has_game_below(games: Vec<Game>, folder: Option<str>) -> bool {
+    let .Some(f) = folder else { return false }
+    let above = path_key(join_path(f, ""))
+    for g in games { if !g.store.is_program() && g.exe_path is .Some(p) && path_key(p).starts_with(above) { return true } }
+    false
 }
 
 /// Whether this exe is in the install folder of a Store game, or below it.

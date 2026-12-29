@@ -96,7 +96,7 @@ priv fn linked_folder(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } 
     if target.kind is .Dir { target.file_id() } else { .None }
 }
 
-priv fn size_of(path: str) -> u64 needs { std.sys.Fs } {
+pub fn size_of(path: str) -> u64 needs { std.sys.Fs } {
     let s = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return 0 }
     s.len
 }

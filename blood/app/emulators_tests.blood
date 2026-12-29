@@ -69,6 +69,26 @@ test "neither a Port Manifest nor a chosen exe turns an Emulator into a Port" {
     }
 }
 
+test "a Port Manifest that another program leads to does not make a Port of the Emulator there" {
+    // Next to the Emulator, and one folder above it.
+    for manifest in ["D:\\set\\ps3\\recomplauncher.json", "D:\\set\\recomplauncher.json"] {
+        provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+            std.sys.Fs.make_dir_all("C:\\GPM")?
+            put_file("D:\\set\\ps3\\rpcs3.exe")?
+            put_file("D:\\set\\ps3\\updater.exe")?
+            put_file("D:\\set\\tool.exe")?
+            std.sys.write_text(manifest, r#"{"format":1,"name":"Some Port","start":{"program":["tool.exe"]}}"#)?
+            recognise("ps3", "D:\\set\\ps3\\rpcs3.exe")?
+            for other in ["D:\\set\\ps3\\updater.exe", "D:\\set\\tool.exe"] { set_gpu_value(other, "GpuPreference=2;")? }
+            let r = open()
+            for _ in 0..2 {
+                assert r.rows() == [RPCS3_ROW] && !r.has_verify(0)
+                r.rescan()
+            }
+        }
+    }
+}
+
 test "the two Bloodborne Ports are told apart, and are Linked Rows" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         std.sys.Fs.make_dir_all("C:\\GPM")?

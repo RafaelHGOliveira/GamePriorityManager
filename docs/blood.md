@@ -26,8 +26,9 @@ and `build` need it. All four can run at the same time.
 - `app/app.blood` has the state, the messages, `on` and `draw`. A new dropdown is a value of `Column` and an arm
   in each `match`; a new saved setting is a field of `Settings`, a line in `Settings.of` and in
   `Settings.put`, and a control in `draw_settings`.
-- `programs/` finds Ports and Emulators. `known.blood` is only the list of Known Programs, `traces.blood` has a function
-  for each Trace, and `programs.blood` goes from one to the other. `library/resolve.blood` decides which join the list.
+- `programs/` finds Ports and Emulators. `known.blood` is only the list of Known Programs, `traces.blood` has a
+  function for each Trace, `manifest.blood` reads Port Manifests, and `programs.blood` goes from a Trace, or with
+  `in_folder` from a folder, to the program. `library/resolve.blood` decides which join the list.
 - Colours come from `s.palette()`. Look at new UI in both themes.
 
 ## Tests
