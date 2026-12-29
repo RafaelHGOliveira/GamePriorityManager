@@ -248,6 +248,8 @@ test "a Generic Exe Name and a foreign Debugger are marked, and explained under 
         let r = start_with([manual("a", .Some("C:\\a\\Launcher.exe")), manual("b", .Some("C:\\b\\real.exe"))])?
         assert has_mark(r, 0, "generic") && !has_mark(r, 0, "debugger")
         assert has_mark(r, 1, "debugger") && !has_mark(r, 1, "generic")
+        // Told apart without their colours.
+        assert r.text(cell(0, "exe").child("generic").child("symbol")) != r.text(cell(1, "exe").child("debugger").child("symbol"))
 
         assert r.hint_over(0, "generic") == .Some("This override applies to EVERY process named launcher.exe on the system.")
         assert r.hint_over(1, "debugger") == .Some("This exe has a Debugger value set in IFEO (not by GPM). GPM will not touch it.")
@@ -322,6 +324,27 @@ test "clicking outside closes the menu and changes nothing" {
         r.input(.Down { x: 60.0, y: 500.0 })
         r.input(.Up { x: 60.0, y: 500.0 })
         assert r.state.menu.is_none() && r.count() == "0 pending"
+    }
+}
+
+fn Running.click_at(mut r: Running, x: f32, y: f32) {
+    r.input(.Move { x, y })
+    r.input(.Down { x, y })
+    r.input(.Up { x, y })
+}
+
+test "clicking between the options leaves the menu open" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(["a"])?
+        r.click(gpm.app.cpu_button(0))
+        let .Some(first) = r.scene.rect_of(gpm.app.menu_item(0)) else { assert false; return }
+        r.click_at(first.x + 20.0, first.y - 2.0)
+        assert r.state.menu.is_some()
+        r.click_at(first.x + 20.0, first.y + first.h + 1.0)
+        assert r.state.menu.is_some() && r.count() == "0 pending"
+        // The keyboard goes on from the option it was on.
+        r.press(.Down)
+        assert r.scene.focused() == gpm.app.menu_item(1)
     }
 }
 

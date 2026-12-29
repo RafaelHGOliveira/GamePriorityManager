@@ -555,7 +555,8 @@ priv fn draw_mark(i: u64, mark: Mark, p: Palette, mut v: ui.View<Msg>) {
     let (key, symbol, color) = match mark {
         .Linked => ("linked", "link", p.base.muted)
         .Generic => ("generic", "exclamationmark.triangle", p.warning)
-        .Debugger => ("debugger", "exclamationmark.triangle", p.foreign)
+        // v1.2.0 shows a bug, which `ui` does not have.
+        .Debugger => ("debugger", "terminal", p.foreign)
         .Orphaned => ("orphaned", "info.circle", p.warning)
         // Their mark is the pending dot itself.
         .Failed | .OtherFailed => return
