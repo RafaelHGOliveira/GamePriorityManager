@@ -28,19 +28,43 @@ An exe filename common enough (`game.exe`, `launcher.exe`) that its Priority Ove
 _Avoid_: shared name, common exe
 
 **Store**:
-A game launcher GPM scans for installed games: Steam, Epic, GOG, EA or Ubisoft.
+A game launcher GPM scans for installed games: Steam, Epic, GOG, EA, Ubisoft, Battle.net or Rockstar.
 _Avoid_: launcher, platform
 
 **Beta Sources**:
-The Stores whose detection is fragile (EA, Ubisoft) and are scanned only when the user opts in.
+The Stores whose detection is fragile or untested on a real install (EA, Ubisoft, Rockstar) and are scanned only when the user opts in.
 _Avoid_: experimental stores
 
+**Port**:
+A fan-made native PC version of a game, recognised by its files because no Store installs it.
+_Avoid_: recomp, decomp, fan game, native game
+
+**Port Manifest**:
+The `recomplauncher.json` file a Port's authors ship next to its exe, which identifies the folder as a Port.
+_Avoid_: port config, recomp file
+
+**Emulator**:
+A program that runs games made for a console. It is one row, and its Priority Override reaches every game it runs.
+_Avoid_: Port, console app
+
+**Known Programs**:
+The Ports and Emulators GPM ships knowing by name, each with the exe that runs the game, which is often not the one the user opens.
+_Avoid_: database, whitelist, curated list
+
+**Trace**:
+A record Windows already keeps that points to an exe or its folder: a shortcut, a game Windows recognised, or a Graphics Preference.
+_Avoid_: hint, scan result
+
+**Suggested Game**:
+An exe that a Trace of a recognised game points to and that GPM cannot identify; it joins the Game Library only if the user accepts it, as a Manual Game.
+_Avoid_: candidate, unknown game
+
 **Manual Game**:
-A game the user added by picking its exe, rather than one found by scanning a Store.
+A game the user added by picking its exe or by accepting a Suggested Game, rather than one GPM found by itself.
 _Avoid_: custom game
 
 **Game Library**:
-Every game GPM lists: the games detected in the Stores (cached between runs together with the exe GPM picked for each) plus the Manual Games, with the user's own exe choice winning over GPM's pick.
+Every game GPM lists: the games detected in the Stores (cached between runs together with the exe GPM picked for each), the Ports and Emulators found, and the Manual Games, with the user's own exe choice winning over GPM's pick.
 _Avoid_: game list, scan results
 
 **Pending Change**:
