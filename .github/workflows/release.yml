@@ -129,7 +129,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          if gh release view "$VERSION" --json assets --jq '.assets[].name' | grep -qx 'GPM.exe'; then
+          # On its own line, so that a failure of GitHub stops here instead of looking like "not out yet".
+          assets=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.VERSION) | .assets[].name')
+          if grep -qx 'GPM.exe' <<< "$assets"; then
             echo "::error::$VERSION is already published: fix it with a higher version"
             exit 1
           fi
