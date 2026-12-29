@@ -31,6 +31,7 @@ pub fn Config.add(mut c: Config, g: Game, exe: str) {
     let at = add_found(mut programs, g)
     let added = programs[at].clone()
     c.found_programs = .Some(move programs)
+    // Even its own exe is a choice when it would not be listed without one.
     if added.is_on(exe) && !c.hides(added) { let _ = c.exe_choices.remove(added.choice_key()) } else { c.choose_exe(added, exe) }
 }
 
@@ -49,8 +50,10 @@ pub fn Config.listed_on(c: Config, exe: str) -> Option<str> needs { std.sys.Fs }
     .None
 }
 
-/// Whether `resolve` leaves this Port out: its exe is a guess, and another game has one in its folder.
+/// Whether `resolve` leaves this Port or Emulator out, as most likely the same as another game, for as
+/// long as it has no exe choice.
 priv fn Config.hides(c: Config, g: Game) -> bool {
+    if g.store == .Emulator && is_in_store_game(c.detected_games, g.exe_path) { return true }
     if !g.store.is_program() || !g.needs_exe_confirmation { return false }
     has_game_below(c.detected_games, g.install_dir) || has_game_below(c.manual_games, g.install_dir)
 }

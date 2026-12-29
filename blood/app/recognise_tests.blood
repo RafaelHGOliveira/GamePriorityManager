@@ -345,3 +345,32 @@ test "a program that cannot be saved is explained" {
         assert r.status().starts_with("Could not add the game: C:\\GPM\\games.json: ") && r.rows().is_empty()
     }
 }
+
+test "an Emulator is added like a Port, with its note" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        std.sys.Fs.make_dir_all("C:\\GPM")?
+        put_file("D:\\ps3\\rpcs3.exe")?
+        let r = open()
+        r.add("D:\\ps3\\rpcs3.exe")
+        assert r.offered("use") is .None && r.rows() == [RPCS3_ROW] && has_mark(r, 0, "emulator")
+        r.add("D:\\ps3\\rpcs3.exe")
+        assert r.rows() == [RPCS3_ROW] && r.status() == "RPCS3 is already in the list"
+        assert open().rows() == [RPCS3_ROW]
+    }
+}
+
+test "an Emulator inside the folder of a Store game, which no scan lists, can be added" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_steam()?
+        let exe = "C:\\Steam\\steamapps\\common\\CS2\\ps3\\rpcs3.exe"
+        put_file(exe)?
+        recognise("ps3", exe)?
+        let r = open()
+        assert r.rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/"]
+        r.add(exe)
+        for _ in 0..2 {
+            assert r.rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/", RPCS3_ROW] && r.status() == ""
+            r.rescan()
+        }
+    }
+}

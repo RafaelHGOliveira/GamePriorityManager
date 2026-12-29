@@ -24,6 +24,7 @@ pub enum Mark {
     Name
     Linked
     Generic
+    Emulator
     Debugger
     Failed
     /// These are on a row of the Other Overrides.
@@ -529,7 +530,7 @@ fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
             let cut_exe = cut_to_fit(exe, exe_font, EXE_W - buttons_w - marks.len().to_f32() * (MARK_W + MARK_GAP), mut v)
             v.row("exe", ui.Box { w: .Fixed(EXE_W - buttons_w), h: .Fixed(LINE_H), gap: MARK_GAP, align: .Center, style: cell }) { mut v =>
                 v.text("text", cut_exe ?? exe, muted)
-                for mark in marks { draw_mark(i, mark, p, mut v) }
+                for mark in marks { draw_mark(i, mark, s.mark_text(i, mark), p, mut v) }
             }
             if is_unsure { draw_verify(i, p, mut v) }
             if is_manual { draw_remove(i, p, mut v) }
@@ -585,6 +586,7 @@ priv fn State.marks(s: State, i: u64) -> Vec<Mark> {
     let now = s.changes.overrides[e].now
     if s.rows[i].linked { out.push(.Linked) }
     if is_generic(now.exe) { out.push(.Generic) }
+    if s.rows[i].game.store == .Emulator { out.push(.Emulator) }
     if now.has_debugger { out.push(.Debugger) }
     out
 }
@@ -594,6 +596,7 @@ pub fn State.mark_text(s: State, i: u64, mark: Mark) -> str {
         .Name => s.rows[i].game.name.clone()
         .Linked => "Another entry shares this exe filename — they always change together (IFEO is keyed by filename)."
         .Generic => "This override applies to EVERY process named ${s.rows[i].game.exe_name() ?? ""} on the system."
+        .Emulator => "The priority reaches every game this Emulator runs: Windows has no separate one for each game."
         .Debugger => "This exe has a Debugger value set in IFEO (not by GPM). GPM will not touch it."
         .Failed => s.error(i) ?? ""
         .Orphaned => "GPM created this override but the game is no longer detected. Safe to clean up."
@@ -606,7 +609,7 @@ pub fn State.mark_text(s: State, i: u64, mark: Mark) -> str {
 priv fn Mark.row(m: Mark, i: u64) -> ui.Id {
     match m {
         .Orphaned | .OtherFailed | .OtherPath => other_id(i)
-        .Name | .Linked | .Generic | .Debugger | .Failed => row_id(i)
+        .Name | .Linked | .Generic | .Emulator | .Debugger | .Failed => row_id(i)
     }
 }
 
@@ -617,6 +620,7 @@ priv fn Mark.element(m: Mark, i: u64) -> ui.Id {
         .Name => line.child("name")
         .Linked => line.child("exe").child("linked")
         .Generic => line.child("exe").child("generic")
+        .Emulator => line.child("exe").child("emulator")
         .Debugger => line.child("exe").child("debugger")
         .Orphaned => line.child("exe").child("orphaned")
         .Failed | .OtherFailed => line.child("dot")
@@ -624,10 +628,12 @@ priv fn Mark.element(m: Mark, i: u64) -> ui.Id {
     }
 }
 
-priv fn draw_mark(i: u64, mark: Mark, p: Palette, mut v: ui.View<Msg>) {
+/// `text` is what it means, for a screen reader: that has no mouse to see it with.
+priv fn draw_mark(i: u64, mark: Mark, text: str, p: Palette, mut v: ui.View<Msg>) {
     let (key, symbol, color) = match mark {
         .Linked => ("linked", "link", p.base.muted)
         .Generic => ("generic", "exclamationmark.triangle", p.warning)
+        .Emulator => ("emulator", "info.circle", p.base.muted)
         // v1.2.0 shows a bug, which `ui` does not have.
         .Debugger => ("debugger", "terminal", p.foreign)
         .Orphaned => ("orphaned", "info.circle", p.warning)
@@ -637,6 +643,7 @@ priv fn draw_mark(i: u64, mark: Mark, p: Palette, mut v: ui.View<Msg>) {
     v.row(key, ui.Box { w: .Fixed(MARK_W), h: .Fixed(MARK_W) }) { mut v =>
         v.system_symbol("symbol", symbol, 16.0, 12.0, 1, .Color { color })
     }
+    v.describe_label(text)
     explain(i, mark, mut v)
 }
 

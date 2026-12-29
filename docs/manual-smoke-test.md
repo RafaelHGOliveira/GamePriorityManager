@@ -244,6 +244,7 @@ is fine.
 | Focus on search, a button, a dropdown, a checkbox | Tab | [ ] | [ ] |
 | Pending dot, count, Apply button | change a GPU, then Discard | [ ] | [ ] |
 | Link and triangle, and their explanations | the "game" rows | [ ] | [ ] |
+| Emulator's "i", and its explanation | the row of an Emulator, if one is installed | [ ] | [ ] |
 | Debugger mark, which must not look like the triangle | see below | [ ] | [ ] |
 | Verify exe, x | a row that has them | [ ] | [ ] |
 | Name that is cut | a long name, or a narrower window | [ ] | [ ] |

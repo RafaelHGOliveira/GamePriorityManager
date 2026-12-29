@@ -8,7 +8,7 @@ pub struct Resolved {
     pub programs: Vec<Game> = []
     /// `detected` or `programs` is not what `games.json` has.
     pub is_new: bool = false
-    /// The detected games, the Manual Games, then the Ports, with the exes the user chose.
+    /// The detected games, the Manual Games, then the Ports and Emulators, with the exes the user chose.
     pub games: Vec<Game> = []
 }
 
@@ -50,7 +50,7 @@ pub fn resolve(c: Config, scanned: Option<Vec<Game>>) -> Resolved needs { std.sy
     out
 }
 
-/// The Ports in `c` stay whether or not the scan found them again: a Trace can go before its Port.
+/// The Ports and Emulators in `c` stay whether or not the scan found them again: a Trace can go before its Port.
 priv fn Resolved.add_programs(mut out: Resolved, c: Config, scanned: Option<Vec<Game>>) needs { std.sys.Fs } {
     for g in c.found_programs.clone() ?? [] {
         // Forgotten only by a scan: until then its drive may just be disconnected.
@@ -60,6 +60,8 @@ priv fn Resolved.add_programs(mut out: Resolved, c: Config, scanned: Option<Vec<
     for g in out.programs {
         let .Some(game) = c.on_disk(g) else { continue }
         if has_exe(out.games, game.exe_path) { continue }
+        // The Store's row can be on another exe of the folder. With an exe choice the user added this one.
+        if game.store == .Emulator && c.with_choice(g).is_none() && is_in_store_game(out.detected, game.exe_path) { continue }
         // The user or a Store has an exe of that folder, so another one that is a guess is most likely
         // the same game again.
         if game.needs_exe_confirmation && has_game_below(out.games, game.install_dir) { continue }
@@ -93,6 +95,15 @@ priv fn has_game_below(games: Vec<Game>, folder: Option<str>) -> bool {
     let .Some(f) = folder else { return false }
     let above = path_key(join_path(f, ""))
     for g in games { if !g.store.is_program() && g.exe_path is .Some(p) && path_key(p).starts_with(above) { return true } }
+    false
+}
+
+/// Whether this exe is in the install folder of a Store game, or below it.
+priv fn is_in_store_game(detected: Vec<Game>, exe_path: Option<str>) -> bool {
+    let .Some(exe) = exe_path else { return false }
+    for g in detected {
+        if g.install_dir is .Some(folder) && !folder.is_empty() && path_key(exe).starts_with(path_key(join_path(folder, ""))) { return true }
+    }
     false
 }
 

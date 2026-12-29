@@ -26,9 +26,9 @@ and `build` need it. All four can run at the same time.
 - `app/app.blood` has the state, the messages, `on` and `draw`. A new dropdown is a value of `Column` and an arm
   in each `match`; a new saved setting is a field of `Settings`, a line in `Settings.of` and in
   `Settings.put`, and a control in `draw_settings`.
-- `programs/` finds Ports. `known.blood` is only the list of Known Programs, `traces.blood` has a function
-  for each Trace, `manifest.blood` reads Port Manifests, and `programs.blood` goes from a Trace, or with
-  `in_folder` from a folder, to the Port. `library/resolve.blood` decides which join the list.
+- `programs/` finds Ports and Emulators. `known.blood` is only the list of Known Programs, `traces.blood` has a
+  function for each Trace, `manifest.blood` reads Port Manifests, and `programs.blood` goes from a Trace, or with
+  `in_folder` from a folder, to the program. `library/resolve.blood` decides which join the list.
 - A game added by hand goes through `State.add_game` in `app/manual.blood` and `Config.add` in
   `library/manual.blood`, whatever its kind. `State.propose` asks between two exes.
 - A panel that opens from the result of a job has no `Cmds` to focus with: `State.wanted_focus`.
@@ -43,8 +43,8 @@ and `build` need it. All four can run at the same time.
 - `std.sys.Host` in a test reads real files, from `blood/`.
 - Without a window `ui` measures 7.8 points for each character, and no test sees a stale frame.
 - The icon test with 600 games can reach its 30 s limit when several suites run at once: run it alone.
-- In `games.json`, `store` is a number (Manual is 5, Port is 6 and only in `foundPrograms`). A name there
-  makes the app fall back to defaults without a word.
+- In `games.json`, `store` is a number (Manual is 5; Port, 6, and Emulator, 7, are only in `foundPrograms`).
+  A name there makes the app fall back to defaults without a word.
 
 ## The real window
 
