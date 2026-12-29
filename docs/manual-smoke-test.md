@@ -157,10 +157,8 @@ If it is not honoured, the option goes away:
 2. `blood/app/io_tests.blood`: in "each row shows the I/O priority Windows has now" the value 3 now
    shows as `""`; in "each I/O option writes its value" the pair `(4, 3)` goes away. Then fix
    whatever other test still picks option 4.
-3. C#, while it is maintained: `PriorityOptions.Io` in `src/GPM.App/ViewModels/PriorityOptions.cs`, and
-   `PriorityOptionsTests.io_options_match_spec` becomes `[null, 0, 1, 2]`.
-4. `README.md`: the priority table, and the paragraph that says it is not confirmed.
-5. Run the tests, rehearse again, and repeat this part with the new exe.
+3. `README.md`: the priority table, and the paragraph that says it is not confirmed.
+4. Run the tests, rehearse again, and repeat this part with the new exe.
 
 If it is honoured, only the paragraph in the README changes.
 

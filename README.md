@@ -11,23 +11,25 @@ GPM scans your installed games automatically (Steam, Epic, GOG, EA, Ubisoft),
 lets you pick a priority per game from a simple list, and applies it with a
 single elevation prompt. It can also pick the GPU each game runs on.
 
-## Two versions
+## Download
 
-| | v2 (current) | v1 (previous) |
-|---|---|---|
-| Download | [latest release](https://github.com/Rafaelh9siX/GamePriorityManager/releases/latest) | [v1.2.0](https://github.com/Rafaelh9siX/GamePriorityManager/releases/tag/v1.2.0) |
-| Size | about 2.6 MB, one native exe | about 140 MB, carries the .NET runtime |
-| Written in | [Blood](https://github.com/anomalyco/blood) | C# / WPF |
-| Needs | 64-bit Windows and Direct3D 12 | 64-bit Windows |
+Get the [latest release](https://github.com/Rafaelh9siX/GamePriorityManager/releases/latest):
+one native exe of about 2.6 MB, written in [Blood](https://github.com/anomalyco/blood),
+with nothing to install.
 
-v2 is the same app rewritten to be small. Take v1 only for a PC without Direct3D 12.
-Both are portable: one exe, nothing to install.
-
-### Requirements of v2
+### Requirements
 
 - 64-bit Windows, with a graphics card and driver that support **Direct3D 12**.
   Without it GPM cannot open its window, and says so.
 - AVX2 is not needed.
+
+### The old version (v1)
+
+The first GPM was written in C# / WPF and carries the .NET runtime, about 140 MB.
+It is archived and gets no more fixes. Take
+[v1.2.0](https://github.com/Rafaelh9siX/GamePriorityManager/releases/tag/v1.2.0) only
+for a PC without Direct3D 12. Its code is at the tag
+[`csharp-final`](https://github.com/Rafaelh9siX/GamePriorityManager/tree/csharp-final).
 
 ### Moving from v1.2.0 to v2, and back
 
@@ -40,7 +42,7 @@ run the old exe again. ⚙ in v1 and **Settings** in v2 show where the file is.
 The priorities themselves are in Windows, not in GPM: they stay whichever version
 you use, or if you delete both.
 
-### What was not tested by hand in v2
+### What was not tested by hand
 
 - Only Steam was tried with a real library. Finding games from **Epic, GOG, EA and
   Ubisoft** was tested with made-up data, never with a real installation of those
@@ -91,7 +93,7 @@ runs unelevated.
 - **Per-game GPU and windowed optimizations** — the same setting as Windows'
   Graphics page, applied without elevation.
 - **Other overrides** — see and clean up priorities set for exes that are not in
-  the list, whoever set them. v2 can also set their GPU.
+  the list, whoever set them, and set their GPU.
 - **Single elevation prompt** — changes are batched and applied by one short-lived
   elevated worker; nothing stays resident.
 - **Light and dark** — follows the Windows theme, or stays on the one you pick.
@@ -100,18 +102,15 @@ runs unelevated.
 
 | Folder | What it is |
 |---|---|
-| `blood/` | v2: the whole app, with its tests next to the code. |
+| `blood/` | The whole app, with its tests next to the code. |
 | `blood-probe/` | Standalone tool that prints a process's *effective* CPU/IO priority — used to verify Windows actually honors the overrides. |
-| `src/`, `tests/` | v1: `GamePriorityManager.sln`, with `GPM.Core` (logic), `GPM.App` (WPF UI), `GPM.Probe` (the same probe) and `GPM.Core.Tests` (xUnit). |
 | `scripts/` | Building and packaging. |
 | `docs/` | Release procedure, manual smoke test and decision records (`adr/`). |
 
 ## Build & test
 
-Registry tests of both versions run without admin: they use keys of their own
-under `HKCU\Software\GPM-Test\...` and delete them.
-
-### v2 (Blood)
+Registry tests run without admin: they use keys of their own under
+`HKCU\Software\GPM-Test\...` and delete them.
 
 Requires, on 64-bit Windows:
 
@@ -138,22 +137,11 @@ cd ..
 ./scripts/build-blood.ps1 -Probe          # publish/blood/gpm-probe.exe
 ```
 
-### v1 (C#)
-
-Requires the **.NET 10 SDK** (not just the runtime — verify with
-`dotnet --list-sdks`).
-
-```powershell
-dotnet build GamePriorityManager.sln -c Release
-dotnet test tests/GPM.Core.Tests -c Release --no-build
-```
-
 ## Building a release
 
 See [`docs/release.md`](docs/release.md). A GitHub Actions workflow builds, tests
-and publishes: a tag from `v2.0.0` on gives the Blood app, a `v1` tag the C# one,
-and `-beta` at the end makes it a pre-release. Run by hand it only rehearses, and
-keeps what it would publish as an artifact.
+and publishes from a version tag, and `-beta` at the end makes it a pre-release.
+Run by hand it only rehearses, and keeps what it would publish as an artifact.
 
 The exes are unsigned and write to `HKLM`, so SmartScreen or an antivirus may
 flag them. Each release lists the SHA-256 of its exe.

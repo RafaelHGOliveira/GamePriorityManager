@@ -3,14 +3,11 @@
 The tag decides what is published. `.github/workflows/release.yml` builds, tests, and creates the
 GitHub Release with `GPM-<tag>.exe`, its size and its SHA-256.
 
-| Tag | App | Published as |
-|---|---|---|
-| `v2.0.0` and later | Blood (`blood/`), pinned Blood, no AVX2, about 2.6 MB | release |
-| `v0.*`, `v1.*` | C# (`src/`), self-contained single file, about 140 MB | release |
-| either, with `-beta` or `-beta.N` | the same app | pre-release |
-
-A `v1` release made after `v2.0.0` may take the "Latest" mark from it: check, and give it back with
-`gh release edit <v2 tag> --latest`.
+| Tag | Published as |
+|---|---|
+| `v2.0.0` and later | release |
+| the same, with `-beta` or `-beta.N` | pre-release |
+| `v0.*`, `v1.*` | refused: the C# app is archived, its code is at the tag `csharp-final` |
 
 ## 1. Rehearse
 
@@ -29,11 +26,11 @@ Always pass both `--ref` and `rehearsal=true`. Without `--ref`, GitHub runs the 
 and builds the code there. A branch from before rehearsals existed has a workflow that
 **publishes**; with `rehearsal=true` it refuses the unknown input instead.
 
-The release is built again from the tag. For the Blood app the exe has come out byte for byte equal: the
-CI build, the rehearsal and the release of v2.0.0 have the same SHA-256, so compare them. Do not count
-on it for a build made on another PC, nor for the C# app.
+The release is built again from the tag. The exe has come out byte for byte equal: the CI build, the
+rehearsal and the release of v2.0.0 have the same SHA-256, so compare them. Do not count on it for a
+build made on another PC.
 
-The texts are in `.github/release-notes/`: `csharp.md` and `blood.md`.
+The text is `.github/release-notes/blood.md`.
 
 ## 2. Test by hand
 
@@ -47,10 +44,8 @@ PC that elevates without a prompt. The release text says what was not tested.
 
 Only when the maintainer orders the tag. Find the last one with `git tag --sort=-v:refname`.
 
-1. For the Blood app, `version` in `blood/package.blood` must be the tag's `X.Y.Z`: Windows shows it in the
-   exe's properties.
-2. Tag the commit that was tested: `git tag <tag> <commit>`, then `git push origin <tag>`.
-   Both apps are tagged on `main`.
+1. `version` in `blood/package.blood` must be the tag's `X.Y.Z`: Windows shows it in the exe's properties.
+2. Tag the commit that was tested, on `main`: `git tag <tag> <commit>`, then `git push origin <tag>`.
 3. Follow it with `gh run watch`, then check with `gh release view <tag>` that the exe is there and
    that a beta says it is a pre-release.
 
