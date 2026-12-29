@@ -259,6 +259,18 @@ test "a GPU picked while an Apply runs stays pending" {
     }
 }
 
+test "what Windows Settings changed since the load is kept, and shown after an Apply of the other half" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.toggle_windowed_column()
+        set_gpu_value(path_of("a"), "GpuPreference=2;")?
+        r.choose_windowed(0, 1)
+        r.apply_all()
+        assert gpu_value(path_of("a"))? == .Some("GpuPreference=2;SwapEffectUpgradeEnable=1;")
+        assert r.gpu(0) == .Some("High performance") && r.windowed(0) == .Some("On") && r.count() == "0 pending"
+    }
+}
+
 test "Up and Down stay in the GPU column, and its menu works by keyboard" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let r = start(["a", "b"])?

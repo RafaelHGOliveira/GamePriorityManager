@@ -22,11 +22,10 @@ pub fn PendingChanges.load_graphics(mut p: PendingChanges, root: gpm.win.Key, pa
     }
 }
 
-/// An exe the user showed for an Other Override. Windows had no Graphics Preference for a file at this
-/// path, or the load would have found it, so nothing is read here.
-pub fn PendingChanges.add_graphics(mut p: PendingChanges, path: str) -> u64 {
+/// An exe the user showed for an Other Override; `now` is what Windows has for it.
+pub fn PendingChanges.add_graphics(mut p: PendingChanges, path: str, now: gpm.graphics.Preference) -> u64 {
     if p.find_graphics(path) is .Some(i) { return i }
-    p.graphics.push(GraphicsEdit { path: path.clone(), now: gpm.graphics.Preference {}, picked: gpm.graphics.Preference {} })
+    p.graphics.push(GraphicsEdit { path: path.clone(), now, picked: now })
     p.graphics.len() - 1
 }
 
@@ -43,11 +42,11 @@ fn PendingChanges.discard_graphics(mut p: PendingChanges) {
     }
 }
 
-pub struct GraphicsWrite { pub path: str, pub picked: gpm.graphics.Preference }
+pub struct GraphicsWrite { pub path: str, pub was: gpm.graphics.Preference, pub picked: gpm.graphics.Preference }
 
 /// What became of one write.
 pub struct GraphicsResult {
-    pub path: str
+    pub write: GraphicsWrite
     pub written: bool
     /// Why it was not written, or could not be read again.
     pub error: Option<str>
@@ -57,7 +56,7 @@ pub struct GraphicsResult {
 
 pub fn PendingChanges.graphics_batch(p: PendingChanges) -> Vec<GraphicsWrite> {
     let out: Vec<GraphicsWrite> = []
-    for e in p.graphics { if e.is_pending() { out.push(GraphicsWrite { path: e.path.clone(), picked: e.picked }) } }
+    for e in p.graphics { if e.is_pending() { out.push(GraphicsWrite { path: e.path.clone(), was: e.now, picked: e.picked }) } }
     out
 }
 
@@ -66,9 +65,9 @@ pub fn PendingChanges.graphics_batch(p: PendingChanges) -> Vec<GraphicsWrite> {
 pub fn write_graphics(root: gpm.win.Key, writes: Vec<GraphicsWrite>) -> Vec<GraphicsResult> needs { gpm.win.Registry } {
     let out: Vec<GraphicsResult> = []
     for w in writes {
-        let result = GraphicsResult { path: w.path.clone(), written: false, error: .None, now: .None }
+        let result = GraphicsResult { write: w.clone(), written: false, error: .None, now: .None }
         try {
-            gpm.graphics.write(root, w.path, w.picked)?
+            gpm.graphics.write(root, w.path, w.was, w.picked)?
             result.written = true
         } catch {
             gpm.win.RegError { code } => result.error = .Some(gpm.win.reg_error_text(code))
@@ -83,14 +82,20 @@ pub fn write_graphics(root: gpm.win.Key, writes: Vec<GraphicsWrite>) -> Vec<Grap
 }
 
 /// Takes in what `write_graphics` did. What still differs from the registry stays pending, and so
-/// does an edit made meanwhile. True when at least one was written.
+/// does an edit made meanwhile. What the user left alone follows the registry. True when at least one
+/// was written.
 pub fn PendingChanges.settle_graphics(mut p: PendingChanges, results: Vec<GraphicsResult>) -> bool {
     let wrote = false
     for r in results {
         if r.written { wrote = true }
-        let .Some(i) = p.find_graphics(r.path) else { continue }
+        let .Some(i) = p.find_graphics(r.write.path) else { continue }
         p.graphics[i].error = r.error.clone()
-        if r.now is .Some(now) { p.graphics[i].now = now }
+        let .Some(now) = r.now else { continue }
+        let was = r.write.was
+        let picked = p.graphics[i].picked
+        if picked.gpu == was.gpu && r.write.picked.gpu == was.gpu { p.graphics[i].picked.gpu = now.gpu }
+        if picked.windowed == was.windowed && r.write.picked.windowed == was.windowed { p.graphics[i].picked.windowed = now.windowed }
+        p.graphics[i].now = now
     }
     wrote
 }

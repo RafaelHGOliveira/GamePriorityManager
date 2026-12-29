@@ -176,6 +176,7 @@ If it is honoured, only the paragraph in the README changes.
       gpm-probe.exe", and the button is still there.
 - [ ] Press it again and pick `other-probe.exe`. **See:** the message goes away and the button becomes a
       dropdown with "Windows default". Nothing is pending.
+- [ ] Hold the mouse on `other-probe.exe`. **See:** "GPU settings are for" and the whole path you picked.
 - [ ] Pick "High performance". **See:** the dot on that row, "1 pending". Apply. **See:** no UAC prompt, and
       `GpuPreference=2;` in `reg query $gpu /v "$dir\other-probe.exe"`.
 - [ ] Restart GPM and open the section. **See:** the GPU still shows "High performance": Windows now knows
@@ -299,7 +300,7 @@ The list needs more games than fit: make the window lower if it does not have th
 
 ## Part 8: From v1.2.0 to v2, and back
 
-Use the released `GPM-v1.2.0.exe` ([releases](https://github.com/RafaelHGOliveira/GamePriorityManager/releases)).
+Use the released `GPM-v1.2.0.exe` ([releases](https://github.com/Rafaelh9siX/GamePriorityManager/releases)).
 Never have both open at once: each writes `games.json`.
 
 - [ ] Put it in a new folder, `C:\gpm-test\move`, and start it. Theme `dark`, I/O column on, windowed column

@@ -23,9 +23,9 @@ gh run download <run id> -n release-v2.0.0-beta -D rehearsal
 The download has the exe and `release-notes.md`, the text of the release. Read it, and compare the
 SHA-256 in it with `Get-FileHash` of the exe.
 
-Always pass both `--ref` and `rehearsal=true`. Without `--ref`, GitHub runs the workflow of the
-default branch. If that one is still from before rehearsals existed, it **publishes**; with
-`rehearsal=true` it refuses the unknown input instead.
+Always pass both `--ref` and `rehearsal=true`. Without `--ref`, GitHub runs the workflow of `main`
+and builds the code there. A branch from before rehearsals existed has a workflow that
+**publishes**; with `rehearsal=true` it refuses the unknown input instead.
 
 The release is built again from the tag, and two builds of the same commit are not byte for byte
 equal: the published exe has another SHA-256 than the rehearsed one.
@@ -44,7 +44,7 @@ Only when the maintainer orders the tag. Find the last one with `git tag --sort=
 1. For a beta, `version` in `blood/package.blood` must be the tag's `X.Y.Z`: Windows shows it in the
    exe's properties.
 2. Tag the commit that was tested: `git tag <tag> <commit>`, then `git push origin <tag>`.
-   A beta is tagged on the Blood branch, not on `main`.
+   Both apps are tagged on `main`.
 3. Follow it with `gh run watch`, then check with `gh release view <tag>` that the exe is there and
    that a beta says it is a pre-release.
 

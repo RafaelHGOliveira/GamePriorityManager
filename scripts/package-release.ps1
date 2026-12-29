@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][string]$Exe,
     [Parameter(Mandatory)][string]$Notes,
     [Parameter(Mandatory)][string]$Out,
-    [string]$Repository = 'RafaelHGOliveira/GamePriorityManager'
+    [string]$Repository = 'Rafaelh9siX/GamePriorityManager'
 )
 $ErrorActionPreference = 'Stop'
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)

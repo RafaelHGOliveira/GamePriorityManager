@@ -26,9 +26,11 @@ pub enum Mark {
     Generic
     Debugger
     Failed
-    /// These two are on a row of the Other Overrides.
+    /// These are on a row of the Other Overrides.
     Orphaned
     OtherFailed
+    /// Not a mark either: the exe name, explained with the path its GPU is for.
+    OtherPath
 }
 
 @derive(Eq)
@@ -89,6 +91,8 @@ pub struct State {
     bars: ScrollBars = ScrollBars {}
     pub others: Vec<Other> = []
     pub others_open: bool = false
+    /// The files the user showed for Other Overrides, for the loads to come.
+    located: Vec<str> = []
     pub changes: gpm.changes.PendingChanges = gpm.changes.PendingChanges {}
     icons: Icons = Icons {}
     pub search: str = ""
@@ -579,13 +583,14 @@ pub fn State.mark_text(s: State, i: u64, mark: Mark) -> str {
         .Failed => s.error(i) ?? ""
         .Orphaned => "GPM created this override but the game is no longer detected. Safe to clean up."
         .OtherFailed => s.other_error(i) ?? ""
+        .OtherPath => s.other_path_text(i)
     }
 }
 
 /// The row that has this mark.
 priv fn Mark.row(m: Mark, i: u64) -> ui.Id {
     match m {
-        .Orphaned | .OtherFailed => other_id(i)
+        .Orphaned | .OtherFailed | .OtherPath => other_id(i)
         .Name | .Linked | .Generic | .Debugger | .Failed => row_id(i)
     }
 }
@@ -600,6 +605,7 @@ priv fn Mark.element(m: Mark, i: u64) -> ui.Id {
         .Debugger => line.child("exe").child("debugger")
         .Orphaned => line.child("exe").child("orphaned")
         .Failed | .OtherFailed => line.child("dot")
+        .OtherPath => line.child("exe").child("text")
     }
 }
 
@@ -611,7 +617,7 @@ priv fn draw_mark(i: u64, mark: Mark, p: Palette, mut v: ui.View<Msg>) {
         .Debugger => ("debugger", "terminal", p.foreign)
         .Orphaned => ("orphaned", "info.circle", p.warning)
         // Their mark is the pending dot itself.
-        .Name | .Failed | .OtherFailed => return
+        .Name | .Failed | .OtherFailed | .OtherPath => return
     }
     v.row(key, ui.Box { w: .Fixed(MARK_W), h: .Fixed(MARK_W) }) { mut v =>
         v.system_symbol("symbol", symbol, 16.0, 12.0, 1, .Color { color })

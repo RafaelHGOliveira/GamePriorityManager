@@ -38,7 +38,7 @@ fn State.finish_find(mut s: State, load: u64, scanned: bool, found: gpm.library.
         }
     }
     s.reads += 1
-    s.jobs.push(.Read { load, games: found.games.clone() })
+    s.jobs.push(.Read { load, games: found.games.clone(), located: s.located.clone() })
 }
 
 fn State.finish_read(mut s: State, load: u64, reading: Reading) needs { std.sys.Fs } {

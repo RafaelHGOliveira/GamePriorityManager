@@ -10,8 +10,10 @@ pub enum Job {
     Apply { ops: Vec<gpm.worker.Op>, ops_path: str }
     /// Finds the games and their exes: with `scan` in the Stores, otherwise in `config`.
     Find { load: u64, config: gpm.library.Config, scan: bool }
-    /// Reads what Windows has for these games.
-    Read { load: u64, games: Vec<gpm.library.Game> }
+    /// Reads what Windows has for these games, and for the exes in `located` that are still there.
+    Read { load: u64, games: Vec<gpm.library.Game>, located: Vec<str> }
+    /// Reads the Graphics Preference of the file the user showed for the Other Override `exe`.
+    Locate { exe: str, path: str }
 }
 
 pub enum Done {
@@ -19,6 +21,9 @@ pub enum Done {
     Applied(gpm.changes.Applied)
     Found { load: u64, scanned: bool, found: gpm.library.Resolved }
     Read { load: u64, reading: Reading }
+    Located { exe: str, path: str, now: gpm.graphics.Preference }
+    /// The registry failed with this code.
+    LocateFailed { path: str, code: i32 }
     /// The answer to the file dialog; `.None` when it was cancelled.
     Picked(Option<str>)
     PickFailed(u32)
@@ -78,10 +83,15 @@ pub fn Job.run(j: Job) -> Done needs { std.sys.Fs, gpm.win.Registry, gpm.win.Ele
             let scanned: Option<Vec<gpm.library.Game>> = if scan { .Some(gpm.stores.scan(config.beta_sources_enabled)) } else { .None }
             .Found { load, scanned: scan, found: gpm.library.resolve(config, scanned) }
         }
-        .Read { load, games } => {
+        .Locate { exe, path } => try {
+            .Located { exe: exe.clone(), path: path.clone(), now: gpm.graphics.read(gpm.graphics.key(), path)? }
+        } catch { gpm.win.RegError { code } => .LocateFailed { path: path.clone(), code } }
+        .Read { load, games, located } => {
             let reading: Reading = try {
                 let changes = gpm.changes.PendingChanges.load(gpm.priority.ifeo(), exe_names(games))?
                 changes.load_graphics(gpm.graphics.key(), exe_paths(games))?
+                // First, so that the file the user showed goes before another of the same name.
+                changes.load_graphics(gpm.graphics.key(), files_in(located))?
                 changes.load_graphics(gpm.graphics.key(), other_paths(changes)?)?
                 .Read { games: games.clone(), changes: move changes }
             } catch { gpm.win.RegError { code } => .Failed(code) }
@@ -96,6 +106,8 @@ pub fn State.finish(mut s: State, done: Done) needs { std.sys.Fs } {
         .Applied(applied) => s.finish_apply(applied)
         .Found { load, scanned, found } => s.finish_find(load, scanned, found)
         .Read { load, reading } => s.finish_read(load, reading)
+        .Located { exe, path, now } => s.finish_locate(exe, path, now)
+        .LocateFailed { path, code } => s.fail_locate(path, code)
         .Picked(exe) => s.finish_pick(exe)
         .PickFailed(code) => s.fail_pick(code)
     }

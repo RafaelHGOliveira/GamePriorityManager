@@ -23,7 +23,7 @@ fn rescan_button() -> ui.Id { root().child("tools").child("rescan") }
 fn Running.job(mut r: Running) -> gpm.app.Job needs { std.sys.Fs } {
     let .Some(job) = r.state.take_job() else {
         assert false
-        return .Read { load: 0, games: [] }
+        return .Read { load: 0, games: [], located: [] }
     }
     r.frame()
     move job

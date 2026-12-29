@@ -33,15 +33,17 @@ pub fn read(root: gpm.win.Key, exe_path: str) -> Preference needs { gpm.win.Regi
     }
 }
 
-/// Default removes the token, and the value when no other token is left.
-pub fn write(root: gpm.win.Key, exe_path: str, pref: Preference) needs { gpm.win.Registry } fails { gpm.win.RegError, Refused } {
+/// Changes only what differs between `was` and `pref`: a token the user left alone may be one GPM does
+/// not understand, or have changed since it was read. Default removes the token, and the value when no
+/// other token is left.
+pub fn write(root: gpm.win.Key, exe_path: str, was: Preference, pref: Preference) needs { gpm.win.Registry } fails { gpm.win.RegError, Refused } {
     if !is_absolute(exe_path) || !std.text.lower(exe_path).ends_with(".exe") { fail Refused { why: "invalid exe path: $exe_path" } }
     if pref.gpu is .Some(g) && g != 1 && g != 2 { fail Refused { why: "GPU value not allowed: $g" } }
     let tokens = parse(gpm.win.Registry.get_str(root, "", exe_path)? ?? "")
     let gpu: Option<str> = if pref.gpu is .Some(g) { .Some("$g") } else { .None }
     let windowed: Option<str> = if pref.windowed is .Some(on) { .Some(if on { "1" } else { "0" }) } else { .None }
-    tokens = put(tokens, GPU, gpu)
-    tokens = put(tokens, WINDOWED, windowed)
+    if pref.gpu != was.gpu { tokens = put(tokens, GPU, gpu) }
+    if pref.windowed != was.windowed { tokens = put(tokens, WINDOWED, windowed) }
     if tokens.is_empty() {
         gpm.win.Registry.delete_value(root, "", exe_path)?
         return
