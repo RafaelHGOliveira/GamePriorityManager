@@ -70,11 +70,12 @@ pub fn launch(verb: str, file: str, params: str) -> Option<Process> needs { Shel
 
 /// Opens an address in the program the user has for it, or starts an exe with its window. The shell opens whatever
 /// it is given: only for one that was checked. Blocks until the shell has handed it over, not until it ends.
+/// Cancelled, by the user or by what guards the PC, is a failure too: nothing opened.
 pub fn open_shown(address: str) needs { Shell } fails { LaunchError } {
     // What opens a link can be a COM object.
     let has_com = Shell.enter_com(0, COINIT_SHELL) < 0x8000_0000
     defer { if has_com { Shell.leave_com() } }
-    let _ = execute("open", address, "", 0, SW_SHOWNORMAL)?
+    if execute("open", address, "", 0, SW_SHOWNORMAL)?.is_none() { fail LaunchError { code: ERROR_CANCELLED } }
 }
 
 /// The handle of the new process, or 0 when there is none or `mask` does not ask for it. `.None` when the

@@ -151,7 +151,9 @@ fn State.press_update(mut s: State) {
 
 fn State.finish_download(mut s: State, content: Vec<u8>) {
     // Else the user closed the notice.
-    if s.update_step is .Downloading(_) { s.update_step = .Ready { content: content.clone(), go: true } }
+    if !(s.update_step is .Downloading(_)) { return }
+    // What went wrong meanwhile would go away with this window, before the user reads it.
+    s.update_step = .Ready { content: content.clone(), go: s.status.is_empty() && s.failures.is_empty() }
 }
 
 /// Part of `take_web`. The user may have done anything during the download, so this looks again, and what is in the

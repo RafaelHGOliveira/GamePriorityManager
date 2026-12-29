@@ -238,6 +238,23 @@ test "edits made during the download stay, and GPM restarts only when the user s
     }
 }
 
+test "what went wrong during the download stays to be read" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
+        publish_exe(NEW)
+        let r = offered()?
+        r.click(gpm.app.update_button())
+        let .Some(download) = r.state.take_web() else { assert false; return }
+        r.state.finish(.BrowseFailed { address: "https://github.com/", code: 5 })
+        r.end_web(download)
+        r.reach_web()
+        assert r.status().contains("Could not open https://github.com/") && !r.state.is_over()
+        assert r.notice() == .Some("GPM 2.2.0 is downloaded. Restart GPM to use it.") && folder()? == ["gpm.exe: $RUNNING"]
+        r.click(gpm.app.update_button())
+        r.reach_web()
+        assert r.state.is_over() && std.sys.Fs.read_text(EXE)? == NEW
+    }
+}
+
 test "what is open when the download ends stays open" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.Web.Memory } {
         publish_exe(NEW)
