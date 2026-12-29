@@ -47,12 +47,16 @@ fn State.finish_find(mut s: State, load: u64, scanned: bool, found: gpm.library.
 }
 
 /// `read` is `.None` when the registry failed with `code`.
-fn State.finish_read(mut s: State, load: u64, games: Vec<gpm.library.Game>, read: Option<gpm.changes.PendingChanges>, code: i32) {
+fn State.finish_read(mut s: State, load: u64, games: Vec<gpm.library.Game>, read: Option<gpm.changes.PendingChanges>, code: i32) needs { std.sys.Fs } {
     s.reads -= 1
     if load == s.last_load {
         if read is .Some(changes) {
-            s.loading = false
-            s.show(games, changes.clone())
+            try {
+                let managed = gpm.library.Config.load(s.config_path)?.managed_exes
+                s.loading = false
+                s.show(games, changes.clone())
+                s.show_others(managed)
+            } catch { std.sys.IoError { path, kind } => s.fail_load("$path: $kind") }
         } else {
             s.fail_load("registry error $code")
         }

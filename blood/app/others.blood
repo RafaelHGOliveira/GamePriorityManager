@@ -1,0 +1,96 @@
+/// Other Overrides: the Priority Overrides in Windows that match no listed game, whoever made them,
+/// in a section below the list that starts collapsed. They are edited, counted and applied like
+/// those of the rows. They have no path, so no Graphics Preference and no icon.
+namespace gpm.app
+
+@derive(Copy)
+pub struct Other {
+    /// Its entry in `State.changes.overrides`.
+    pub edit: u64
+    /// GPM made it, for a game that is no longer listed.
+    pub orphaned: bool
+}
+
+/// `managed` is what `games.json` says now, not when the load began: an Apply may have ended since.
+fn State.show_others(mut s: State, managed: Vec<str>) {
+    s.others = []
+    for e in s.changes.others {
+        let orphaned = false
+        for m in managed { if std.text.lower(m) == s.changes.overrides[e].now.exe { orphaned = true } }
+        s.others.push(Other { edit: e, orphaned })
+    }
+}
+
+/// The keyboard goes to the next row of the section, scrolling as in the list.
+fn State.step_other(mut s: State, row: u64, column: Column, down: bool, mut cmds: ui.Cmds<Msg>) {
+    if if down { row + 1 >= s.others.len() } else { row == 0 } { return }
+    let i = if down { row + 1 } else { row - 1 }
+    s.reveal = .Some(Reveal { list: others_list(), row: other_id(i) })
+    cmds.after(std.time.millis(1), .FocusRow { row: i, column })
+}
+
+priv const TOGGLE_H: f32 = 28.0
+/// More rows than this scroll, so the section cannot push the list out of the window.
+priv const ROWS_SHOWN: u64 = 4
+
+priv fn section() -> ui.Id { ui.key("window").child("root").child("others") }
+
+/// What shows and hides the section.
+pub fn others_toggle() -> ui.Id { section().child("head").child("toggle") }
+
+pub fn others_list() -> ui.Id { section().child("rows") }
+
+pub fn other_id(i: u64) -> ui.Id { others_list().index(i) }
+
+fn draw_others(s: State, p: Palette, mut v: ui.View<Msg>) {
+    let t = p.base
+    let card = v.style(ui.Style { bg: .Some(t.surface), radius: 8.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.xy(8.0, 4.0) })
+    let toggle = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(t.border), border_w: 1.0, border: .Some(ui.Color.clear()), pressed_border: .Some(t.text), radius: 6.0
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR), pad: ui.Insets { left: 28.0, top: 5.0, right: 8.0, bottom: 5.0 }
+    })
+    let arrow = v.style(ui.Style { pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 } })
+    v.col("others", ui.Box { gap: 4.0, style: card }) { mut v =>
+        v.stack("head", ui.Box { h: .Fixed(TOGGLE_H) }) { mut v =>
+            v.button_box("toggle", "Other overrides (${s.others.len()})", .Fill, .Fill, toggle, .ToggleOthers)
+            v.describe(if s.others_open { ui.EXPANDED } else { 0 }, "")
+            v.row("arrow", ui.Box { h: .Fill, align: .Center, style: arrow }) { mut v =>
+                v.decorative()
+                v.system_symbol("symbol", if s.others_open { "chevron.down" } else { "chevron.right" }, 14.0, 11.0, 1, .Color { color: t.muted })
+            }
+        }
+        if s.others_open && !s.others.is_empty() {
+            let shown = std.num.min(s.others.len(), ROWS_SHOWN).to_f32()
+            v.scroll("rows", ui.Box { h: .Fixed(shown * (ROW_H + ROW_GAP) - ROW_GAP), gap: ROW_GAP }) { mut v =>
+                for i in 0..s.others.len() { draw_other(s, i, p, mut v) }
+            }
+        }
+    }
+}
+
+/// Its dropdowns and dot are below those of the list.
+priv fn draw_other(s: State, i: u64, p: Palette, mut v: ui.View<Msg>) {
+    let other = s.others[i]
+    let edit = s.changes.overrides[other.edit]
+    let line = v.style(ui.Style { radius: 6.0, hover_bg: .Some(p.base.border), pad: ui.Insets.xy(8.0, 3.0) })
+    let cell = v.style(ui.Style { clip_children: true })
+    let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let dot = v.style(ui.Style { color: .Some(if edit.error.is_some() { p.warning } else { p.pending }), font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center) })
+    v.stack_ix(i, ui.Box { h: .Fixed(ROW_H) }) { mut v =>
+        v.row("line", ui.Box { h: .Fill, align: .Center, style: line }) { mut v =>
+            v.row("exe", ui.Box { h: .Fixed(LINE_H), gap: 4.0, align: .Center, style: cell }) { mut v =>
+                v.text("text", edit.now.exe, name)
+                if other.orphaned { draw_mark(i, .Orphaned, p, mut v) }
+            }
+            v.col("cpu", ui.Box { w: .Fixed(CPU_W), h: .Fixed(BUTTON_H) }) { mut v => draw_choice(s, i, .OtherCpu, mut v) }
+            if s.settings.io_column {
+                v.spacer("io_gap", .Fixed(IO_GAP), .Hug)
+                v.col("io", ui.Box { w: .Fixed(IO_W), h: .Fixed(BUTTON_H) }) { mut v => draw_choice(s, i, .OtherIo, mut v) }
+            }
+            v.col("dot", ui.Box { w: .Fixed(DOT_W) }) { mut v =>
+                if edit.is_pending() { v.text_box("text", "●", .Fill, .Hug, dot) }
+            }
+            if edit.is_pending() && edit.error.is_some() { explain(i, .OtherFailed, mut v) }
+        }
+    }
+}

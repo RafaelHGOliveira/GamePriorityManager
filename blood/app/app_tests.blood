@@ -272,9 +272,9 @@ fn Running.hint_over(mut r: Running, i: u64, mark: str) -> Option<str> {
 test "the explanation of a mark fits next to every visible row" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let games: Vec<gpm.library.Game> = []
-        for i in 0..11 { games.push(manual("game ${10 + i}", .Some("C:\\$i\\same.exe"))) }
+        for i in 0..10 { games.push(manual("game ${10 + i}", .Some("C:\\$i\\same.exe"))) }
         let r = start_with(games)?
-        for i in 0..11 { assert (r.hint_over(i, "linked") ?? "").starts_with("Another entry shares this exe filename") }
+        for i in 0..10 { assert (r.hint_over(i, "linked") ?? "").starts_with("Another entry shares this exe filename") }
     }
 }
 
@@ -364,6 +364,8 @@ test "the dropdown and Discard work by keyboard alone" {
         assert r.scene.focused() == gpm.app.remove_button(1)
         r.press(.Tab)
         assert r.scene.focused() == gpm.app.cpu_button(1)
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.others_toggle()
         r.press(.Tab)
         assert r.scene.focused() == root().child("bar").child("discard")
         r.press(.Enter)

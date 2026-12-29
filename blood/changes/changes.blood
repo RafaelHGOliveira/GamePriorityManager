@@ -15,17 +15,25 @@ pub fn Edit.is_pending(e: Edit) -> bool { e.cpu != e.now.cpu || e.io != e.now.io
 pub struct PendingChanges {
     /// One per exe filename, so Linked Rows cannot disagree: they refer to the same entry.
     pub overrides: Vec<Edit> = []
+    /// Which of them are the Other Overrides.
+    pub others: Vec<u64> = []
 }
 
-/// Reads what Windows has for these exes; repeated names, in any case, give one entry.
+/// Reads what Windows has for the exes of the listed games, and every other override there is.
+/// Repeated names, in any case, give one entry.
 pub fn PendingChanges.load(root: gpm.win.Key, exes: [str]) -> PendingChanges needs { gpm.win.Registry } fails { gpm.win.RegError } {
     let p = PendingChanges {}
-    for exe in exes {
-        if p.find(exe).is_some() { continue }
-        let now = gpm.priority.read(root, exe)?
-        p.overrides.push(Edit { cpu: now.cpu, io: now.io, now: move now })
+    for exe in exes { if p.find(exe).is_none() { p.track(gpm.priority.read(root, exe)?) } }
+    for now in gpm.priority.read_all(root)? {
+        if p.find(now.exe).is_some() { continue }
+        p.others.push(p.overrides.len())
+        p.track(now.clone())
     }
     p
+}
+
+priv fn PendingChanges.track(mut p: PendingChanges, move now: gpm.priority.Override) {
+    p.overrides.push(Edit { cpu: now.cpu, io: now.io, now: move now })
 }
 
 pub fn PendingChanges.find(p: PendingChanges, exe: str) -> Option<u64> {

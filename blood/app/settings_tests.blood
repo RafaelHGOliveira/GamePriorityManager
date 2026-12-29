@@ -144,7 +144,7 @@ test "Tab stops only at what can be used, in both directions" {
         let stops = [
             search_field(), tools.child("settings"), tools.child("rescan"), tools.child("add")
             gpm.app.remove_button(0), gpm.app.cpu_button(0), gpm.app.remove_button(1), gpm.app.cpu_button(1)
-            bar.child("discard"), bar.child("apply")
+            gpm.app.others_toggle(), bar.child("discard"), bar.child("apply")
         ]
         for round in 0..2 {
             for i in 0..stops.len() {

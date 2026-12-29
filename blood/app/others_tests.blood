@@ -1,0 +1,236 @@
+/// Other Overrides: what Windows has for exes that no listed game runs.
+namespace gpm.app.app_tests
+
+/// Another program's override and one GPM made for a game that is gone.
+fn set_others() needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    gpm.win.Registry.set_dword(gpm.priority.ifeo(), "VoiceMeeterPro.exe\\PerfOptions", "CpuPriorityClass", 6)?
+    gpm.win.Registry.set_dword(gpm.priority.ifeo(), "Uninstalled.exe\\PerfOptions", "CpuPriorityClass", 3)?
+}
+
+/// Starts the app over these Manual Games, with these exes as managed by GPM.
+fn start_managing(names: [str], managed: [str], show_io_column: bool) -> Running needs { std.sys.Fs, gpm.win.Registry } fails { std.sys.IoError } {
+    let config = gpm.library.Config { show_io_column }
+    for n in names { config.manual_games.push(manual(n, .Some("C:\\g\\$n\\$n.exe"))) }
+    for m in managed { config.managed_exes.push(m.clone()) }
+    config.save(FILE)?
+    std.sys.Fs.make_dir_all("C:\\Temp")?
+    open()
+}
+
+fn Running.others_title(r: Running) -> str { r.text(gpm.app.others_toggle()) ?? "?" }
+
+fn other_cell(i: u64, name: str) -> ui.Id { gpm.app.other_id(i).child("line").child(name) }
+
+/// The drawn rows of the section, as `exe/CPU priority`, with `*` when marked Orphaned.
+fn Running.others(r: Running) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..r.state.others.len() {
+        let .Some(exe) = r.text(other_cell(i, "exe").child("text")) else { continue }
+        let mark = if r.text(other_cell(i, "exe").child("orphaned").child("symbol")).is_some() { "*" } else { "" }
+        out.push("$exe/${r.text(gpm.app.choice_button(i, .OtherCpu)) ?? "?"}$mark")
+    }
+    out
+}
+
+fn Running.choose_other(mut r: Running, i: u64, column: gpm.app.Column, option: u64) {
+    r.click(gpm.app.choice_button(i, column))
+    r.click(gpm.app.menu_item(option))
+}
+
+fn Running.has_other_dot(r: Running, i: u64) -> bool { r.text(other_cell(i, "dot").child("text")).is_some() }
+
+test "the section starts collapsed with its count, and opens to the overrides that match no game" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        set_others()?
+        gpm.win.Registry.set_dword(gpm.priority.ifeo(), "CS2.exe\\PerfOptions", "CpuPriorityClass", 3)?
+        // Nothing GPM cares about: no CPU nor I/O value.
+        gpm.win.Registry.set_dword(gpm.priority.ifeo(), "other.exe", "GlobalFlag", 1)?
+        let r = start(["cs2"])?
+        assert r.others_title() == "Other overrides (2)" && r.others().is_empty()
+        r.click(gpm.app.others_toggle())
+        assert r.others() == ["voicemeeterpro.exe/Above Normal", "uninstalled.exe/High"]
+        assert r.cpu(0) == .Some("High") && r.count() == "0 pending"
+        r.click(gpm.app.others_toggle())
+        assert r.others().is_empty() && r.others_title() == "Other overrides (2)"
+    }
+}
+
+test "without other overrides the section is empty" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(["a"])?
+        assert r.others_title() == "Other overrides (0)"
+        r.click(gpm.app.others_toggle())
+        assert r.others().is_empty() && r.scene.rect_of(gpm.app.others_list()).is_none()
+    }
+}
+
+test "only what GPM made is marked Orphaned, and that is explained under the mouse" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        set_others()?
+        // Managed too, but its game is listed.
+        gpm.win.Registry.set_dword(gpm.priority.ifeo(), "cs2.exe\\PerfOptions", "CpuPriorityClass", 3)?
+        let r = start_managing(["cs2"], ["cs2.exe", "UNINSTALLED.exe"], false)?
+        r.click(gpm.app.others_toggle())
+        assert r.others() == ["voicemeeterpro.exe/Above Normal", "uninstalled.exe/High*"]
+        let .Some(at) = r.scene.rect_of(other_cell(1, "exe").child("orphaned")) else { assert false; return }
+        r.input(.Move { x: at.x + 8.0, y: at.y + 8.0 })
+        assert r.text(gpm.app.hint_box().child("text")) == .Some("GPM created this override but the game is no longer detected. Safe to clean up.")
+        let .Some(shown) = r.scene.rect_of(gpm.app.hint_box()) else { assert false; return }
+        let .Some(row) = r.scene.rect_of(gpm.app.other_id(1)) else { assert false; return }
+        assert shown.y >= row.y + row.h || shown.y + shown.h <= row.y
+        assert shown.y >= row.y - 40.0 && shown.y + shown.h <= gpm.app.HEIGHT
+    }
+}
+
+test "what GPM manages is taken from games.json when the load ends, not when it read the registry" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        set_others()?
+        gpm.library.Config {}.save(FILE)?
+        let r = just_opened()
+        let find = r.job()
+        provide { gpm.win.ElevatedWorker.InProcess } {
+            r.end(find)
+            let read = r.job().run()
+            // Saved by the UI loop while the registry was being read.
+            gpm.library.Config { managed_exes: ["uninstalled.exe"] }.save(FILE)?
+            r.state.finish(read)
+        }
+        r.scene.invalidate()
+        r.frame()
+        r.click(gpm.app.others_toggle())
+        assert r.others() == ["voicemeeterpro.exe/Above Normal", "uninstalled.exe/High*"]
+    }
+}
+
+test "an override that is changed or cleared goes in the same Apply as the games" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        set_others()?
+        let r = start(["a"])?
+        r.click(gpm.app.others_toggle())
+        r.choose(0, 5)
+        r.choose_other(0, .OtherCpu, 1)
+        r.choose_other(1, .OtherCpu, 0)
+        assert r.count() == "3 pending" && r.has_other_dot(0) && r.has_other_dot(1)
+        assert r.others() == ["voicemeeterpro.exe/Idle", "uninstalled.exe/Default"]
+        r.apply()
+        assert gpm.win.WorkerControl.prompts() == 1 && r.count() == "0 pending" && !r.has_other_dot(0)
+        assert cpu_of("a.exe")? == .Some(3) && cpu_of("voicemeeterpro.exe")? == .Some(1) && cpu_of("uninstalled.exe")? == .None
+        // The cleared one leaves with the next load.
+        r.click(rescan_button())
+        r.finish_load()
+        assert r.others() == ["voicemeeterpro.exe/Idle*"] && r.others_title() == "Other overrides (1)"
+    }
+}
+
+test "a pending edit counts and is applied with the section collapsed, and Discard undoes it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        set_others()?
+        let r = start(["a"])?
+        r.click(gpm.app.others_toggle())
+        r.choose_other(0, .OtherCpu, 5)
+        r.click(root().child("bar").child("discard"))
+        assert r.others() == ["voicemeeterpro.exe/Above Normal", "uninstalled.exe/High"] && r.count() == "0 pending"
+        r.choose_other(0, .OtherCpu, 5)
+        r.click(gpm.app.others_toggle())
+        assert r.count() == "1 pending"
+        r.apply()
+        assert cpu_of("voicemeeterpro.exe")? == .Some(3) && r.count() == "0 pending"
+    }
+}
+
+test "a write that fails keeps the row pending with its error" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        set_others()?
+        let r = start(["a"])?
+        r.click(gpm.app.others_toggle())
+        r.choose_other(1, .OtherCpu, 0)
+        gpm.win.MemoryRegistry.deny("uninstalled.exe", "CpuPriorityClass")
+        r.apply()
+        assert r.count() == "1 pending" && r.has_other_dot(1)
+        let .Some(at) = r.scene.rect_of(other_cell(1, "dot")) else { assert false; return }
+        r.input(.Move { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+        assert r.text(gpm.app.hint_box().child("text")) == .Some("access denied")
+    }
+}
+
+test "the I/O choice follows the setting, and changing only it keeps the CPU value" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        gpm.priority.write(gpm.priority.ifeo(), "x.exe", .Some(3), .Some(1))?
+        gpm.priority.write(gpm.priority.ifeo(), "only-io.exe", .None, .Some(0))?
+        let r = start_managing(["a"], [], true)?
+        r.click(gpm.app.others_toggle())
+        assert r.text(gpm.app.choice_button(0, .OtherIo)) == .Some("Low")
+        assert r.text(gpm.app.choice_button(1, .OtherIo)) == .Some("Very Low") && r.others()[1] == "only-io.exe/Default"
+        r.choose_other(0, .OtherIo, 4)
+        r.toggle_io_column()
+        assert r.text(gpm.app.choice_button(0, .OtherIo)) == .None && r.count() == "1 pending"
+        r.apply()
+        assert gpm.priority.read(gpm.priority.ifeo(), "x.exe")? == gpm.priority.Override { exe: "x.exe", cpu: .Some(3), io: .Some(3) }
+    }
+}
+
+test "a key the user may not read is left out without emptying the section" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        gpm.win.Registry.set_dword(gpm.priority.ifeo(), "locked.exe\\PerfOptions", "CpuPriorityClass", 3)?
+        set_others()?
+        gpm.win.MemoryRegistry.lock("locked.exe")
+        let r = start(["a"])?
+        r.click(gpm.app.others_toggle())
+        assert r.others() == ["voicemeeterpro.exe/Above Normal", "uninstalled.exe/High"] && r.rows() == ["a/Manual/a.exe"] && r.status() == ""
+    }
+}
+
+test "removing a Manual Game leaves its override as Orphaned, unless another game has the same exe" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start_with([manual("one", .Some("C:\\1\\cs2.exe")), manual("two", .Some("C:\\2\\CS2.exe")), manual("x", .Some("C:\\3\\x.exe"))])?
+        r.click(gpm.app.others_toggle())
+        r.choose(0, 5)
+        r.apply()
+        assert managed()? == ["cs2.exe"]
+        r.click(gpm.app.remove_button(0))
+        r.finish_load()
+        assert r.others().is_empty() && r.rows().len() == 2
+        r.click(gpm.app.remove_button(0))
+        r.finish_load()
+        assert r.others() == ["cs2.exe/High*"] && r.others_title() == "Other overrides (1)" && r.rows() == ["x/Manual/x.exe"]
+        // GPM never set anything for this one, so it leaves nothing behind.
+        r.click(gpm.app.remove_button(0))
+        r.finish_load()
+        assert r.others() == ["cs2.exe/High*"]
+    }
+}
+
+test "many overrides scroll: every option can be reached by mouse and every row by keyboard" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        for i in 0..30 { gpm.priority.write(gpm.priority.ifeo(), "tool${10 + i}.exe", .Some(5), .None)? }
+        let r = start(many())?
+        r.input(.Focus { id: gpm.app.others_toggle() })
+        r.press(.Enter)
+        assert r.others_title() == "Other overrides (30)" && r.scene.focused() == gpm.app.others_toggle()
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.choice_button(0, .OtherCpu)
+        for (key, steps, end) in [(ui.KeyIn.Down, 35u64, 29u64), (ui.KeyIn.Up, 35, 0), (ui.KeyIn.Down, 2, 2)] {
+            for _ in 0..steps { r.step(key) }
+            assert r.scene.focused() == gpm.app.choice_button(end, .OtherCpu)
+            let .Some(list) = r.scene.rect_of(gpm.app.others_list()) else { assert false; return }
+            let .Some(row) = r.scene.rect_of(gpm.app.other_id(end)) else { assert false; return }
+            assert row.y >= list.y - 0.5 && row.y + row.h <= list.y + list.h + 0.5
+        }
+        r.press(.Enter)
+        assert r.scene.focused() == gpm.app.menu_item(2)
+        r.press(.Escape)
+        assert r.scene.focused() == gpm.app.choice_button(2, .OtherCpu)
+        for i in 0..4 {
+            r.click(gpm.app.choice_button(i, .OtherCpu))
+            let .Some(first) = r.scene.rect_of(gpm.app.menu_item(0)) else { assert false; return }
+            let .Some(last) = r.scene.rect_of(gpm.app.menu_item(5)) else { assert false; return }
+            assert first.y >= 0.0 && last.y + last.h <= gpm.app.HEIGHT
+            r.click(gpm.app.menu_item(5))
+        }
+        assert r.count() == "4 pending"
+        // The list of games keeps its place.
+        let .Some(games) = r.scene.rect_of(gpm.app.list_id()) else { assert false; return }
+        let .Some(bar) = r.scene.rect_of(root().child("bar")) else { assert false; return }
+        assert games.h > 150.0 && bar.y + bar.h <= gpm.app.HEIGHT
+    }
+}
