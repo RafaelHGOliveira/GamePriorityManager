@@ -66,19 +66,15 @@ pub fn State.wanted_icons(mut s: State, w: ui.Scene<Msg>) -> Vec<str> {
     if !s.icons.batch.is_empty() { return [] }
     let .Some(list) = w.rect_of(list_id()) else { return [] }
     s.icons.now += 1
-    let ahead = ICON_AHEAD * (ROW_H + ROW_GAP)
+    let ahead = ICON_AHEAD * ROW_PITCH
     let in_view: Vec<u64> = []
     let near: Vec<u64> = []
-    // Rows are all the same height, so the first one places the others. `rect_of` searches the whole
-    // window for each call: once per row would cost more than drawing.
-    let y: Option<f32> = .None
-    for i in 0..s.rows.len() {
-        if !s.matches(i) { continue }
-        let top = if y is .Some(next) { next } else {
-            let .Some(first) = w.rect_of(row_id(i)) else { return [] }
-            first.y
-        }
-        y = .Some(top + ROW_H + ROW_GAP)
+    // Computed and not asked of `ui`, because the rows next to the view may not be drawn.
+    let start = list.y - w.eph.scroll_at(list_id(), w.now_ns).x
+    let listed = s.listed()
+    for n in 0..listed.len() {
+        let i = listed[n]
+        let top = start + row_top(n)
         if top >= list.y + list.h + ahead { break }
         if top + ROW_H <= list.y - ahead { continue }
         let .Some(k) = s.rows[i].icon else { continue }

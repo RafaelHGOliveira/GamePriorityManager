@@ -1,0 +1,100 @@
+/// Which rows of the list are drawn. `ui` works on every element in each frame, on screen or not, so
+/// only the rows near the view are; empty space of the same height stands for the others. That needs
+/// every row to have the same height. `State.prepare` decides, `draw_rows` draws.
+///
+/// A position counts the rows the search shows, from the top. A row number is its place in `State.rows`.
+namespace gpm.app
+
+const ROW_PITCH: f32 = ROW_H + ROW_GAP
+/// Rows drawn beyond each end of the view. The view can move this far before others are drawn.
+priv const ROWS_AHEAD: u64 = 4
+
+@derive(Copy)
+pub struct DrawnRows {
+    /// Positions. At first, what fits in the window as it opens.
+    first: u64 = 0
+    end: u64 = 16
+    /// The row with the keyboard focus, and the element that has it. Without its row the focus is lost.
+    focused_row: Option<u64> = .None
+    focused: ui.Id = ui.Id.none()
+}
+
+/// The numbers of the rows the search shows, in order.
+fn State.listed(s: State) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity(s.rows.len())
+    let wanted = std.text.lower(s.search)
+    let is_all = wanted.trim().is_empty()
+    for i in 0..s.rows.len() { if is_all || std.text.lower(s.rows[i].game.name).contains(wanted) { out.push(i) } }
+    out
+}
+
+/// A position counted from the top of the list as if all rows were there.
+fn row_top(position: u64) -> f32 { position.to_f32() * ROW_PITCH }
+
+/// The row this element is in.
+priv fn State.row_with(s: State, w: ui.Scene<Msg>, id: ui.Id) -> Option<u64> {
+    let d = w.slab.v.decl
+    let .Some(node) = d.find(id) else { return .None }
+    let .Some(list) = d.find(list_id()) else { return .None }
+    let at = node
+    while d.parent[at.to_u64()] != list {
+        at = d.parent[at.to_u64()]
+        if at == ui.NO_NODE { return .None }
+    }
+    for i in 0..s.rows.len() { if row_id(i) == d.id[at.to_u64()] { return .Some(i) } }
+    .None
+}
+
+/// Part of `State.prepare`, after anything there that scrolls.
+fn State.prepare_rows(mut s: State, mut w: ui.Scene<Msg>) {
+    let at = w.focused()
+    // None can also be a focus on its way to a row, which `ui` settles in the next frame.
+    if !at.is_none() && at != s.drawn.focused {
+        s.drawn.focused_row = s.row_with(w, at)
+        s.drawn.focused = at
+    }
+    let .Some(list) = w.rect_of(list_id()) else { return }
+    let top = std.num.max(w.eph.scroll_at(list_id(), w.now_ns).x, 0.0)
+    // Down to the end of the window and not of the list: what is below the list can shrink, and a
+    // resized window has its new size before the list does.
+    let bottom = top + std.num.max(w.vp().h - list.y, 0.0)
+    let first = (top / ROW_PITCH).to_u64()
+    let end = (bottom / ROW_PITCH).to_u64() + 1
+    if first >= s.drawn.first && end <= s.drawn.end { return }
+    s.drawn.first = if first > ROWS_AHEAD { first - ROWS_AHEAD } else { 0 }
+    s.drawn.end = end + ROWS_AHEAD
+    w.invalidate()
+}
+
+/// Whether row `i` is drawn wherever it is: something on screen or the keyboard depends on it.
+priv fn State.is_held(s: State, i: u64) -> bool {
+    if s.drawn.focused_row == .Some(i) { return true }
+    // `ui` does not say that the mouse left an element that is gone, and the hint would stay.
+    s.hint is .Some(h) && h.row == i
+}
+
+fn draw_rows(s: State, mut v: ui.View<Msg>) {
+    let listed = s.listed()
+    let n = listed.len()
+    // The search or a load can leave fewer rows than the view is scrolled past. `ui` then scrolls to the last ones.
+    let end = std.num.min(s.drawn.end, n)
+    let size = s.drawn.end - s.drawn.first
+    let first = std.num.min(s.drawn.first, if end > size { end - size } else { 0 })
+    let skipped: u64 = 0
+    for k in 0..n {
+        let i = listed[k]
+        if (k < first || k >= end) && !s.is_held(i) {
+            skipped += 1
+            continue
+        }
+        draw_space(k, skipped, mut v)
+        skipped = 0
+        draw_row(s, i, mut v)
+    }
+    draw_space(n, skipped, mut v)
+}
+
+/// In place of the `rows` rows before position `k`.
+priv fn draw_space(k: u64, rows: u64, mut v: ui.View<Msg>) {
+    if rows > 0 { v.spacer("before $k", .Fill, .Fixed(row_top(rows) - ROW_GAP)) }
+}

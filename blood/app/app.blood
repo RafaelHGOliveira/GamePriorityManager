@@ -68,14 +68,15 @@ pub struct Row {
     pub graphics: Option<u64> = .None
 }
 
-/// A row to scroll into view, and the list it is in.
+/// A row to scroll into view: the list it is in, and its top there as if nothing were scrolled.
 @derive(Copy)
-struct Reveal { list: ui.Id, row: ui.Id }
+struct Reveal { list: ui.Id, top: f32 }
 
 pub struct State {
     pub config_path: str
     /// Sorted by name.
     pub rows: Vec<Row> = []
+    drawn: DrawnRows = DrawnRows {}
     pub others: Vec<Other> = []
     pub others_open: bool = false
     pub changes: gpm.changes.PendingChanges = gpm.changes.PendingChanges {}
@@ -135,11 +136,6 @@ pub fn State.open(exe_path: str, appdata: str, ops_prefix: str) -> State needs {
 /// What the status bar says. The scan message is not kept in `status`, so nothing can leave it there.
 priv fn State.status_text(s: State) -> str {
     if s.status.is_empty() && s.scans > 0 { "Scanning stores..." } else { s.status.clone() }
-}
-
-/// The games whose name contains the search text, ignoring case.
-fn State.matches(s: State, i: u64) -> bool {
-    s.search.trim().is_empty() || std.text.lower(s.rows[i].game.name).contains(std.text.lower(s.search))
 }
 
 /// The entry in `State.changes.overrides` that `column` edits in row `i`.
@@ -268,13 +264,16 @@ priv fn State.close_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
 /// The keyboard goes to the next row that has a dropdown. Tab alone stops at the rows on screen,
 /// because `ui` does not focus what is scrolled out: hence first the scroll, then the focus.
 priv fn State.step_row(mut s: State, row: u64, column: Column, down: bool, mut cmds: ui.Cmds<Msg>) {
+    let listed = s.listed()
     let target: Option<u64> = .None
-    for i in 0..s.rows.len() {
-        if s.rows[i].edit.is_none() || !s.matches(i) { continue }
-        if if down { i > row && target.is_none() } else { i < row } { target = .Some(i) }
+    for k in 0..listed.len() {
+        let i = listed[k]
+        if s.rows[i].edit.is_none() { continue }
+        if if down { i > row && target.is_none() } else { i < row } { target = .Some(k) }
     }
-    let .Some(i) = target else { return }
-    s.reveal = .Some(Reveal { list: list_id(), row: row_id(i) })
+    let .Some(k) = target else { return }
+    let i = listed[k]
+    s.reveal = .Some(Reveal { list: list_id(), top: row_top(k) })
     cmds.after(std.time.millis(1), .FocusRow { row: i, column })
 }
 
@@ -322,13 +321,14 @@ pub fn State.prepare(mut s: State, mut w: ui.Scene<Msg>) {
     }
     if s.reveal is .Some(to) {
         s.reveal = .None
-        if w.rect_of(to.row) is .Some(row) && w.rect_of(to.list) is .Some(list) {
-            let above = row.y - list.y
-            let below = row.y + row.h - list.y - list.h
+        if w.rect_of(to.list) is .Some(list) {
+            let above = to.top - w.eph.scroll_at(to.list, w.now_ns).x
+            let below = above + ROW_H - list.h
             let by = if above < 0.0 { above } else if below > 0.0 { below } else { 0.0 }
             if w.eph.scroll_by(to.list, by, w.scroll_of(to.list) + std.num.max(by, 0.0), w.now_ns) { w.invalidate() }
         }
     }
+    s.prepare_rows(mut w)
     if s.menu is .Some(m) && w.rect_of(choice_button(m.row, m.column)) is .Some(anchor) && anchor != m.anchor {
         s.menu = .Some(Menu { anchor, ..m })
         w.invalidate()
@@ -396,9 +396,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     v.spacer("dot", .Fixed(DOT_W), .Hug)
                 }
                 v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule })
-                v.scroll("rows", ui.Box { h: .Fill, gap: ROW_GAP }) { mut v =>
-                    for i in 0..s.rows.len() { if s.matches(i) { draw_row(s, i, mut v) } }
-                }
+                v.scroll("rows", ui.Box { h: .Fill, gap: ROW_GAP }) { mut v => draw_rows(s, mut v) }
             }
             draw_others(s, p, mut v)
             v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
@@ -433,7 +431,7 @@ priv fn plain_button(p: Palette, opacity: f32) -> ui.Style {
     }
 }
 
-priv fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
+fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
     let row = s.rows[i]
     let p = s.palette()
     let t = p.base

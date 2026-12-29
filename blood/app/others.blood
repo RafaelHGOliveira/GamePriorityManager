@@ -25,7 +25,7 @@ fn State.show_others(mut s: State, managed: Vec<str>) {
 fn State.step_other(mut s: State, row: u64, column: Column, down: bool, mut cmds: ui.Cmds<Msg>) {
     if if down { row + 1 >= s.others.len() } else { row == 0 } { return }
     let i = if down { row + 1 } else { row - 1 }
-    s.reveal = .Some(Reveal { list: others_list(), row: other_id(i) })
+    s.reveal = .Some(Reveal { list: others_list(), top: row_top(i) })
     cmds.after(std.time.millis(1), .FocusRow { row: i, column })
 }
 

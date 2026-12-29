@@ -75,7 +75,7 @@ test "the list shows before the icons, and rows far from the view are not read" 
     provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ExeIcons.Memory } {
         let r = start(many())?
         let card = Card {}
-        assert r.rows().len() == 60 && r.icon(0, card) == .None
+        assert r.rows_by_scrolling().len() == 60 && r.icon(0, card) == .None
         let .Some(empty) = r.scene.rect_of(icon_cell(0)) else { assert false; return }
         r.all_icons(mut card)
         assert r.icon(0, card) == .Some("C:\\g\\game 100\\game 100.EXE")
