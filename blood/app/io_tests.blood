@@ -173,6 +173,6 @@ test "the I/O column works by keyboard alone, and Up and Down stay in it" {
         r.step(.Up)
         assert r.scene.focused() == gpm.app.choice_button(0, .Io)
         r.press(.Tab)
-        assert r.scene.focused() == gpm.app.remove_button(1)
+        assert r.scene.focused() == gpm.app.choice_button(0, .Gpu)
     }
 }

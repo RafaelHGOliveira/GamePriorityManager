@@ -5,7 +5,7 @@ namespace gpm.app
 
 /// The columns with a dropdown.
 @derive(Copy, Eq)
-pub enum Column { Cpu, Io }
+pub enum Column { Cpu, Io, Gpu, Windowed }
 
 @derive(Copy)
 pub struct Menu {
