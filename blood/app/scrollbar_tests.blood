@@ -11,7 +11,7 @@ fn Running.check_thumb(r: Running, list: gpm.app.List, rows: u64) -> f32 {
     assert thumb.x >= place.x + place.w - 8.0 && thumb.x + thumb.w <= place.x + place.w
     let part = (thumb.y - place.y) / (place.h - thumb.h)
     let most = rows.to_f32() * 42.0 - 2.0 - place.h
-    assert (part - r.scene.scroll_of(list.id()) / most).abs() < 0.01
+    assert (part - r.scene.scroll_of(list.id()) / most).abs() < 0.001
     // Places are sums of fractions, so the top is only nearly 0.
     if part.abs() < 0.0001 { 0.0 } else { part }
 }

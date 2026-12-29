@@ -88,6 +88,9 @@ test "a small scroll draws nothing again" {
         let kind = r.scene.step_with(r.state, mut r.window, ui.OutlineText { advance: 6.0 }, gpm.app.draw)
         assert kind is ui.engine.FrameKind.Paint
         assert r.check_view(all_of(r)) > 8
+        // The thumb moved in that same frame.
+        let _ = r.check_thumb(.Games, 60)
+        assert r.scene.scroll_of(gpm.app.list_id()) == 1042.0
     }
 }
 
