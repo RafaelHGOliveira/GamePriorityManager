@@ -52,8 +52,12 @@ fn State.locate_other(mut s: State, exe: str, path: str) {
         return
     }
     s.status = ""
-    // Now and not once it is read: a load may start before that, and has to include it.
-    s.located.push(path.clone())
+    // Now and not once it is read: a load may start before that, and has to include it. In place of
+    // the one shown before, whose file may come back.
+    let kept: Vec<str> = []
+    for l in s.located { if std.text.lower(gpm.library.file_name(l)) != exe { kept.push(l.clone()) } }
+    kept.push(path.clone())
+    s.located = move kept
     s.jobs.push(.Locate { exe: exe.clone(), path: path.clone() })
 }
 

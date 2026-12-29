@@ -290,6 +290,35 @@ test "an exe shown while a load runs is not lost, and a Rescan keeps it" {
     }
 }
 
+test "the last file shown for an override is the one that counts, also when an earlier one comes back" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        set_others()?
+        let r = start(["a"])?
+        r.click(gpm.app.others_toggle())
+        // The other override keeps its own.
+        put_file("C:\\Tools\\Uninstalled.exe")?
+        r.click(gpm.app.locate_button(1))
+        r.answer(.Some("C:\\Tools\\Uninstalled.exe"))
+        put_file("E:\\A\\VoiceMeeterPro.exe")?
+        r.click(gpm.app.locate_button(0))
+        r.answer(.Some("E:\\A\\VoiceMeeterPro.exe"))
+        r.finish_load()
+        std.sys.Fs.remove("E:\\A\\VoiceMeeterPro.exe")?
+        r.click(rescan_button())
+        r.finish_load()
+        assert r.other_gpu(0) == .None
+        put_file("C:\\B\\VoiceMeeterPro.exe")?
+        r.click(gpm.app.locate_button(0))
+        r.answer(.Some("C:\\B\\VoiceMeeterPro.exe"))
+        r.finish_load()
+        put_file("E:\\A\\VoiceMeeterPro.exe")?
+        r.click(rescan_button())
+        r.finish_load()
+        assert r.hint_at(other_cell(0, "exe").child("text")) == .Some("GPU settings are for C:\\B\\VoiceMeeterPro.exe")
+        assert r.hint_at(other_cell(1, "exe").child("text")) == .Some("GPU settings are for C:\\Tools\\Uninstalled.exe")
+    }
+}
+
 test "an exe whose GPU cannot be read keeps its button, and the next load leaves it out" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         set_others()?
