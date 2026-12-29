@@ -1,0 +1,78 @@
+/// Names that do not fit. Without a window `ui` measures 7.8 points for each character.
+namespace gpm.app.app_tests
+
+const SOULS: str = "DARK SOULS™: REMASTERED"
+
+fn name_cell(i: u64) -> ui.Id { cell(i, "name").child("text") }
+
+/// The explanation shown with the mouse in the middle of `id`.
+fn Running.hint_at(mut r: Running, id: ui.Id) -> Option<str> {
+    let .Some(at) = r.scene.rect_of(id) else { return .None }
+    r.input(.Move { x: 40.0, y: 5.0 })
+    r.input(.Move { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+    r.text(gpm.app.hint_box().child("text"))
+}
+
+test "a game name that does not fit ends in an ellipsis, and is whole under the mouse" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start_with([manual(SOULS, .Some("C:\\1\\a.exe")), manual("Doom", .Some("C:\\2\\b.exe"))])?
+        assert r.text(name_cell(0)) == .Some(SOULS) && r.hint_at(cell(0, "name")) == .None
+        r.toggle_io_column()
+        r.toggle_windowed_column()
+        assert r.text(name_cell(0)) == .Some("DARK SOULS™: RE…") && r.text(name_cell(1)) == .Some("Doom")
+        assert r.hint_at(cell(0, "name")) == .Some(SOULS)
+        // Starting at the name, off its row and inside the window.
+        let .Some(shown) = r.scene.rect_of(gpm.app.hint_box()) else { assert false; return }
+        let .Some(name) = r.scene.rect_of(cell(0, "name")) else { assert false; return }
+        assert (shown.x - name.x).abs() < 20.0 && shown.y >= name.y + name.h && shown.x + shown.w <= gpm.app.WIDTH
+        assert r.hint_at(cell(1, "name")) == .None
+        // The search looks at the whole name.
+        r.input(.Focus { id: search_field() })
+        r.input(.Commit { text: "remastered" })
+        assert r.text(name_cell(0)) == .Some("DARK SOULS™: RE…")
+    }
+}
+
+test "the room for a name is what the layout gives it, and follows the window" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let long = ""
+        for _ in 0..30 { long.push("0123456789") }
+        let r = start_with([manual(long, .Some("C:\\1\\a.exe"))])?
+        for _ in 0..2 {
+            for width in [gpm.app.WIDTH, 1000.0, 1700.0] {
+                r.input(.Resize { width, height: gpm.app.HEIGHT })
+                let .Some(at) = r.scene.rect_of(cell(0, "name")) else { assert false; return }
+                assert at.w == r.state.name_width(width)
+                // As many characters as fit with the ellipsis, before the space to the Store.
+                let fit = ((at.w - 13.0) / 7.8).to_u64() - 1
+                assert r.text(name_cell(0)) == .Some("${long[0..fit]}…")
+            }
+            r.input(.Resize { width: gpm.app.WIDTH, height: gpm.app.HEIGHT })
+            r.toggle_io_column()
+            r.toggle_windowed_column()
+        }
+    }
+}
+
+test "an exe name that does not fit ends in an ellipsis and leaves its marks whole" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let exe = "a_rather_long_name-Win64-Shipping.exe"
+        let r = start_with([manual("a", .Some("C:\\1\\$exe")), manual("b", .Some("C:\\2\\$exe")), manual("c", .Some("C:\\3\\c.exe"))])?
+        let shown = r.text(cell(0, "exe").child("text")) ?? ""
+        assert shown.ends_with("…") && std.text.lower(exe).starts_with(shown[0..shown.len() - "…".len()])
+        let .Some(place) = r.scene.rect_of(cell(0, "exe")) else { assert false; return }
+        let .Some(mark) = r.scene.rect_of(cell(0, "exe").child("linked")) else { assert false; return }
+        assert mark.x + mark.w <= place.x + place.w
+        assert r.text(cell(2, "exe").child("text")) == .Some("c.exe")
+    }
+}
+
+test "a cut never splits a character" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let accents = ""
+        for _ in 0..60 { accents.push("e\u{301}") }
+        let r = start_with([manual(accents, .Some("C:\\1\\a.exe"))])?
+        let shown = r.text(name_cell(0)) ?? ""
+        assert shown.ends_with("e\u{301}…")
+    }
+}

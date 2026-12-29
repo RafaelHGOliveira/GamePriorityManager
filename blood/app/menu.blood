@@ -122,14 +122,16 @@ fn keep_open(mut v: ui.View<Msg>) {
     v.on_input_masked(ui.InputMask.of(.Down)) { move e => if e.kind is .Down { .Take } else { .Pass } }
 }
 
-/// To the right, where the long texts fit without leaving the window.
+/// A name starts below itself. The others are to the right, where the long texts fit without leaving
+/// the window.
 priv fn draw_hint(h: Hint, text: str, p: Palette, mut v: ui.View<Msg>) {
     let t = p.base
     let y = beside(h.anchor, HINT_H, v.height())
-    let layer = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: 24.0, top: y, right: 24.0, bottom: 0.0 } })
+    let left = if h.mark == .Name { h.anchor.x + ICON_W } else { 24.0 }
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left, top: y, right: 24.0, bottom: 0.0 } })
     let box = v.style(ui.Style { bg: .Some(t.bg), border_w: 1.0, border: .Some(t.subtle), radius: 4.0, pad: ui.Insets.xy(8.0, 4.0) })
     let font = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
-    v.row("hint", ui.Box { h: .Fill, justify: .End, style: layer }) { mut v =>
+    v.row("hint", ui.Box { h: .Fill, justify: if h.mark == .Name { .Start } else { .End }, style: layer }) { mut v =>
         v.decorative()
         v.row("box", ui.Box { w: .Hug, h: .Fixed(HINT_H), align: .Center, style: box }) { mut v => v.text("text", text, font) }
     }

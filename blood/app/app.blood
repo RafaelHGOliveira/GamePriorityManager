@@ -20,6 +20,8 @@ priv fn is_generic(exe: str) -> bool {
 /// The marks next to an exe, each explained while the mouse is on it.
 @derive(Copy, Eq)
 pub enum Mark {
+    /// Not a mark: a game name that is cut, shown whole.
+    Name
     Linked
     Generic
     Debugger
@@ -366,6 +368,9 @@ priv const STORE_W: f32 = 90.0
 priv const EXE_W: f32 = 230.0
 priv const CPU_W: f32 = 140.0
 priv const DOT_W: f32 = 24.0
+priv const MARK_W: f32 = 16.0
+/// Before each mark.
+priv const MARK_GAP: f32 = 4.0
 priv const LINE_H: f32 = 18.0
 const ROW_H: f32 = 40.0
 const ROW_GAP: f32 = 2.0
@@ -451,8 +456,10 @@ fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
     let t = p.base
     let line = v.style(ui.Style { radius: 6.0, hover_bg: .Some(t.border), pad: ui.Insets.xy(8.0, 3.0) })
     let cell = v.style(ui.Style { clip_children: true })
-    let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
-    let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    let name_font = ui.Font.sized(13.0, ui.FACE_MEDIUM)
+    let exe_font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+    let name = v.style(ui.Style { font: name_font })
+    let muted = v.style(ui.Style { color: .Some(t.muted), font: exe_font })
     let dot = v.style(ui.Style { color: .Some(if s.error(i).is_some() { p.warning } else { p.pending }), font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center) })
     v.stack_ix(i, ui.Box { h: .Fixed(ROW_H) }) { mut v =>
         v.row("line", ui.Box { h: .Fill, align: .Center, style: line }) { mut v =>
@@ -464,15 +471,20 @@ fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
                 }
             }
             // `ui` wraps text that does not fit; one line of height and a clip keep rows equal.
-            v.col("name", ui.Box { h: .Fixed(LINE_H), style: cell }) { mut v => v.text("text", row.game.name, name) }
+            let cut_name = cut_to_fit(row.game.name, name_font, s.name_width(v.vp().w) - NAME_GAP, mut v)
+            v.col("name", ui.Box { h: .Fixed(LINE_H), style: cell }) { mut v => v.text("text", cut_name ?? row.game.name, name) }
+            if cut_name.is_some() { explain(i, .Name, mut v) }
             v.col("store", ui.Box { w: .Fixed(STORE_W) }) { mut v => ui.kit.badge(mut v, "text", row.game.store.name(), .Neutral, p.kind) }
             // The buttons take their place from this column, so a long name cannot push them out.
             let is_manual = row.game.store == .Manual
             let is_unsure = row.game.needs_exe_confirmation
             let buttons_w = (if is_manual { REMOVE_W } else { 0.0 }) + (if is_unsure { VERIFY_W } else { 0.0 })
-            v.row("exe", ui.Box { w: .Fixed(EXE_W - buttons_w), h: .Fixed(LINE_H), gap: 4.0, align: .Center, style: cell }) { mut v =>
-                v.text("text", row.game.exe_name() ?? "", muted)
-                for mark in s.marks(i) { draw_mark(i, mark, p, mut v) }
+            let marks = s.marks(i)
+            let exe = row.game.exe_name() ?? ""
+            let cut_exe = cut_to_fit(exe, exe_font, EXE_W - buttons_w - marks.len().to_f32() * (MARK_W + MARK_GAP), mut v)
+            v.row("exe", ui.Box { w: .Fixed(EXE_W - buttons_w), h: .Fixed(LINE_H), gap: MARK_GAP, align: .Center, style: cell }) { mut v =>
+                v.text("text", cut_exe ?? exe, muted)
+                for mark in marks { draw_mark(i, mark, p, mut v) }
             }
             if is_unsure { draw_verify(i, p, mut v) }
             if is_manual { draw_remove(i, p, mut v) }
@@ -534,6 +546,7 @@ priv fn State.marks(s: State, i: u64) -> Vec<Mark> {
 
 pub fn State.mark_text(s: State, i: u64, mark: Mark) -> str {
     match mark {
+        .Name => s.rows[i].game.name.clone()
         .Linked => "Another entry shares this exe filename — they always change together (IFEO is keyed by filename)."
         .Generic => "This override applies to EVERY process named ${s.rows[i].game.exe_name() ?? ""} on the system."
         .Debugger => "This exe has a Debugger value set in IFEO (not by GPM). GPM will not touch it."
@@ -547,7 +560,7 @@ pub fn State.mark_text(s: State, i: u64, mark: Mark) -> str {
 priv fn Mark.row(m: Mark, i: u64) -> ui.Id {
     match m {
         .Orphaned | .OtherFailed => other_id(i)
-        .Linked | .Generic | .Debugger | .Failed => row_id(i)
+        .Name | .Linked | .Generic | .Debugger | .Failed => row_id(i)
     }
 }
 
@@ -559,9 +572,9 @@ priv fn draw_mark(i: u64, mark: Mark, p: Palette, mut v: ui.View<Msg>) {
         .Debugger => ("debugger", "terminal", p.foreign)
         .Orphaned => ("orphaned", "info.circle", p.warning)
         // Their mark is the pending dot itself.
-        .Failed | .OtherFailed => return
+        .Name | .Failed | .OtherFailed => return
     }
-    v.row(key, ui.Box { w: .Fixed(16.0), h: .Fixed(16.0) }) { mut v =>
+    v.row(key, ui.Box { w: .Fixed(MARK_W), h: .Fixed(MARK_W) }) { mut v =>
         v.system_symbol("symbol", symbol, 16.0, 12.0, 1, .Color { color })
     }
     explain(i, mark, mut v)

@@ -254,6 +254,12 @@ test "a border dragged down shows rows before the drag ends" {
         r.drag_border(500.0)
         r.input(.Move { x: 300.0, y: 300.0 })
         assert r.check_view(all_of(r)) > 5 && r.rows().len() < 30
+        // At the end of the list the new room is above.
+        r.input(.Resize { width: gpm.app.WIDTH, height: gpm.app.HEIGHT })
+        r.wheel(1_000_000.0)
+        r.input(.Move { x: -1.0, y: -1.0 })
+        r.drag_border(1400.0)
+        assert r.check_view(all_of(r)) >= before + 18 && r.is_in_view(59)
     }
 }
 

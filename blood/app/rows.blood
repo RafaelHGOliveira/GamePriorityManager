@@ -20,6 +20,8 @@ pub struct DrawnRows {
     end: u64 = 16
     /// With the rows for a dragged border.
     is_tall: bool = false
+    /// Of the window they were drawn in.
+    width: f32 = WIDTH
     /// The row with the keyboard focus, and the element that has it. Without its row the focus is lost.
     focused_row: Option<u64> = .None
     focused: ui.Id = ui.Id.none()
@@ -63,6 +65,11 @@ fn State.prepare_rows(mut s: State, mut w: ui.Scene<Msg>) {
     let top = std.num.max(w.eph.scroll_at(list_id(), w.now_ns).x, 0.0)
     // Down to the end of the window and not of the list: what is below the list can shrink, and a
     // resized window has its new size before the list does.
+    // The names are cut to the width there is.
+    if w.vp().w != s.drawn.width {
+        s.drawn.width = w.vp().w
+        w.invalidate()
+    }
     let is_tall = w.eph.pointer_x < 0.0 || w.eph.pointer_y < 0.0
     let height = if is_tall { std.num.max(w.vp().h, DRAGGED_H) } else { w.vp().h }
     let bottom = top + std.num.max(height - list.y, 0.0)

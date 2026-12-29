@@ -1,0 +1,34 @@
+/// Names that do not fit their column. `ui` wraps them, which here would hide all but the first words,
+/// so GPM cuts them and adds an ellipsis. Only for the rows drawn, and only when they are drawn: `ui`
+/// keeps the widths it measured.
+namespace gpm.app
+
+/// Between a name and the Store.
+const NAME_GAP: f32 = 12.0
+/// What is around the rows: the window, the card and the line.
+priv const AROUND_W: f32 = 2.0 * (12.0 + 8.0 + 8.0)
+
+/// The width of the name column in a window this wide: what the other columns leave.
+pub fn State.name_width(s: State, window: f32) -> f32 {
+    let io = if s.settings.io_column { IO_GAP + IO_W } else { 0.0 }
+    let windowed = if s.settings.windowed_column { GRAPHICS_GAP + WINDOWED_W } else { 0.0 }
+    std.num.max(window - AROUND_W - ICON_W - STORE_W - EXE_W - CPU_W - io - GRAPHICS_GAP - GPU_W - windowed - DOT_W, 0.0)
+}
+
+/// `text` cut to fit in `room`, with an ellipsis; `.None` when it fits whole.
+fn cut_to_fit(text: str, font: ui.Font, room: f32, mut v: ui.View<Msg>) -> Option<str> {
+    // Layout may round a width up, and a text wider than its place by any fraction wraps.
+    let most = room - 1.0
+    if v.measure_text(text, font) <= most { return .None }
+    let left = most - v.measure_text("…", font)
+    let end: u64 = 0
+    // Character by character, so that all widths can be asked for at once: `ui` measures between two
+    // passes over the view, and makes only a few.
+    while end < text.len() {
+        let next = std.text.next_grapheme(text, end)
+        left -= v.measure_text(text[end..next], font)
+        if left < 0.0 { break }
+        end = next
+    }
+    .Some("${text[0..end].trim()}…")
+}
