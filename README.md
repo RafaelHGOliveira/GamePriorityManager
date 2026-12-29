@@ -9,7 +9,44 @@ tray icon, and nothing running while you game.**
 
 GPM scans your installed games automatically (Steam, Epic, GOG, EA, Ubisoft),
 lets you pick a priority per game from a simple list, and applies it with a
-single elevation prompt.
+single elevation prompt. It can also pick the GPU each game runs on.
+
+## Two versions
+
+| | v1 (stable) | v2 (beta) |
+|---|---|---|
+| Latest | v1.2.0 | not final: only beta builds, marked "Pre-release" |
+| Written in | C# / WPF | [Blood](https://github.com/anomalyco/blood) |
+| Download | about 140 MB, carries the .NET runtime | about 2.6 MB, one native exe |
+| Needs | 64-bit Windows | 64-bit Windows and Direct3D 12 |
+
+v2 is the same app rewritten to be small. v1 remains the official version, taking
+fixes only, until v2 is final. Both are portable: one exe, nothing to install.
+Downloads are on the [releases page](https://github.com/RafaelHGOliveira/GamePriorityManager/releases).
+
+### Requirements of v2
+
+- 64-bit Windows, with a graphics card and driver that support **Direct3D 12**.
+  Without it GPM cannot open its window, and says so.
+- AVX2 is not needed.
+
+### Moving from v1.2.0 to v2, and back
+
+Put the new exe **in the same folder** as the old one. Your Manual Games, exe
+choices, settings and the record of what GPM changed are in `games.json`, which
+both versions keep next to their exe, or in `%APPDATA%\GPM` when they cannot
+write to that folder. Both read and write the same format, so to go back you only
+run the old exe again. ⚙ in v1 and **Settings** in v2 show where the file is.
+
+The priorities themselves are in Windows, not in GPM: they stay whichever version
+you use, or if you delete both.
+
+### What was not tested in v2
+
+Only Steam was tried with a real library. Finding games from **Epic, GOG, EA and
+Ubisoft** was tested with made-up data, never with a real installation of those
+stores. If a game is missing there or has the wrong exe, use **+ Add game**, and
+please open an issue.
 
 ## How it works
 
@@ -22,8 +59,8 @@ HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\<
 
 GPM writes **only** two values there — `CpuPriorityClass` and `IoPriority` — for
 the exes you choose. Because IFEO is keyed by the *filename* (path-blind), the
-override follows the game regardless of where it's installed. Windows reads and
-honors these values on process start, so once set, GPM does not need to run.
+override follows the game regardless of where it's installed. Windows reads
+these values on process start, so once set, GPM does not need to run.
 
 Writing under `HKLM` requires administrator rights, so GPM launches a short-lived
 elevated worker (`--apply`) only at the moment you apply changes — the main UI
@@ -45,64 +82,91 @@ runs unelevated.
 ## Features
 
 - **Automatic game detection** across Steam, Epic Games, GOG, EA app, and Ubisoft
-  Connect (the last two are best-effort/beta).
+  Connect (the last two are best-effort, and off until you turn them on).
 - **Executable resolution** — finds the real game exe (not the launcher/crash
-  handler) using a known-games list plus heuristics.
+  handler) using a known-games list plus heuristics, and asks you when unsure.
 - **Manual games** — add any exe by hand for titles the scanner misses.
 - **Per-game CPU + I/O priority** chosen from a plain dropdown.
+- **Per-game GPU and windowed optimizations** — the same setting as Windows'
+  Graphics page, applied without elevation.
+- **Other overrides** — see and clean up priorities set for exes that are not in
+  the list, whoever set them. v2 can also set their GPU.
 - **Single elevation prompt** — changes are batched and applied by one short-lived
   elevated worker; nothing stays resident.
-- **Native Windows look** — Fluent (WPF-UI) window that follows the OS light/dark
-  theme automatically.
+- **Light and dark** — follows the Windows theme, or stays on the one you pick.
 
 ## Project layout
 
-The solution is `GamePriorityManager.sln`, targeting `net10.0-windows`:
-
-| Project            | What it is                                                            |
-|--------------------|-----------------------------------------------------------------------|
-| `GPM.Core`         | All logic: game detection, exe resolution, registry writes, worker.   |
-| `GPM.App`          | The WPF UI (FluentWindow, view models, elevation launcher).           |
-| `GPM.Probe`        | Standalone tool that prints a process's *effective* CPU/IO priority — used to verify Windows actually honors the overrides. |
-| `GPM.Core.Tests`   | xUnit test suite (100+ tests).                                        |
+| Folder | What it is |
+|---|---|
+| `blood/` | v2: the whole app, with its tests next to the code. |
+| `blood-probe/` | Standalone tool that prints a process's *effective* CPU/IO priority — used to verify Windows actually honors the overrides. |
+| `src/`, `tests/` | v1: `GamePriorityManager.sln`, with `GPM.Core` (logic), `GPM.App` (WPF UI), `GPM.Probe` (the same probe) and `GPM.Core.Tests` (xUnit). |
+| `scripts/` | Building and packaging. |
+| `docs/` | Release procedure, manual smoke test and decision records (`adr/`). |
 
 ## Build & test
+
+Registry tests of both versions run without admin: they use keys of their own
+under `HKCU\Software\GPM-Test\...` and delete them.
+
+### v2 (Blood)
+
+Requires, on 64-bit Windows:
+
+- **Blood 0.0.26**, exactly: Blood is pre-alpha and other versions may not build GPM.
+- **LLVM** (`clang.exe` and `lld-link.exe`). Every build so far used 23.1.7.
+- The **MSVC libraries and the Windows SDK**, from Visual Studio or its Build
+  Tools ("Desktop development with C++").
+
+`scripts/setup-blood.ps1` downloads the first two into a folder, checks their
+SHA-256 and prints the two lines that make the current shell use them. It needs
+PowerShell 7.4+ and [`zstd`](https://github.com/facebook/zstd/releases) on
+`PATH`, and installs nothing.
+
+```powershell
+./scripts/setup-blood.ps1 -Dir <folder>   # then run the lines it prints
+$env:BLOOD_CPU = 'x86-64'                 # no AVX2, as in the released exe
+
+cd blood
+blood pkg fetch
+blood test --frozen
+cd ..
+
+./scripts/build-blood.ps1                 # publish/blood/gpm.exe
+./scripts/build-blood.ps1 -Probe          # publish/blood/gpm-probe.exe
+```
+
+### v1 (C#)
 
 Requires the **.NET 10 SDK** (not just the runtime — verify with
 `dotnet --list-sdks`).
 
 ```powershell
-# Build
 dotnet build GamePriorityManager.sln -c Release
-
-# Test
 dotnet test tests/GPM.Core.Tests -c Release --no-build
 ```
 
-Registry tests run without admin — each test class uses a unique key under
-`HKCU\Software\GPM-Test\...` and deletes it on disposal.
-
 ## Building a release
 
-See [`docs/release.md`](docs/release.md) for the full procedure. In short:
+See [`docs/release.md`](docs/release.md). A GitHub Actions workflow builds, tests
+and publishes: a `vX.Y.Z-beta` tag gives v2 as a pre-release, any other `vX.Y.Z`
+tag gives v1. Run by hand it only rehearses, and keeps what it would publish as
+an artifact.
 
-```powershell
-dotnet publish src/GPM.App -c Release -r win-x64 --self-contained true \
-  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
-  -o out/release
-```
-
-This produces a single self-contained `.exe` (~70–150 MB; no trimming/AOT for
-WPF). Since it's unsigned and writes to `HKLM`, some antivirus vendors may flag
-it — the release notes document the rationale.
+The exes are unsigned and write to `HKLM`, so SmartScreen or an antivirus may
+flag them. Each release lists the SHA-256 of its exe.
 
 ## Verifying it actually works
 
 Setting a registry value is one thing; getting Windows to *honor* it is another.
-`GPM.Probe` exists to confirm the effect: run it via an IFEO override and it
-prints the process's real, effective CPU and I/O priority. See
-[`docs/manual-smoke-test.md`](docs/manual-smoke-test.md) for the admin-gated
-smoke test that validates the end-to-end behavior on a real machine.
+The probe exists to confirm the effect: give its exe an override and it prints the
+real, effective CPU and I/O priority of its own process. See
+[`docs/manual-smoke-test.md`](docs/manual-smoke-test.md) for the test, by a person
+with admin rights, of the whole app on a real machine.
+
+Whether Windows honors an I/O priority of **High** set this way is not confirmed
+yet; that test settles it.
 
 ## Safety notes
 
@@ -110,17 +174,16 @@ GPM writes exactly two things in the registry — never any other value or key:
 
 - `CpuPriorityClass` and `IoPriority` under an exe's IFEO `PerfOptions` subkey
   (HKLM), keyed by the lowercase exe filename. Applying these prompts for
-  elevation (UAC); removing an override deletes exactly those values.
+  elevation (UAC); removing an override deletes exactly those values, and the
+  keys that this leaves empty.
 - The `GpuPreference` and `SwapEffectUpgradeEnable` tokens inside the exe's
   full-path value in `HKCU\Software\Microsoft\DirectX\UserGpuPreferences` (the
   same setting as Windows' Graphics settings page). Written without elevation;
   every other token there is left untouched.
 
 The elevated worker is short-lived and runs only when you apply CPU/IO changes.
-
-## Status
-
-Core functionality is implemented, reviewed, and covered by tests.
+It checks every change again itself, and refuses the whole batch if one is not
+allowed.
 
 ## Support
 
