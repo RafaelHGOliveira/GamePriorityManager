@@ -1,0 +1,37 @@
+/// The installed Epic games, from the manifests its launcher keeps: one JSON file for each.
+namespace gpm.stores
+
+pub const EPIC_MANIFESTS: str = "C:\\ProgramData\\Epic\\EpicGamesLauncher\\Data\\Manifests"
+
+/// `.None` unless the manifest is JSON with the name and the folder.
+pub fn epic_game(manifest: str) -> Option<gpm.library.Game> {
+    let m = std.json.Value.parse(manifest) catch { std.json.Bad { .. } => return .None }
+    let .Some(name) = epic_text(m, "DisplayName") else { return .None }
+    let .Some(folder) = epic_text(m, "InstallLocation") else { return .None }
+    // Empty for an add-on.
+    let exe: Option<str> = if given(epic_text(m, "LaunchExecutable")) is .Some(e) { .Some(inside(folder, e)) } else { .None }
+    .Some(gpm.library.Game { name: move name, store: .Epic, store_id: epic_text(m, "AppName"), install_dir: .Some(move folder), exe_path: move exe })
+}
+
+priv fn epic_text(m: std.json.Value, key: str) -> Option<str> {
+    if m.get_view(key) is .Some(v) { v.as_str() } else { .None }
+}
+
+/// `exe` is relative to the install folder, but nothing stops it from being a whole path.
+priv fn inside(folder: str, exe: str) -> str {
+    let whole = exe.starts_with("\\") || exe.starts_with("/") || (exe.len() > 1 && exe.byte(1) == ':')
+    if whole { exe.clone() } else { gpm.library.join_path(folder, exe) }
+}
+
+/// Empty when Epic is not installed.
+pub fn scan_epic() -> Vec<gpm.library.Game> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let games: Vec<gpm.library.Game> = []
+    if !std.sys.Fs.exists(EPIC_MANIFESTS)? { return games }
+    for file in std.sys.Fs.list(EPIC_MANIFESTS)? {
+        if !std.text.lower(file.name).ends_with(".item") { continue }
+        // One bad manifest loses its own game only.
+        let text = gpm.library.read_lossy(gpm.library.join_path(EPIC_MANIFESTS, file.name)) catch { std.sys.IoError { .. } => continue }
+        if epic_game(text) is .Some(g) { games.push(g.clone()) }
+    }
+    games
+}

@@ -8,11 +8,21 @@ namespace gpm.app
 pub struct Settings {
     /// `auto`, `dark` or `light`.
     pub theme: str = "auto"
+    /// EA and Ubisoft are scanned too, from the next scan on.
+    pub beta_sources: bool = false
 }
 
-fn Settings.of(c: gpm.library.Config) -> Settings { Settings { theme: c.theme.clone() } }
+fn Settings.of(c: gpm.library.Config) -> Settings {
+    Settings {
+        theme: c.theme.clone()
+        beta_sources: c.beta_sources_enabled
+    }
+}
 
-fn Settings.put(s: Settings, mut c: gpm.library.Config) { c.theme = s.theme.clone() }
+fn Settings.put(s: Settings, mut c: gpm.library.Config) {
+    c.theme = s.theme.clone()
+    c.beta_sources_enabled = s.beta_sources
+}
 
 /// What the file has, or the defaults: the load that follows says when it cannot be read.
 fn read_settings(config_path: str) -> Settings needs { std.sys.Fs } {
@@ -84,7 +94,38 @@ fn draw_settings(s: State, p: Palette, mut v: ui.View<Msg>) {
                         .Set(Settings { theme: THEMES[i].clone(), ..s.settings })
                     }
                 }
+                draw_check("beta", "Beta sources (EA, Ubisoft)", s.settings.beta_sources, .Set(Settings { beta_sources: !s.settings.beta_sources, ..s.settings.clone() }), p, mut v)
                 v.text_box("path", s.config_path, .Fill, .Hug, path)
+            }
+        }
+    }
+}
+
+/// The checkbox `key` of the panel, `io` for example.
+pub fn settings_check(key: str) -> ui.Id { settings_panel().child(key).child("action") }
+
+priv const CHECK_H: f32 = 28.0
+priv const CHECK_SIDE: f32 = 16.0
+
+/// `toggle` is the setting with the other value. Like `ui.kit.checkbox`, whose border is too faint
+/// in the dark theme.
+fn draw_check(key: str, label: str, checked: bool, move toggle: Msg, p: Palette, mut v: ui.View<Msg>) {
+    let action = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()), font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+        pad: ui.Insets { left: CHECK_SIDE + 8.0, top: 5.0, right: 8.0, bottom: 5.0 }
+    })
+    v.stack(key, ui.Box { h: .Fixed(CHECK_H) }) { mut v =>
+        let action_id = v.scope_id().child("action")
+        let square = v.style(ui.Style {
+            bg: .Some(if checked { p.pending } else { p.base.bg }), border_w: 1.0, border: .Some(if checked { p.pending } else { p.edge })
+            radius: 4.0, focus_for: action_id
+        })
+        v.button_box("action", label, .Fill, .Fill, action, move toggle)
+        v.describe_switch(checked)
+        v.row("mark", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            v.stack("square", ui.Box { w: .Fixed(CHECK_SIDE), h: .Fixed(CHECK_SIDE), style: square }) { mut v =>
+                if checked { v.system_symbol("symbol", "checkmark", CHECK_SIDE, 11.0, 2, .Color { color: p.base.bg }) }
             }
         }
     }

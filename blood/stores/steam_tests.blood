@@ -30,7 +30,7 @@ fn user() -> gpm.win.Key { gpm.win.Key.new(.CurrentUser, "Software\\Valve\\Steam
 
 fn found() -> Vec<str> needs { std.sys.Fs, gpm.win.Registry } {
     let out: Vec<str> = []
-    for g in gpm.stores.scan() { out.push("${g.name}|${g.store_id ?? "?"}|${g.install_dir ?? "?"}") }
+    for g in gpm.stores.scan(false) { out.push("${g.name}|${g.store_id ?? "?"}|${g.install_dir ?? "?"}") }
     out
 }
 
@@ -83,7 +83,7 @@ test "games come from every library, without the tools" {
             "ELDEN RING|1245620|C:\\Steam\\steamapps\\common\\ELDEN RING",
             "Counter-Strike 2|730|D:\\Lib\\steamapps\\common\\Counter-Strike Global Offensive",
         ]
-        for g in gpm.stores.scan() { assert g.store == .Steam && g.exe_path == .None }
+        for g in gpm.stores.scan(false) { assert g.store == .Steam && g.exe_path == .None }
     }
 }
 

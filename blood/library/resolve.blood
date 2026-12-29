@@ -69,6 +69,8 @@ priv fn Game.find_exe(mut g: Game) needs { std.sys.Fs } {
     g.needs_exe_confirmation = true
     g.exe_candidates = []
     let .Some(folder) = g.install_dir else { return }
+    // It would be the root of the current drive.
+    if folder.is_empty() { return }
     if g.store == .Steam && g.store_id is .Some(id) && gpm.stores.known_steam_exe(id) is .Some(relative) {
         let exe = join_path(folder, relative)
         if is_there(exe) {
