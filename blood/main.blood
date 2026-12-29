@@ -179,7 +179,7 @@ pub fn main() -> u8 {
             let s = gpm.app.State.open(gpm.win.own_path(), std.sys.Env.var("APPDATA") ?? "", ops_prefix)
             s.check_update(gpm.win.own_version())
             s.follow_windows()
-            let sh =ui.Window.open(gpm.app.WIDTH, gpm.app.HEIGHT, gpm.app.TITLE, if s.is_light() { .Light } else { .Dark }, .Standard {})
+            let sh = ui.Window.open(gpm.app.WIDTH, gpm.app.HEIGHT, gpm.app.TITLE, if s.is_light() { .Light } else { .Dark }, .Standard {})
             if !sh.is_open() {
                 tell("GPM could not open its window. It needs Direct3D 12: update Windows and the graphics driver, then try again.")
                 return 2

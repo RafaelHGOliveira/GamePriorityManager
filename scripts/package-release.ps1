@@ -10,6 +10,12 @@ param(
     [string]$Repository = 'Rafaelh9siX/GamePriorityManager'
 )
 $ErrorActionPreference = 'Stop'
+
+# GPM compares this with the latest release: an exe with a lower version would offer itself as an update for ever.
+$built = (Get-Item -LiteralPath $Exe).VersionInfo.FileVersionRaw
+if ("v$($built.Major).$($built.Minor).$($built.Build)" -ne ($Version -replace '-.*$')) {
+    throw "$Exe is version $built, not ${Version}: change version in blood/package.blood"
+}
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 New-Item -ItemType Directory -Force $Out | Out-Null
 
