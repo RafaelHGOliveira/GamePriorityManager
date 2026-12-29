@@ -2,8 +2,9 @@ name: release
 
 # Builds the portable exe on a Windows runner and publishes it as a GitHub Release.
 # Free on GitHub-hosted runners for public repos.
-#   vX.Y.Z                    the C# app, as a release
-#   vX.Y.Z-beta[.N]           the Blood app (ADR 0005), as a pre-release
+#   v2.0.0 and later          the Blood app (ADR 0005)
+#   v0.*, v1.*                the C# app
+#   with -beta or -beta.N     a pre-release
 # Triggered by pushing a v* tag. The Actions "Run workflow" button only rehearses, unless
 # `rehearsal` is unticked: it does the same and keeps what it would publish as an artifact.
 on:
@@ -12,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version tag (e.g. v1.0.0 or v2.0.0-beta)'
+        description: 'Version tag (e.g. v2.0.0 or v2.1.0-beta)'
         required: true
       rehearsal:
         description: 'Rehearsal: build everything, publish nothing'
@@ -28,6 +29,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       version: ${{ steps.ver.outputs.version }}
+      # Only for the publish job: the steps here go by `app`.
       beta: ${{ steps.ver.outputs.beta }}
       publish: ${{ steps.ver.outputs.publish }}
     steps:
@@ -61,34 +63,37 @@ jobs:
           fi
           BETA=false
           if [[ "$VERSION" == *-beta* ]]; then BETA=true; fi
-          # Without its tag, GitHub would create it on the default branch, which is not what was built.
-          if [ "$PUBLISH$BETA" = "truetrue" ] && [ "$REF" != "refs/tags/$VERSION" ]; then
-            echo "::error::A beta is published from its own tag: push $VERSION"
+          APP=blood
+          if [[ "$VERSION" =~ ^v[01]\. ]]; then APP=csharp; fi
+          # Without its tag, GitHub would create it on the default branch, which may not be what was built.
+          if [ "$PUBLISH" = "true" ] && [ "$REF" != "refs/tags/$VERSION" ]; then
+            echo "::error::A version is published from its own tag: push $VERSION"
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "app=$APP" >> "$GITHUB_OUTPUT"
           echo "beta=$BETA" >> "$GITHUB_OUTPUT"
           echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
-          echo "$VERSION, beta: $BETA, publish: $PUBLISH"
+          echo "$VERSION, app: $APP, beta: $BETA, publish: $PUBLISH"
 
       # --- The C# app ---
       - uses: actions/setup-dotnet@v6
-        if: steps.ver.outputs.beta == 'false'
+        if: steps.ver.outputs.app == 'csharp'
         with:
           dotnet-version: 10.0.x
 
       - name: Build (C#)
-        if: steps.ver.outputs.beta == 'false'
+        if: steps.ver.outputs.app == 'csharp'
         run: dotnet build GamePriorityManager.sln -c Release
 
       - name: Test (C#)
-        if: steps.ver.outputs.beta == 'false'
+        if: steps.ver.outputs.app == 'csharp'
         run: dotnet test tests/GPM.Core.Tests -c Release --no-build
 
       # Self-contained WPF, single-file, native libs bundled for self-extract
       # (no trimming/AOT support for WPF).
       - name: Publish portable exe (C#)
-        if: steps.ver.outputs.beta == 'false'
+        if: steps.ver.outputs.app == 'csharp'
         run: >
           dotnet publish src/GPM.App -c Release -r win-x64
           --self-contained true
@@ -97,7 +102,7 @@ jobs:
           -o out/release
 
       - name: Package (C#)
-        if: steps.ver.outputs.beta == 'false'
+        if: steps.ver.outputs.app == 'csharp'
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: >
@@ -106,28 +111,28 @@ jobs:
 
       # --- The Blood app, with the same steps as ci.yml ---
       - name: Set up Blood
-        if: steps.ver.outputs.beta == 'true'
+        if: steps.ver.outputs.app == 'blood'
         run: ./scripts/setup-blood.ps1 -Dir "$env:RUNNER_TEMP\blood-toolchain"
 
       - name: Fetch packages (Blood)
-        if: steps.ver.outputs.beta == 'true'
+        if: steps.ver.outputs.app == 'blood'
         working-directory: blood
         run: blood pkg fetch
 
       # --frozen: exactly the packages in package.lock.
       - name: Test (Blood)
-        if: steps.ver.outputs.beta == 'true'
+        if: steps.ver.outputs.app == 'blood'
         working-directory: blood
         env:
           BLOOD_CPU: x86-64
         run: blood test --frozen
 
       - name: Build (Blood)
-        if: steps.ver.outputs.beta == 'true'
+        if: steps.ver.outputs.app == 'blood'
         run: ./scripts/build-blood.ps1
 
       - name: Package (Blood)
-        if: steps.ver.outputs.beta == 'true'
+        if: steps.ver.outputs.app == 'blood'
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: >

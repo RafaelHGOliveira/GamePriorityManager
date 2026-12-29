@@ -1,8 +1,8 @@
 # GPM (Game Priority Manager)
 
 Windows app that sets per-exe CPU/IO priority via the registry (IFEO `PerfOptions`). Two versions of the same app, sharing `games.json`:
-- v2, in Blood (beta): `blood/` (app, tests next to the code) and `blood-probe/` (standalone effectiveness probe).
-- v1, in C#/WPF (official, fixes only until v2 is final, see `docs/adr/0005-port-to-blood.md`): `GamePriorityManager.sln` — `GPM.Core` (logic), `GPM.App` (WPF UI), `GPM.Probe` (the same probe), `GPM.Core.Tests` (xUnit).
+- v2, in Blood (official since v2.0.0): `blood/` (app, tests next to the code) and `blood-probe/` (standalone effectiveness probe).
+- v1, in C#/WPF (previous version, only fixes if any, to be removed, see `docs/adr/0005-port-to-blood.md`): `GamePriorityManager.sln` — `GPM.Core` (logic), `GPM.App` (WPF UI), `GPM.Probe` (the same probe), `GPM.Core.Tests` (xUnit).
 
 ## Build/test: Blood
 - Blood is pinned to 0.0.26 and needs LLVM. `scripts/setup-blood.ps1 -Dir <folder>` downloads both and prints the lines that put them in the shell.

@@ -25,7 +25,7 @@ jobs:
       - name: Test
         run: dotnet test tests/GPM.Core.Tests -c Release --no-build
 
-  # The Blood port (ADR 0005), next to the C# app until it replaces it.
+  # The official app since v2.0.0 (ADR 0005).
   blood:
     runs-on: windows-latest
     timeout-minutes: 30
