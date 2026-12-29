@@ -60,6 +60,39 @@ test "the exe the user picked can be kept, also after a restart and a scan that 
     }
 }
 
+test "two Ports in one folder have an exe each, whichever is added first" {
+    for darner_first in [true, false] {
+        provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+            let kept = "GTA VI (LarpMoreBetter)/Port/larp-launcher.exe"
+            let r = open_with_larp()?
+            put_file("$LARP\\darner.exe")?
+            if darner_first { r.add("$LARP\\darner.exe") }
+            r.add("$LARP\\larp-launcher.exe")
+            r.settle("keep")
+            if !darner_first { r.add("$LARP\\darner.exe") }
+            let both = [DARNER_ROW, kept.clone()]
+            assert r.rows() == both && r.rows_later() == both
+            r.remove(0)
+            let left = [move kept]
+            assert r.rows() == left && r.rows_later() == left
+        }
+    }
+}
+
+test "the exe chosen for a Port stays when its manifest gives it another name" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_new_port()?
+        recognise("launcher", "$NEW_PORT\\launcher.exe")?
+        let r = open()
+        r.click(gpm.app.verify_button(0))
+        r.answer(.Some("$NEW_PORT\\bin\\zelda.exe"))
+        r.finish_load()
+        assert r.rows() == ["Zelda Recomp/Port/zelda.exe"]
+        std.sys.write_text("$NEW_PORT\\recomplauncher.json", r#"{"format":1,"name":"Zelda 64","start":{"program":["launcher.exe"]}}"#)?
+        assert r.rows_later() == ["Zelda 64/Port/zelda.exe"] && !r.has_verify(0)
+    }
+}
+
 test "picking the exe that runs the game asks nothing" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let r = open_with_larp()?

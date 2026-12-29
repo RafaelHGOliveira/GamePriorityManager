@@ -148,6 +148,21 @@ test "shortcuts and Graphics Preferences offer nothing" {
     }
 }
 
+/// The fake files answer at once, so what this says is that GPM does not even look there.
+test "a game on another PC is not offered" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        put_recognised("name", "\\\\NAS\\Games\\One\\one.exe")?
+        put_recognised("letter", "Z:\\Second Game\\two.exe")?
+        // Windows connects this drive again at each start.
+        let drive = gpm.win.Key.new(.CurrentUser, "Network")
+        gpm.win.Registry.set_str(drive, "Z", "RemotePath", "\\\\NAS\\Games")?
+        let r = open()
+        assert r.suggestions().is_empty() && config()?.unidentified_exes.is_empty()
+        gpm.win.Registry.delete_value(drive, "Z", "RemotePath")?
+        assert r.suggestions_later() == ["Second Game | Z:\\Second Game\\two.exe"]
+    }
+}
+
 test "nothing of a listed game is offered" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         install_steam()?

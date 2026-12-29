@@ -206,6 +206,31 @@ test "a Port stays without its Trace and goes with its exe" {
     }
 }
 
+test "a program without a Trace survives a scan while its drive is away, and goes when it was deleted" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let all = [LARP_ROW, RPCS3_ROW]
+        put_larp("F:\\larp")?
+        put_file("F:\\rpcs3.exe")?
+        let r = open_empty()?
+        r.add("F:\\larp\\larp.exe")
+        r.add("F:\\rpcs3.exe")
+        assert r.rows() == all
+        std.sys.Fs.remove_tree("F:\\")?
+        r.rescan()
+        assert r.rows().is_empty()
+        put_larp("F:\\larp")?
+        put_file("F:\\rpcs3.exe")?
+        assert r.rows_later() == all
+        // The drive is there and they are not.
+        std.sys.Fs.remove_tree("F:\\larp")?
+        std.sys.Fs.remove("F:\\rpcs3.exe")?
+        r.rescan()
+        put_larp("F:\\larp")?
+        put_file("F:\\rpcs3.exe")?
+        assert r.rows_later().is_empty()
+    }
+}
+
 test "a Trace that is refused or leads nowhere affects nothing else" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         install_steam()?

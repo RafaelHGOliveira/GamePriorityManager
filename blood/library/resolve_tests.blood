@@ -191,3 +191,14 @@ test "a folder where the exe should be is no exe" {
         assert scan_of(steam("CS2", "730", .None)).exe_path == .Some("C:\\s\\cs2\\real.exe")
     }
 }
+
+test "a drive that is there answers, with or without the file" {
+    provide { std.sys.Host } {
+        for path in ["C:\\not there\\game.exe", "c:/Windows/explorer.exe"] { assert !gpm.library.is_drive_away(path) }
+    }
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("\\\\PC\\Games\\one")?
+        assert !gpm.library.is_drive_away("\\\\PC\\Games\\two\\game.exe")
+        for path in ["\\\\PC\\Other\\game.exe", "F:\\game.exe"] { assert gpm.library.is_drive_away(path) }
+    }
+}

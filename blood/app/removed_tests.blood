@@ -98,6 +98,23 @@ test "a removed Port does not come back when an update moves its exe" {
     }
 }
 
+test "a Port whose update left the old exe behind is one row, and once removed it can be added back" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        std.sys.Fs.make_dir_all("C:\\GPM")?
+        put_file("$LARP\\larp-launcher.exe")?
+        put_file("$LARP\\bin\\larp.exe")?
+        recognise("larp", "$LARP\\larp-launcher.exe")?
+        let r = open()
+        assert r.rows() == [LARP_ROW] && r.state.rows[0].game.exe_path == .Some("$LARP\\bin\\larp.exe")
+        put_file("$LARP\\larp.exe")?
+        assert r.rows_later() == [LARP_ROW] && r.state.rows[0].game.exe_path == .Some("$LARP\\larp.exe")
+        r.remove(0)
+        assert r.rows_later().is_empty()
+        r.add("$LARP\\larp.exe")
+        assert r.rows_later() == [LARP_ROW]
+    }
+}
+
 test "a removed Port does not come back when its guess becomes a sure exe, nor the other way around" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         put_new_port()?

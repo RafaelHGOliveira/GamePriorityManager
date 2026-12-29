@@ -42,36 +42,66 @@ fn State.press_search_folder(mut s: State) {
 fn State.start_folder_search(mut s: State, folder: str) {
     s.folder_searches += 1
     s.folder_search = .Some(FolderSearching { number: s.folder_searches, folder: folder.clone() })
-    s.jobs.push(.SearchFolder { number: s.folder_searches, at: gpm.programs.FolderSearch.new(folder) })
+    s.ask_folder_step(s.folder_searches, gpm.programs.FolderSearch.new(folder))
 }
 
-/// The part of `Job.run` for a search.
-fn search_step(number: u64, at: gpm.programs.FolderSearch) -> Done needs { std.sys.Fs, gpm.win.Registry } {
+priv fn State.ask_folder_step(mut s: State, number: u64, at: gpm.programs.FolderSearch) {
+    let listed: Vec<gpm.library.Game> = []
+    for row in s.rows { if row.game.store.is_program() { listed.push(row.game.clone()) } }
+    s.jobs.push(.SearchFolder { number, at: at.clone(), listed: move listed })
+}
+
+/// Where a search is after a step.
+struct Searched {
+    at: gpm.programs.FolderSearch
+    /// After the last step, the exes of listed copies of what was found that are not there any more.
+    gone: Vec<str> = []
+}
+
+/// The part of `Job.run` for a search. A listed copy can be on a drive that sleeps or on a PC that is off, so
+/// it is looked at here and not on the UI loop.
+fn search_step(at: gpm.programs.FolderSearch, listed: Vec<gpm.library.Game>) -> Searched needs { std.sys.Fs, gpm.win.Registry } {
     let next = at.clone()
     next.step(STEP)
-    .SearchedFolder { number, at: move next }
+    let gone: Vec<str> = []
+    if next.is_over() {
+        for g in listed {
+            if g.exe_path is .Some(exe) && has_named(next.found, g) && !gpm.library.is_file(exe) { gone.push(exe.clone()) }
+        }
+    }
+    Searched { at: move next, gone: move gone }
 }
 
-fn State.finish_folder_step(mut s: State, number: u64, at: gpm.programs.FolderSearch) {
+/// Whether one of these is `g` or a copy of it.
+priv fn has_named(games: Vec<gpm.library.Game>, g: gpm.library.Game) -> bool {
+    for other in games { if std.text.lower(other.name) == std.text.lower(g.name) { return true } }
+    false
+}
+
+fn State.finish_folder_step(mut s: State, number: u64, result: Searched) {
     let .Some(running) = s.folder_search else { return }
     if running.number != number { return }
-    if at.is_over() {
+    if result.at.is_over() {
         s.folder_search = .None
-        s.searched = .Some(at.clone())
+        s.searched.push(result.clone())
         return
     }
-    s.folder_search = .Some(FolderSearching { looked: at.looked, ..running.clone() })
-    s.jobs.push(.SearchFolder { number, at: at.clone() })
+    s.folder_search = .Some(FolderSearching { looked: result.at.looked, ..running.clone() })
+    s.ask_folder_step(number, result.at)
 }
 
-/// Part of `State.take_job`, because it touches `games.json`: goes on with what a search found, when it can.
+/// Part of `State.take_job`, because it touches `games.json`: goes on with what the searches found, when it can.
 fn State.use_searched(mut s: State) needs { std.sys.Fs } {
     if s.loading { return }
-    if s.searched is .Some(at) {
+    if !s.searched.is_empty() {
         s.stale = true
-        let result = at.clone()
-        s.searched = .None
-        s.sort_searched(result)
+        let notes: Vec<str> = []
+        for result in std.mem.take(mut s.searched) {
+            s.note = ""
+            s.sort_searched(result)
+            notes.push(s.note.clone())
+        }
+        s.note = joined(notes)
     }
     if s.found_in_folder.is_empty() || s.applying || s.changes.count() > 0 { return }
     s.stale = true
@@ -86,7 +116,8 @@ fn State.use_searched(mut s: State) needs { std.sys.Fs } {
 
 /// Splits what was found in what to add, what the list has and what the user has to choose. By what `games.json`
 /// has now, not when the search began.
-priv fn State.sort_searched(mut s: State, at: gpm.programs.FolderSearch) needs { std.sys.Fs } {
+priv fn State.sort_searched(mut s: State, result: Searched) needs { std.sys.Fs } {
+    let at = result.at.clone()
     if at.is_refused() {
         s.note = "Could not read the folder ${at.folder}"
         return
@@ -94,6 +125,11 @@ priv fn State.sort_searched(mut s: State, at: gpm.programs.FolderSearch) needs {
     let listed: Vec<str> = []
     try {
         let now = gpm.library.Config.load(s.config_path)?
+        // What an earlier search found and still waits to be added is a copy too.
+        let all = at.found.clone()
+        for w in std.mem.take(mut s.found_in_folder) {
+            if !has_named(at.found, w) { s.found_in_folder.push(w.clone()) } else if !gpm.library.has_exe(all, w.exe_path) { all.push(w.clone()) }
+        }
         let seen: Vec<str> = []
         for g in at.found {
             let key = std.text.lower(g.name)
@@ -101,7 +137,7 @@ priv fn State.sort_searched(mut s: State, at: gpm.programs.FolderSearch) needs {
             let items: Vec<Copy> = []
             let fresh: u64 = 0
             let in_list = ""
-            for other in at.found {
+            for other in all {
                 if std.text.lower(other.name) != key { continue }
                 let name = now.lists(other)
                 if name is .Some(n) { in_list = n.clone() } else { fresh += 1 }
@@ -113,11 +149,14 @@ priv fn State.sort_searched(mut s: State, at: gpm.programs.FolderSearch) needs {
                 continue
             }
             // Also one that is somewhere else: then this one can be its backup.
-            for other in now.listed_copies(g) {
+            for row in s.rows {
+                let other = row.game
+                if !other.store.is_program() || !has_named([g.clone()], other) || result.gone.contains(other.exe_path ?? "") { continue }
                 let is_found = false
                 for i in items { if gpm.library.same_path(i.game.install_dir, other.install_dir) { is_found = true } }
                 if !is_found { items.push(Copy { game: other.clone(), listed: true }) }
             }
+            if s.add_to_question(items) { continue }
             if items.len() == 1 {
                 s.found_in_folder.push(g.clone())
                 continue
@@ -135,6 +174,21 @@ priv fn State.sort_searched(mut s: State, at: gpm.programs.FolderSearch) needs {
     let known = if listed.is_empty() { "" } else { "${std.text.join(listed, ", ")} ${if listed.len() == 1 { "is" } else { "are" }} already in the list" }
     let unread = if at.unread == 0 { "" } else if at.unread == 1 { "1 folder could not be read" } else { "${at.unread} folders could not be read" }
     s.note = joined([move nothing, move known, move unread])
+}
+
+/// Adds these copies of one program to the question about it that an earlier search left; false when there is
+/// none. At its end, because the user may be about to answer it.
+priv fn State.add_to_question(mut s: State, items: Vec<Copy>) -> bool {
+    for i in 0..s.copies.len() {
+        if !has_named([items[0].game.clone()], s.copies[i].items[0].game) { continue }
+        for new in items {
+            let is_there = false
+            for old in s.copies[i].items { if gpm.library.same_path(old.game.exe_path, new.game.exe_path) { is_there = true } }
+            if !is_there { s.copies[i].items.push(new.clone()) }
+        }
+        return true
+    }
+    false
 }
 
 /// What the status bar says of a search, besides `note`.
