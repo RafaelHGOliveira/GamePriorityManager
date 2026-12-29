@@ -36,6 +36,8 @@ pub enum Msg {
     CloseMenu
     /// The keyboard moves in the open menu; true is down.
     StepMenu(bool)
+    /// Typed in the open menu, and when.
+    TypeInMenu { text: str, at_ns: u64 }
     Pick(u64)
     /// The keyboard goes from this row to the next one, in the same column; true is down.
     StepRow { row: u64, column: Column, down: bool }
@@ -84,6 +86,7 @@ pub struct State {
     pub search: str = ""
     pub status: str = ""
     pub menu: Option<Menu> = .None
+    typed: Typed = Typed {}
     pub hint: Option<Hint> = .None
     pub settings_open: bool = false
     pub settings: Settings = Settings {}
@@ -171,6 +174,23 @@ priv fn State.chosen_label(s: State, i: u64, column: Column) -> str {
     }
 }
 
+/// The options of an open dropdown, in the order shown. A copy: `chosen_label` does without it,
+/// because it runs for every row drawn.
+priv fn Column.labels(c: Column) -> Vec<str> {
+    match c {
+        .Cpu | .OtherCpu => copied(CPU_LABELS)
+        .Io | .OtherIo => copied(IO_LABELS)
+        .Gpu => copied(GPU_LABELS)
+        .Windowed => copied(WINDOWED_LABELS)
+    }
+}
+
+priv fn copied(options: [str]) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(options.len())
+    for o in options { out.push(o.clone()) }
+    out
+}
+
 pub fn list_id() -> ui.Id { ui.key("window").child("root").child("card").child("rows") }
 
 pub fn row_id(i: u64) -> ui.Id { list_id().index(i) }
@@ -196,19 +216,21 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .OpenMenu { row, column } => {
             let at = s.chosen(row, column) ?? 0
             s.menu = .Some(Menu { row, column, at, anchor: nowhere() })
+            s.typed = Typed {}
             s.hint = .None
             cmds.focus(menu_item(at))
         }
         .CloseMenu => s.close_menu(mut cmds)
         .StepMenu(down) => {
             let .Some(m) = s.menu else { return }
-            let last = match m.column {
-                .Cpu | .OtherCpu => CPU_LABELS.len() - 1
-                .Io | .OtherIo => IO_LABELS.len() - 1
-                .Gpu => GPU_LABELS.len() - 1
-                .Windowed => WINDOWED_LABELS.len() - 1
-            }
+            let last = m.column.labels().len() - 1
             let at = if down { std.num.min(m.at + 1, last) } else if m.at > 0 { m.at - 1 } else { 0 }
+            s.menu = .Some(Menu { at, ..m })
+            cmds.focus(menu_item(at))
+        }
+        .TypeInMenu { text, at_ns } => {
+            let .Some(m) = s.menu else { return }
+            let .Some(at) = s.typed.find(m.column.labels(), m.at, text, at_ns) else { return }
             s.menu = .Some(Menu { at, ..m })
             cmds.focus(menu_item(at))
         }
@@ -410,15 +432,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
         if s.hint is .Some(h) { draw_hint(h, s.mark_text(h.row, h.mark), p, mut v) }
-        if s.menu is .Some(m) {
-            let chosen = s.chosen(m.row, m.column)
-            match m.column {
-                .Cpu | .OtherCpu => draw_menu(m, CPU_LABELS, chosen, p, mut v)
-                .Io | .OtherIo => draw_menu(m, IO_LABELS, chosen, p, mut v)
-                .Gpu => draw_menu(m, GPU_LABELS, chosen, p, mut v)
-                .Windowed => draw_menu(m, WINDOWED_LABELS, chosen, p, mut v)
-            }
-        }
+        if s.menu is .Some(m) { draw_menu(m, m.column.labels(), s.chosen(m.row, m.column), p, mut v) }
         if s.settings_open { draw_settings(s, p, mut v) }
     }
 }

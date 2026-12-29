@@ -18,6 +18,30 @@ pub struct Menu {
     pub anchor: ui.Rect
 }
 
+/// What was typed in the open menu, in lowercase.
+struct Typed { text: str = "", at_ns: u64 = 0 }
+
+/// A longer pause starts another word.
+priv const TYPING_NS: u64 = 1_000_000_000
+
+/// The option `text` leads to from option `at`, if there is one. One letter, also when repeated, goes
+/// to the next option that starts with it; more of them stay on an option that still fits.
+fn Typed.find(mut t: Typed, options: [str], at: u64, text: str, at_ns: u64) -> Option<u64> {
+    let letters = std.text.lower(text)
+    let is_new = at_ns > t.at_ns + TYPING_NS || t.text == letters
+    let word = if is_new { move letters } else { "${t.text}$letters" }
+    t.at_ns = at_ns
+    let n = options.len()
+    for k in 0..n {
+        let i = (at + k + (if is_new { 1 } else { 0 })) % n
+        if std.text.lower(options[i]).starts_with(word) {
+            t.text = move word
+            return .Some(i)
+        }
+    }
+    .None
+}
+
 @derive(Copy)
 pub struct Hint {
     pub row: u64
@@ -73,6 +97,9 @@ priv fn draw_menu(m: Menu, options: [str], selected: Option<u64>, p: Palette, mu
                     v.row_ix(i, ui.Box { h: .Fixed(ITEM_H) }) { mut v =>
                         v.button_box("item", options[i], .Fill, .Fill, item, .Pick(i))
                         v.describe(if is_selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                        v.on_input_masked(ui.InputMask.of(.Text)) { move e =>
+                            if e.kind is .Text { text } { .Send(.TypeInMenu { text: text.clone(), at_ns: e.time_ns }) } else { .Pass }
+                        }
                     }
                 }
             }

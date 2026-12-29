@@ -377,6 +377,57 @@ test "the dropdown and Discard work by keyboard alone" {
     }
 }
 
+/// Types in the open menu, `ms` after the last time.
+fn Running.type_after(mut r: Running, ms: u64, text: str) {
+    r.input(.Tick { now_ns: r.scene.now_ns + ms * 1_000_000 })
+    r.input(.Commit { text: text.clone() })
+}
+
+test "typing in an open dropdown goes to the option that starts with it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(["a"])?
+        r.input(.Focus { id: gpm.app.cpu_button(0) })
+        r.press(.Enter)
+        r.type_after(5000, "h")
+        assert r.scene.focused() == gpm.app.menu_item(5) && r.count() == "0 pending"
+        // Nothing starts with it.
+        r.type_after(5000, "z")
+        assert r.scene.focused() == gpm.app.menu_item(5)
+        r.type_after(5000, "B")
+        assert r.scene.focused() == gpm.app.menu_item(2)
+        r.press(.Enter)
+        assert r.cpu(0) == .Some("Below Normal") && r.count() == "1 pending" && r.state.menu.is_none()
+        // Only a menu listens.
+        r.type_after(5000, "h")
+        assert r.cpu(0) == .Some("Below Normal") && r.state.search == ""
+    }
+}
+
+test "letters typed quickly make a word, and the same one again goes on to the next option" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(["a"])?
+        r.toggle_windowed_column()
+        r.click(gpm.app.choice_button(0, .Windowed))
+        for option in [1u64, 2, 1] {
+            r.type_after(100, "o")
+            assert r.scene.focused() == gpm.app.menu_item(option)
+        }
+        r.type_after(5000, "o")
+        assert r.scene.focused() == gpm.app.menu_item(2)
+        r.type_after(100, "n")
+        assert r.scene.focused() == gpm.app.menu_item(1)
+        r.type_after(5000, "d")
+        assert r.scene.focused() == gpm.app.menu_item(0)
+        r.type_after(100, "e")
+        assert r.scene.focused() == gpm.app.menu_item(0)
+        // A new menu starts a new word.
+        r.press(.Escape)
+        r.press(.Enter)
+        r.type_after(100, "o")
+        assert r.scene.focused() == gpm.app.menu_item(1)
+    }
+}
+
 /// Presses the key, then lets a frame's worth of time pass.
 fn Running.step(mut r: Running, key: ui.KeyIn) {
     r.press(key)
