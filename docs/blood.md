@@ -29,6 +29,8 @@ and `build` need it. All four can run at the same time.
 - `programs/` finds Ports and Emulators. `known.blood` is only the list of Known Programs, `traces.blood` has a
   function for each Trace, `manifest.blood` reads Port Manifests, and `programs.blood` goes from a Trace, or with
   `in_folder` from a folder, to the program. `library/resolve.blood` decides which join the list.
+- A new Store goes at the end of `Store` and `STORES` in `library/game.blood` and in `Store.is_new`, and its scan
+  in `stores/stores.blood`. `stores/installed.blood` has the Windows list of installed programs.
 - Colours come from `s.palette()`. Look at new UI in both themes.
 
 ## Tests
@@ -40,8 +42,8 @@ and `build` need it. All four can run at the same time.
 - `std.sys.Host` in a test reads real files, from `blood/`.
 - Without a window `ui` measures 7.8 points for each character, and no test sees a stale frame.
 - The icon test with 600 games can reach its 30 s limit when several suites run at once: run it alone.
-- In `games.json`, `store` is a number (Manual is 5; Port, 6, and Emulator, 7, are only in `foundPrograms`).
-  A name there makes the app fall back to defaults without a word.
+- In `games.json`, `store` is a number (Manual is 5; Port, 6, and Emulator, 7, are only in `foundPrograms`;
+  Battle.net, 8, only in `newStoreGames`). A name there makes the app fall back to defaults without a word.
 
 ## The real window
 
