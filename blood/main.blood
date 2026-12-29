@@ -29,16 +29,27 @@ fn work(jobs: std.sync.Channel<gpm.app.Job>, done: std.sync.Channel<gpm.app.Done
     }
 }
 
-/// `ui.Window.run_with`, with `State.prepare` before each frame and the jobs on two other threads.
-fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker, std.tasks.Tasks } {
+/// The thread of the file dialog, which stays open until the user answers.
+fn ask(folders: std.sync.Channel<str>, done: std.sync.Channel<gpm.app.Done>) needs { gpm.win.ExePicker } {
+    loop {
+        let folder = folders.recv() catch { std.sync.ChannelClosed {} => break }
+        let _ = done.try_send(gpm.app.pick(folder))
+    }
+}
+
+/// `ui.Window.run_with`, with `State.prepare` before each frame and the jobs on other threads.
+fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker, gpm.win.ExePicker, std.tasks.Tasks } {
     let w = ui.Scene.open<gpm.app.Msg>(4096, gpm.app.WIDTH, gpm.app.HEIGHT)
     let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let jobs: std.sync.Channel<gpm.app.Job> = std.sync.Channel.new(0)
     let searches: std.sync.Channel<gpm.app.Job> = std.sync.Channel.new(0)
+    let folders: std.sync.Channel<str> = std.sync.Channel.new(0)
     let done: std.sync.Channel<gpm.app.Done> = std.sync.Channel.new(0)
     scope {
         let background = fork { work(jobs, done) }
         let searching = fork { work(searches, done) }
+        let searching_too = fork { work(searches, done) }
+        let asking = fork { ask(folders, done) }
         let open = true
         let busy: u64 = 0
         let light = s.is_light()
@@ -59,6 +70,10 @@ fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.
                 busy += 1
                 let _ = if job.is_search() { searches.try_send(move job) } else { jobs.try_send(move job) }
             }
+            if s.take_pick() is .Some(folder) {
+                busy += 1
+                let _ = folders.try_send(move folder)
+            }
             s.prepare(mut w)
             let kind = w.step_host_with(s, mut sh, gpm.app.draw)
             // Windows can refuse a frame that comes too soon after another. It stays pending, and has to
@@ -76,16 +91,20 @@ fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.
             s.save_settings()
         }
         sh.close()
-        // A job can be waiting on UAC, or in the middle of a long scan. The user closed GPM, so it does
+        // A job can be waiting on UAC or on the file dialog, or in the middle of a long scan. The user closed GPM, so it does
         // not wait: a worker that was already started finishes its batch on its own.
         if busy > 0 { Win.exit(0) }
         std.sync.Channel.close(jobs)
         std.sync.Channel.close(searches)
+        std.sync.Channel.close(folders)
         let _ = background.join()
         let _ = searching.join()
+        let _ = searching_too.join()
+        let _ = asking.join()
     }
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move searches)
+    std.sync.Channel.release(move folders)
     std.sync.Channel.release(move done)
 }
 
@@ -96,7 +115,14 @@ pub fn main() -> u8 {
         if args.len() == 2 && args[0] == "--apply" {
             return provide { gpm.win.Advapi, gpm.win.Registry.Live } { gpm.worker.run(args[1], gpm.priority.ifeo()) }
         }
-        provide { ui.WindowHost, gpm.win.Advapi, gpm.win.Registry.Live, gpm.win.Shell, gpm.win.ElevatedWorker.Live, Win, std.tasks.PoolTasks } {
+    }
+    // The methods of the file dialog are called by address, which Blood counts as unsafe and wants
+    // said outside everything else. The worker above does without it.
+    provide { std.Unsafe } {
+        provide {
+            std.sys.Host, ui.WindowHost, gpm.win.Advapi, gpm.win.Registry.Live, gpm.win.Shell, gpm.win.ElevatedWorker.Live
+            gpm.win.Dialogs, gpm.win.Methods, gpm.win.ExePicker.Live(gpm.app.TITLE.clone()), Win, std.tasks.PoolTasks
+        } {
             let ops_prefix = "${std.sys.Env.var("TEMP") ?? "."}\\gpm-ops-${Win.pid()}-${std.sys.Clock.now()}"
             let s = gpm.app.State.open(gpm.win.own_path(), std.sys.Env.var("APPDATA") ?? "", ops_prefix)
             s.follow_windows()

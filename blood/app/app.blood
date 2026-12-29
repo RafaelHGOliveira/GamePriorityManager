@@ -36,6 +36,9 @@ pub enum Msg {
     Discard
     Apply
     Rescan
+    /// Asks for the exe of a new Manual Game.
+    Add
+    Remove(u64)
     OpenSettings
     CloseSettings
     /// All of them, with the one that changes.
@@ -84,6 +87,11 @@ pub struct State {
     scans: u64 = 0
     reads: u64 = 0
     jobs: Vec<Job> = []
+    /// The file dialog is open, or about to: `wanted_pick` is the folder for one not opened yet.
+    picking: bool = false
+    wanted_pick: Option<str> = .None
+    /// A Manual Game to remove, which `take_job` does because it touches `games.json`.
+    wanted_removal: Option<gpm.library.Game> = .None
     /// Something changed that no message to the window caused, so nobody asked for a frame.
     stale: bool = false
 }
@@ -152,6 +160,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Apply => s.start_apply()
         .Rescan => if !s.loading { s.load(true) }
+        .Add => s.ask_manual()
+        .Remove(row) => s.wanted_removal = .Some(s.rows[row].game.clone())
         .OpenSettings => s.open_settings(mut cmds)
         .CloseSettings => {
             s.settings_open = false
@@ -254,6 +264,7 @@ priv const ROW_H: f32 = 40.0
 priv const ROW_GAP: f32 = 2.0
 priv const BUTTON_H: f32 = 34.0
 priv const APPLY_W: f32 = 80.0
+priv const ADD_W: f32 = 104.0
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let p = s.palette()
@@ -281,6 +292,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 v.describe(if s.settings_open { ui.EXPANDED } else { 0 }, "")
                 v.button_box("rescan", "Rescan", .Fixed(APPLY_W), .Fixed(BUTTON_H), rescan, .Rescan)
                 v.describe(0, if s.loading { "loading" } else { "" })
+                v.button_box("add", "+ Add game", .Fixed(ADD_W), .Fixed(BUTTON_H), plain, .Add)
             }
             v.col("card", ui.Box { h: .Fill, gap: 6.0, style: card }) { mut v =>
                 v.row("head", ui.Box { style: head_row }) { mut v =>
@@ -333,10 +345,13 @@ priv fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
             // `ui` wraps text that does not fit; one line of height and a clip keep rows equal.
             v.col("name", ui.Box { h: .Fixed(LINE_H), style: cell }) { mut v => v.text("text", row.game.name, name) }
             v.col("store", ui.Box { w: .Fixed(STORE_W) }) { mut v => ui.kit.badge(mut v, "text", row.game.store.name(), .Neutral, p.kind) }
-            v.row("exe", ui.Box { w: .Fixed(EXE_W), h: .Fixed(LINE_H), gap: 4.0, align: .Center, style: cell }) { mut v =>
+            // The button to remove it takes its place from this column, so a long name cannot push it out.
+            let is_manual = row.game.store == .Manual
+            v.row("exe", ui.Box { w: .Fixed(if is_manual { EXE_W - REMOVE_W } else { EXE_W }), h: .Fixed(LINE_H), gap: 4.0, align: .Center, style: cell }) { mut v =>
                 v.text("text", row.game.exe_name() ?? "", muted)
                 for mark in s.marks(i) { draw_mark(i, mark, p, mut v) }
             }
+            if is_manual { draw_remove(i, p, mut v) }
             v.col("cpu", ui.Box { w: .Fixed(CPU_W), h: .Fixed(BUTTON_H) }) { mut v =>
                 if row.edit is .Some(_) { draw_choice(s, i, mut v) }
             }
