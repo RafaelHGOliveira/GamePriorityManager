@@ -7,11 +7,10 @@ Windows app that sets per-exe CPU/IO priority via the registry (IFEO `PerfOption
 ## Build/test: Blood
 - Blood is pinned to 0.0.26 and needs LLVM. `scripts/setup-blood.ps1 -Dir <folder>` downloads both and prints the lines that put them in the shell.
 - On a machine that never built it, first `blood pkg fetch`, from `blood/`: it downloads the packages.
-- From `blood/`, and the first two from `blood-probe/` too: `blood --all-errors check`, `blood test --frozen` (`-k NAME` for some), `blood lint`.
-- Always run `check` too: `blood test` passes even when `main()` does not compile.
-- `blood lint` exits 1 on known findings: compare its output with that of `main`, not with zero.
+- `scripts/check-blood.ps1` type-checks and lints app and probe; zero findings is the norm. `git config core.hooksPath .githooks`, once per clone, runs it before each commit that touches them.
+- `blood test --frozen` from `blood/` or `blood-probe/` (`-k NAME` for some). It passes even when `main()` does not compile: run the check too.
 - `scripts/build-blood.ps1` builds `publish/blood/gpm.exe`; `-Out <exe>` puts it elsewhere, `-Probe` builds the probe.
-- App tests drive the real UI without a window (`Running` in `blood/app/app_tests.blood`), with a fake registry and files.
+- Before writing `.blood` code or opening the real window, read `docs/blood.md`: how the app fits together, the test harness, and what Blood and its `ui` do unexpectedly.
 
 ## Build/test: C#
 - `dotnet --list-sdks` - verify the SDK (not just runtimes) is present before assuming `dotnet build`/`test` work; targets `net10.0-windows`.
