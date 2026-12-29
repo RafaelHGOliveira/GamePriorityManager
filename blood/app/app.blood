@@ -13,6 +13,8 @@ priv const CPU_CHOICES: [Option<u32>; 6] = [.None, .Some(1), .Some(5), .Some(2),
 priv fn is_generic(exe: str) -> bool {
     match exe {
         "game.exe" | "launcher.exe" | "start.exe" | "main.exe" | "app.exe" | "run.exe" => true
+        // Any program in Java runs in one of these, such as Minecraft, which Windows recognises as a game.
+        "java.exe" | "javaw.exe" => true
         _ => false
     }
 }
