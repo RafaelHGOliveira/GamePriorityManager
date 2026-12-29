@@ -1,0 +1,102 @@
+/// Which exe of an install folder is the game, when neither the user, the Store nor the curated
+/// list says so. The same picks as v1.2.0.
+namespace gpm.library
+
+@derive(Eq, Show)
+pub struct ExeFile { pub path: str, pub size: u64 }
+
+@derive(Eq, Show)
+pub struct ExePick {
+    pub exe: Option<str>
+    /// The user has to verify it.
+    pub unsure: bool
+    /// What it could be, when unsure.
+    pub candidates: Vec<str>
+}
+
+/// A filename with one of these is never the game. v1.2.0's list: do not widen it, or the same
+/// folder gives another exe.
+priv const EXCLUDED: [str; 8] = ["crashhandler", "setup", "ueprereq", "easyanticheat", "vconsole", "redist", "dxsetup", "unins"]
+
+priv const SHIPPING: str = "-win64-shipping.exe"
+
+pub fn pick_exe(all: Vec<ExeFile>) -> ExePick {
+    let left: Vec<ExeFile> = []
+    let shipping: Vec<str> = []
+    for f in all {
+        let name = std.text.lower(file_name(f.path))
+        if is_excluded(name) { continue }
+        if name.ends_with(SHIPPING) { shipping.push(f.path.clone()) }
+        left.push(f.clone())
+    }
+    if left.is_empty() { return ExePick { exe: .None, unsure: true, candidates: paths(all) } }
+    if left.len() == 1 { return ExePick { exe: .Some(left[0].path.clone()), unsure: false, candidates: [] } }
+    if shipping.len() == 1 { return ExePick { exe: .Some(shipping[0].clone()), unsure: false, candidates: [] } }
+    left.sort_by { a, b => std.Ord.cmp(b.size, a.size) }
+    ExePick { exe: .Some(left[0].path.clone()), unsure: true, candidates: paths(left) }
+}
+
+priv fn is_excluded(name: str) -> bool {
+    for word in EXCLUDED { if name.contains(word) { return true } }
+    false
+}
+
+priv fn paths(files: Vec<ExeFile>) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in files { out.push(f.path.clone()) }
+    out
+}
+
+pub struct FolderExes {
+    pub files: Vec<ExeFile> = []
+    /// Some folder could not be read, so an exe may be missing.
+    pub partial: bool = false
+}
+
+/// Every exe in `folder` and below: the files of a folder before those of its subfolders, by name.
+/// Exes of the same size are told apart by this order. Slow: never call it on the UI loop.
+pub fn exes_below(folder: str) -> FolderExes needs { std.sys.Fs } {
+    let out = FolderExes {}
+    let folders: Vec<str> = [folder.clone()]
+    let linked: Vec<std.sys.FileId> = []
+    let next: u64 = 0
+    while next < folders.len() {
+        let here = folders[next].clone()
+        next += 1
+        let entries = std.sys.Fs.list(here) catch {
+            std.sys.IoError { .. } => {
+                out.partial = true
+                continue
+            }
+        }
+        entries.sort_by { a, b => std.Ord.cmp(std.text.upper(a.name), std.text.upper(b.name)) }
+        for e in entries {
+            let path = join_path(here, e.name)
+            if e.kind is .Dir {
+                folders.push(move path)
+                continue
+            }
+            if e.kind is .Symlink && linked_folder(path) is .Some(id) {
+                // Each one once: a link to a folder above it would never end.
+                if !linked.contains(id) {
+                    linked.push(id)
+                    folders.push(move path)
+                }
+                continue
+            }
+            if std.text.lower(e.name).ends_with(".exe") { out.files.push(ExeFile { size: size_of(path), path: move path }) }
+        }
+    }
+    out
+}
+
+/// What identifies the folder a link leads to; `.None` when it leads to a file or nowhere.
+priv fn linked_folder(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    let target = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => return .None }
+    if target.kind is .Dir { target.file_id() } else { .None }
+}
+
+priv fn size_of(path: str) -> u64 needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return 0 }
+    s.len
+}
