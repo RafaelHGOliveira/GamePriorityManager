@@ -44,6 +44,11 @@ and `build` need it. All four can run at the same time.
 - The update notice is `app/update.blood`; `update/release.blood` reads GitHub's answer. Whatever needs the network is
   a `WebAsk` and goes through the `Web` service (`win/web.blood`). The version of the running exe is `version` in
   `package.blood`: Blood does not give it to the code, so `own_version` in `win/launch.blood` reads it from the exe.
+- The update itself is `update/install.blood`: the download stays in memory, and one step on the web thread swaps the
+  files and starts the new exe. During that step the window takes no input, and after it this process writes
+  `games.json` no more. Whatever must not be cut by a restart (an edit, a job, a dialog) needs a reason in
+  `State.update_wait`, or for a panel a place in `State.has_panel`. Call `take_web` after `take_job`: it looks at both
+  right before the swap. To see a real exe update: "Try an update" in `docs/release.md`.
 - A panel that opens from the result of a job has no `Cmds` to focus with: `State.wanted_focus`.
 - Colours come from `s.palette()`. Look at new UI in both themes.
 
@@ -52,7 +57,8 @@ and `build` need it. All four can run at the same time.
 - App tests are in the namespace `gpm.app.app_tests`; `Running` in `app/app_tests.blood` drives the real UI
   without a window. `Running.job` and `Running.end` choose the order in which background work ends.
 - `gpm.win.Registry.Memory`, `ElevatedWorker.InProcess`, `Web.Memory` and `std.sys.MemFs` are the fakes.
-  `MemoryRegistry.deny` and `lock` make the registry refuse. In `MemFs` the parent folder must exist.
+  `MemoryRegistry.deny` and `lock` make the registry refuse. In `MemFs` the parent folder must exist, and it has
+  file ids and locks but never runs out of room or refuses a rename: `Fs.Breaking` in `app/install_tests.blood` does.
 - `std.sys.Host` in a test reads real files, from `blood/`.
 - Without a window `ui` measures 7.8 points for each character, and no test sees a stale frame.
 - The icon test with 600 games can reach its 30 s limit when several suites run at once: run it alone.

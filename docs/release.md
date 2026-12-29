@@ -57,6 +57,24 @@ run it. Run it on the rehearsed exe, and commit the filled-in checklist.
 v2.0.0 was released on the maintainer's order before this test was done: they had used the app, on a
 PC that elevates without a prompt. The release text says what was not tested.
 
+### Try an update
+
+Before a release that changes the update, let one real build update to another without publishing anything.
+A normal build only accepts GitHub over TLS and has no setting for that, so this needs throwaway builds, from a
+copy of the repository:
+
+1. In `blood/win/web.blood` of the copy set `WINHTTP_FLAG_SECURE` to `0` and `HTTPS_PORT` to `8787`, and in
+   `http_get` put `"127.0.0.1"` for `host` in `utf8_to_utf16_nul(host)`. **Never commit this**: a release with it
+   could not update any more. A test fails on the first two.
+2. Build it twice, with `version` in `blood/package.blood` at `2.1.0` and then at `2.2.0`:
+   `scripts/build-blood.ps1 -Out C:\gpm-update\2.1.0.exe`, and the same with `2.2.0`.
+3. `python -I scripts/serve-update.py C:\gpm-update\2.2.0.exe 2.2.0` answers like GitHub, on this PC only. With
+   `slow`, `wrong` or `cut` at the end the download takes 15 s, is damaged, or stops halfway.
+4. Copy `2.1.0.exe` as `GPM.exe` to a folder of its own, open it and press Update. All there is to look at is in
+   part 9 of `docs/manual-smoke-test.md`.
+
+This leaves out what only a published release shows: TLS, GitHub's redirect to the file, and SmartScreen.
+
 ## 3. Publish
 
 **A published release reaches every user at once.** Each GPM from v2.1.0 on asks GitHub for the latest

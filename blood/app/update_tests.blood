@@ -20,8 +20,17 @@ fn open_as(version: str) -> Running needs { std.sys.Fs, gpm.win.Registry } fails
 
 /// Lets what was asked of the web end.
 fn Running.reach_web(mut r: Running) needs { std.sys.Fs, gpm.win.Web } {
-    while r.state.take_web() is .Some(ask) {
-        r.state.finish(ask.run())
+    while r.state.take_web() is .Some(ask) { r.end_web(ask) }
+    r.frame()
+}
+
+/// Lets this end, with a frame after each thing it says.
+fn Running.end_web(mut r: Running, ask: gpm.app.WebAsk) needs { std.sys.Fs, gpm.win.Web } {
+    let said: Vec<gpm.app.Done> = []
+    let end = provide { std.sys.Clock.Fixed } { ask.run() { d => said.push(d.clone()) } }
+    said.push(move end)
+    for d in said {
+        r.state.finish(d)
         r.scene.invalidate()
         r.frame()
     }

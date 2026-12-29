@@ -38,6 +38,14 @@ pub enum Done {
     UpdateChecked(Option<gpm.update.Release>)
     Browsed
     BrowseFailed { address: str, code: u32 }
+    /// So many bytes of the new exe are here. `Downloaded` or `UpdateFailed` comes after.
+    Downloading(u64)
+    Downloaded(Vec<u8>)
+    /// The new exe has the place of this one and was started.
+    Installed
+    /// The update stopped, for this reason, and this exe is as it was.
+    UpdateFailed(str)
+    CleanedUp { is_left: bool, tries: u64 }
 }
 
 pub enum Reading {
@@ -148,6 +156,11 @@ pub fn State.finish(mut s: State, done: Done) needs { std.sys.Fs } {
         .UpdateChecked(newer) => s.update = newer.clone()
         .Browsed => {}
         .BrowseFailed { address, code } => s.add_failure("Could not open $address: error $code")
+        .Downloading(so_far) => if s.update_step is .Downloading(_) { s.update_step = .Downloading(so_far) }
+        .Downloaded(content) => s.finish_download(content)
+        .Installed => s.is_replaced = true
+        .UpdateFailed(why) => s.fail_update(why)
+        .CleanedUp { is_left, tries } => s.finish_clean_up(is_left, tries)
     }
 }
 

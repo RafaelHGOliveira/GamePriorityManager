@@ -31,7 +31,7 @@ test "a missing program fails with its error code" {
 test "a link that cannot be opened fails with its error code" {
     provide { gpm.win.Shell } {
         let code = try {
-            gpm.win.open_link("C:\\gpm-no-such-file.exe")?
+            gpm.win.open_shown("C:\\gpm-no-such-file.exe")?
             0u32
         } catch { gpm.win.LaunchError { code } => code }
         assert code == 2

@@ -77,6 +77,14 @@ test "without a SHA-256 to check it against there is no exe" {
     }
 }
 
+test "without its size there is no exe" {
+    provide { std.sys.Host } {
+        let real = std.sys.Fs.read_text(FIXTURE)?.replace("GPM-v2.0.0.exe", "GPM.exe")
+        assert real.contains("\"size\": 2717696")
+        for other in ["\"size\": 0", "\"size\": -1", "\"size\": \"2717696\"", "\"other\": 1"] { assert read(real.replace("\"size\": 2717696", other)) == "2.0.0 $PAGE -" }
+    }
+}
+
 test "an address that is not GitHub's is not used" {
     provide { std.sys.Host } {
         let real = std.sys.Fs.read_text(FIXTURE)?.replace("GPM-v2.0.0.exe", "GPM.exe")

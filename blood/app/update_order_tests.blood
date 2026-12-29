@@ -1,13 +1,14 @@
 /// What was asked of the web can end after anything: a load, an edit or an Apply that came meanwhile.
 namespace gpm.app.app_tests
 
-/// What the web thread answers, before the UI loop takes it.
-fn Running.web_answer(mut r: Running) -> gpm.app.Done needs { gpm.win.Web } {
-    let .Some(ask) = r.state.take_web() else {
-        assert false
-        return .Browsed
+/// What the web thread answers about a newer version, before the UI loop takes it.
+fn Running.web_answer(mut r: Running) -> gpm.app.Done needs { std.sys.Fs, gpm.win.Web } {
+    while r.state.take_web() is .Some(ask) {
+        if ask is .Check(_) { return provide { std.sys.Clock.Fixed } { ask.run() { _done => } } }
+        r.end_web(ask)
     }
-    ask.run()
+    assert false
+    .Browsed
 }
 
 /// The UI loop takes what another thread answered.

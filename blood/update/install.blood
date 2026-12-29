@@ -1,0 +1,170 @@
+/// Puts a downloaded exe in the place of the running one, and later clears what that leaves in the folder.
+///
+/// Windows does not let anyone delete or replace an exe that runs, but it lets it be renamed. So there are two renames,
+/// with a moment between them when no file has the name. If the PC stops right there, the folder has the old GPM whole
+/// as `<name>.gpm-<numbers>.old` and the new one, already checked, as `<name>.gpm-<numbers>.new`: giving one of them
+/// its name back is all it takes, and no GPM can do it, because none starts.
+namespace gpm.update
+
+/// The exe that runs, as it was when GPM started.
+pub struct Own {
+    pub path: str
+    /// `.None` when the drive does not tell files apart.
+    priv file: Option<std.sys.FileId>
+}
+
+@derive(Eq, Show)
+pub struct NotInstalled { pub why: str }
+
+/// What the names of the files of an update have between the name of the exe and two numbers.
+priv const MARK: str = ".gpm-"
+priv const NEW: str = ".new"
+priv const OLD: str = ".old"
+
+/// Call it when GPM starts: later another copy may have put a new exe there.
+pub fn Own.of(path: str) -> Own needs { std.sys.Fs } {
+    let name = gpm.library.file_name(path)
+    let dir = path[0..path.len() - name.len()].clone()
+    Own { path: "$dir${name_on_disk(dir, name)}", file: file_at(path) }
+}
+
+/// Windows gives the path of an exe as whoever started it wrote it, and the file has to keep its capitals.
+priv fn name_on_disk(dir: str, name: str) -> str needs { std.sys.Fs } {
+    try {
+        for e in std.sys.Fs.list(dir)? { if std.text.lower(e.name) == std.text.lower(name) { return e.name.clone() } }
+        name.clone()
+    } catch { std.sys.IoError { .. } => name.clone() }
+}
+
+priv fn file_at(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.file_id() } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Fails when another copy of GPM has put a new exe in the place of this one: this one must not undo that.
+pub fn Own.check_in_place(o: Own) needs { std.sys.Fs } fails { NotInstalled } {
+    let now = file_at(o.path)
+    if now.is_some() && o.file.is_some() && now != o.file {
+        fail NotInstalled { why: "another window of GPM already updated it. Close this one and open GPM again" }
+    }
+}
+
+pub fn Exe.is_whole(e: Exe, content: [u8]) -> bool { std.enc.hex_32(std.crypto.sha256(content)) == e.sha256 }
+
+/// Swaps in `content` and starts it. When any step fails, the exe that runs has its name again and nothing else is
+/// left. On success this copy has to close, without writing anything more.
+pub fn Own.install(o: Own, e: Exe, content: [u8]) needs { std.sys.Fs, gpm.win.Web } fails { NotInstalled } {
+    try {
+        let own = std.sys.Fs.open(o.path, .Read)?
+        defer std.sys.Fs.close_quiet(move own)
+        // One copy of GPM at a time. The lock is on the file, whatever its name, and Windows drops it if GPM ends.
+        if !is_locked(own)? { fail NotInstalled { why: "another window of GPM is updating it" } }
+        o.check_in_place()?
+        let (process, count) = std.sys.Fs.temp_seed(o.path)
+        o.swap(e, content, "${o.path}$MARK$process-$count")?
+    } catch {
+        NotInstalled { why } => fail NotInstalled { why }
+        std.sys.IoError { path, kind } => fail o.explain("$path: $kind")
+        gpm.win.LaunchError { code } => fail o.explain("the new version could not be started: error $code")
+    }
+}
+
+/// With what the user has to do, when the exe that runs could not get its name back.
+priv fn Own.explain(o: Own, why: str) -> NotInstalled needs { std.sys.Fs } {
+    let is_there = try { std.sys.Fs.exists(o.path)? } catch { std.sys.IoError { .. } => true }
+    if is_there { return NotInstalled { why: why.clone() } }
+    let left = try { o.leftovers()? } catch { std.sys.IoError { .. } => [] }
+    for path in left {
+        if path.ends_with(OLD) { return NotInstalled { why: "$why. GPM is now called ${gpm.library.file_name(path)}: rename it to ${gpm.library.file_name(o.path)}" } }
+    }
+    NotInstalled { why: why.clone() }
+}
+
+/// Takes the lock, or answers false when another process has it.
+priv fn is_locked(own: std.os.Fd) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        std.sys.Fs.lock(own, .ExclusiveNonBlocking)?
+        true
+    } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => false
+        e => fail e
+    }
+}
+
+priv fn Own.swap(o: Own, e: Exe, content: [u8], mine: str) needs { std.sys.Fs, gpm.win.Web } fails { NotInstalled, std.sys.IoError, gpm.win.LaunchError } {
+    let fresh = "$mine$NEW"
+    let aside = "$mine$OLD"
+    // What neither of these can do, `explain` says or the next start clears.
+    errdefer { let _ = is_removed(fresh) }
+    write_new(fresh, content)?
+    // What counts is what the disk has.
+    if !e.is_whole(std.sys.Fs.read(fresh)?) { fail NotInstalled { why: "what was saved is not what was downloaded" } }
+    std.sys.Fs.rename(o.path, aside)?
+    errdefer {
+        // First out of the way, if it got there.
+        let _ = is_renamed(o.path, fresh)
+        let _ = is_renamed(aside, o.path)
+    }
+    std.sys.Fs.rename(fresh, o.path)?
+    gpm.win.Web.start(o.path)?
+}
+
+/// Down to the drive before it goes on: after a power cut, the name must not have an empty file.
+priv fn write_new(path: str, content: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .CreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, content)?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+priv fn is_renamed(path: str, to: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.rename(path, to)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn is_removed(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.remove(path)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Deletes what an update left next to the exe: the old exe, or a new one that never got its name. Answers whether
+/// something is still there, as while the old GPM has not ended.
+pub fn Own.clean_up(o: Own) -> bool needs { std.sys.Fs } {
+    try {
+        let left = o.leftovers()?
+        if left.is_empty() { return false }
+        let own = std.sys.Fs.open(o.path, .Read)?
+        defer std.sys.Fs.close_quiet(move own)
+        // Without it, these can be the files of another copy that is updating now.
+        if !is_locked(own)? { return true }
+        let is_left = false
+        for path in left { if !is_removed(path) { is_left = true } }
+        is_left
+    } catch { std.sys.IoError { .. } => true }
+}
+
+/// The files with the names that `install` gives, and only those of an exe called as this one.
+priv fn Own.leftovers(o: Own) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let name = gpm.library.file_name(o.path)
+    let dir = o.path[0..o.path.len() - name.len()].clone()
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? { if e.kind == .File && is_leftover(e.name, name) { out.push("$dir${e.name}") } }
+    out
+}
+
+/// Whether it is `<exe>.gpm-<number>-<number>` and then `.new` or `.old`.
+fn is_leftover(name: str, exe: str) -> bool {
+    let start = "$exe$MARK"
+    if !name.starts_with(start) || !(name.ends_with(NEW) || name.ends_with(OLD)) || name.len() < start.len() + NEW.len() { return false }
+    let between = name[start.len()..name.len() - NEW.len()].clone()
+    let numbers = between.split("-")
+    if numbers.len() != 2 { return false }
+    for n in numbers {
+        if n.is_empty() { return false }
+        for i in 0..n.len() { if n.byte(i) < '0' || n.byte(i) > '9' { return false } }
+    }
+    true
+}

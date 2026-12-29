@@ -68,9 +68,9 @@ pub fn launch(verb: str, file: str, params: str) -> Option<Process> needs { Shel
     .Some(Process { handle })
 }
 
-/// Opens an address in the program the user has for it. The shell opens whatever it is given, programs too:
-/// only for an address that was checked. Blocks until the shell has handed it over.
-pub fn open_link(address: str) needs { Shell } fails { LaunchError } {
+/// Opens an address in the program the user has for it, or starts an exe with its window. The shell opens whatever
+/// it is given: only for one that was checked. Blocks until the shell has handed it over, not until it ends.
+pub fn open_shown(address: str) needs { Shell } fails { LaunchError } {
     // What opens a link can be a COM object.
     let has_com = Shell.enter_com(0, COINIT_SHELL) < 0x8000_0000
     defer { if has_com { Shell.leave_com() } }

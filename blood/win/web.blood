@@ -5,10 +5,12 @@ namespace gpm.win
 /// Every call can take as long as the network does: never call it on the UI loop.
 pub shareable service Web {
     /// What an `https` address answers, after its redirects. Fails unless all of it, at most `most` bytes, comes
-    /// with status 200 and within `within_ms`.
-    fn get(address: str, most: u64, within_ms: u32) -> Vec<u8> fails { WebError }
+    /// with status 200 and within `within_ms`. `told` hears how many bytes there are so far, each time more come.
+    fn get(address: str, most: u64, within_ms: u32, told: |u64| -> ()) -> Vec<u8> fails { WebError }
     /// Opens the address in the user's browser. The shell opens whatever it is given, programs too: check it first.
     fn browse(address: str) fails { LaunchError }
+    /// Starts an exe that came from the web and was checked, in a window and without elevation. Does not wait for it.
+    fn start(exe: str) fails { LaunchError }
 }
 
 @derive(Copy, Eq, Show)
@@ -46,19 +48,23 @@ pub shareable extern service WinHttp {
 }
 
 pub layer Web.Live: Web needs { WinHttp, Shell } {
-    fn get(address: str, most: u64, within_ms: u32) -> Vec<u8> fails { WebError } { http_get(address, most, within_ms)? }
-    fn browse(address: str) fails { LaunchError } { open_link(address)? }
+    fn get(address: str, most: u64, within_ms: u32, told: |u64| -> ()) -> Vec<u8> fails { WebError } { http_get(address, most, within_ms, told)? }
+    fn browse(address: str) fails { LaunchError } { open_shown(address)? }
+    fn start(exe: str) fails { LaunchError } { open_shown(exe)? }
 }
 
 /// All that GPM says about itself or its user. GitHub refuses a request without one.
 priv const AGENT: str = "GPM"
 priv const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4
-priv const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000
-priv const HTTPS_PORT: u16 = 443
+/// `web_tests.blood` keeps these two from being changed for good: see "Try an update" in `docs/release.md`.
+const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000
+const HTTPS_PORT: u16 = 443
 /// WINHTTP_QUERY_STATUS_CODE, with WINHTTP_QUERY_FLAG_NUMBER.
 priv const STATUS_CODE: u32 = 0x2000_0013
 priv const ERROR_WINHTTP_TIMEOUT: u32 = 12002
 priv const CHUNK: u64 = 65536
+/// How long the server may say nothing, however long the whole may take.
+priv const STEP_MS: u32 = 30_000
 
 /// The host, and the rest of the address from its `/` on. `.None` unless it is plain `https`.
 fn split_address(address: str) -> Option<(str, str)> {
@@ -85,14 +91,14 @@ priv fn check_web(ok: i32) needs { WinHttp } fails { WebError } {
     fail .Windows(code)
 }
 
-priv fn http_get(address: str, most: u64, within_ms: u32) -> Vec<u8> needs { WinHttp } fails { WebError } {
+priv fn http_get(address: str, most: u64, within_ms: u32, told: |u64| -> ()) -> Vec<u8> needs { WinHttp } fails { WebError } {
     let .Some((host, path)) = split_address(address) else { fail .BadAddress }
     let start = WinHttp.ticks()
     let agent = std.sys.utf8_to_utf16_nul(AGENT)
     let session = check_handle(WinHttp.open(agent.view_of(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, 0, 0, 0))?
     defer { let _ = WinHttp.close_handle(session) }
     // For each step. What they add up to is checked below, as the data comes.
-    let step = within_ms.to_i32()
+    let step = std.num.min(within_ms, STEP_MS).to_i32()
     check_web(WinHttp.set_timeouts(session, step, step, step, step))?
     let wide_host = std.sys.utf8_to_utf16_nul(host)
     let connection = check_handle(WinHttp.connect(session, wide_host.view_of(), HTTPS_PORT, 0))?
@@ -117,6 +123,7 @@ priv fn http_get(address: str, most: u64, within_ms: u32) -> Vec<u8> needs { Win
         if read == 0 { break }
         if out.len() + read.to_u64() > most { fail .TooLong }
         for b in chunk.view_of()[0..read.to_u64()] { out.push(b) }
+        told(out.len())
     }
     out
 }

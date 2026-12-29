@@ -13,7 +13,7 @@
 | Windows version, display scaling, graphics card | |
 | `ConsentPromptBehaviorAdmin` where part 3 ran | |
 
-Parts 1 to 8 can be done on different days, but in order: some use what an earlier one left.
+Parts 1 to 9 can be done on different days, but in order: some use what an earlier one left.
 Use the probe and its copies for every Apply. Leave the rows of your own games as they are.
 
 ## Part 0: Prepare
@@ -342,7 +342,41 @@ Never have both open at once: each writes `games.json`.
       each from there, normally. **See:** in both, Settings shows `%APPDATA%\GPM\games.json` as the path; a
       Manual Game added in one is in the other; no `games.json` in `Program Files`.
 
-## Part 9: Clean up
+## Part 9: Update
+
+With the two throwaway builds and the server of "Try an update" in [release.md](release.md). Nothing here needs an
+Apply. Before each step without "again": server on, `2.1.0.exe` copied as `GPM.exe` to an empty folder, and a game
+added by hand. "What's new" opens a page that GitHub does not have, because no such release exists.
+
+- [ ] Open `GPM.exe`, server with `slow`. **See:** below the list "GPM 2.2.0 is available. This is 2.1.0.", with "Update",
+      "What's new" and "Close". No other button moved when it came.
+- [ ] Look at the notice, and at the steps below, in both themes. **See:** all of it easy to read, also the faded
+      button and the text of a failure. Dark: `__` Light: `__`
+- [ ] Press Update. **See:** the percentage goes up for about 15 s, and meanwhile the list scrolls, the search works
+      and a dropdown opens. Then "Restarting as GPM 2.2.0...", the window closes and a new one opens in front.
+- [ ] Look at the new one. **See:** no notice, the same theme and list, "2.2.0" in the properties of `GPM.exe`, and after
+      a few seconds only `GPM.exe` and `games.json` in the folder.
+- [ ] Pick a CPU for the game, do not Apply. **See:** "To update, Apply or Discard your changes.", and the faded button
+      does nothing. Discard. **See:** the button is back.
+- [ ] Press Update and pick a CPU while it downloads. **See:** at the end no restart, the change is still there, and
+      "GPM 2.2.0 is downloaded. To restart, Apply or Discard your changes." Discard, press "Restart". **See:** 2.2.0.
+- [ ] Press Update and leave Settings open until the download ends. **See:** Settings stays open. Close it and press
+      "Restart".
+- [ ] Press Update and close GPM while it downloads. **See:** it closes at once, and the folder has no new file.
+      Open it again: still 2.1.0, and the update works.
+- [ ] Server with `wrong`, then with `cut`: press Update. **See:** each time "GPM 2.2.0 was not installed: the download is
+      damaged. Try again. This is still 2.1.0.", and GPM goes on. End the server and press Update. **See:** another reason.
+- [ ] By keyboard: Tab to Update, Enter. **See:** the focus stays on the button while it downloads. With a screen reader
+      (Windows+Ctrl+Enter), the button says "downloading", or why it is unavailable.
+- [ ] Open `GPM.exe` twice and press Update in one. **See:** 2.2.0 opens. Press it in the other. **See:** "another window of
+      GPM already updated it". Close that one, and open GPM again. **See:** only `GPM.exe` and `games.json` in the folder.
+- [ ] Copy `2.1.0.exe` to `C:\Program Files\gpm-test\GPM.exe`, as administrator, and open it normally. **See:** no Update
+      button, only "What's new" and why. Nothing new in the folder.
+
+After the release that follows, open the one before it and update. **See:** the same, now from GitHub. SmartScreen
+or the antivirus said: `__`
+
+## Part 10: Clean up
 
 - [ ] In GPM, set everything of the probes back to Default and Apply.
 - [ ] Remove the test keys and the copies in `Program Files`, as administrator:
@@ -363,7 +397,7 @@ Never have both open at once: each writes `games.json`.
   ```
 
 - [ ] Put `%APPDATA%\GPM` back as it was (`$dir\backup\appdata`; if that does not exist, the folder was not
-      there before). Then delete `C:\gpm-test`.
+      there before). Then delete `C:\gpm-test` and `C:\gpm-update`.
 
 ## Not covered by this test
 

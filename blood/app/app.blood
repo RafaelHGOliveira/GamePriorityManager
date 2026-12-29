@@ -86,6 +86,8 @@ pub enum Msg {
     /// Opens what the newer GPM changes, in the browser.
     BrowseUpdate
     CloseUpdate
+    /// Downloads the newer GPM, or restarts as it once it is here.
+    InstallUpdate
 }
 
 pub struct Row {
@@ -105,6 +107,8 @@ pub struct Row {
 struct Reveal { list: ui.Id, top: f32 }
 
 pub struct State {
+    /// The running exe.
+    exe_path: str
     pub config_path: str
     /// Sorted by name.
     pub rows: Vec<Row> = []
@@ -183,6 +187,13 @@ pub struct State {
     own_version: Option<gpm.update.Version> = .None
     /// The newer GPM the notice is about, until the user closes it.
     update: Option<gpm.update.Release> = .None
+    update_step: UpdateStep = .Offered
+    /// Why the last try failed.
+    update_error: str = ""
+    /// `.None` until `check_update`.
+    own_exe: Option<gpm.update.Own> = .None
+    /// The new GPM has the place of this one.
+    is_replaced: bool = false
     wanted_web: Vec<WebAsk> = []
     /// What gets the keyboard once it is drawn.
     wanted_focus: Option<ui.Id> = .None
@@ -195,7 +206,7 @@ pub fn State.open(exe_path: str, appdata: str, ops_prefix: str) -> State needs {
     let config_path = gpm.library.config_path(exe_path, appdata)
     // Now and not with the load, because the window opens in this theme.
     let settings = read_settings(config_path)
-    let s = State { config_path: move config_path, settings: move settings, ops_prefix: ops_prefix.clone() }
+    let s = State { exe_path: exe_path.clone(), config_path: move config_path, settings: move settings, ops_prefix: ops_prefix.clone() }
     s.load(false)
     s
 }
@@ -288,6 +299,8 @@ pub fn cpu_button(i: u64) -> ui.Id { choice_button(i, .Cpu) }
 fn add_button() -> ui.Id { ui.key("window").child("root").child("tools").child("add") }
 
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    // It would be lost: the new GPM is about to open.
+    if s.update_step is .Installing { return }
     match move msg {
         .Search(text) => s.search = move text
         .OpenMenu { row, column } => {
@@ -379,6 +392,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .BrowseUpdate => s.browse_update()
         .CloseUpdate => s.close_update(mut cmds)
+        .InstallUpdate => s.press_update()
     }
 }
 
@@ -507,11 +521,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let rule = v.style(ui.Style { bg: .Some(t.border) })
     let count = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
     let status = v.style(ui.Style { color: .Some(p.warning), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
-    let apply = v.style(ui.Style {
-        bg: .Some(p.pending), hover_bg: .Some(p.pending), border_w: 1.0, border: .Some(p.pending), pressed_border: .Some(t.text)
-        color: .Some(t.bg), font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), pad: ui.Insets.xy(8.0, 8.0)
-        radius: 6.0, opacity: if s.applying { 0.4 } else { 1.0 }
-    })
+    let apply = v.style(main_button(p, if s.applying { 0.4 } else { 1.0 }))
     let plain = v.style(plain_button(p, 1.0))
     let rescan = v.style(plain_button(p, if s.loading { 0.4 } else { 1.0 }))
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
@@ -560,6 +570,14 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.settings_open { draw_settings(s, p, mut v) }
         if s.proposal is .Some(proposal) { draw_proposal(proposal, p, mut v) }
         if s.copies_open && !s.copies.is_empty() { draw_copies(s, s.copies[0], p, mut v) }
+    }
+}
+
+priv fn main_button(p: Palette, opacity: f32) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.pending), hover_bg: .Some(p.pending), border_w: 1.0, border: .Some(p.pending), pressed_border: .Some(p.base.text)
+        color: .Some(p.base.bg), font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), pad: ui.Insets.xy(8.0, 8.0)
+        radius: 6.0, opacity
     }
 }
 

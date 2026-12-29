@@ -34,6 +34,8 @@ pub struct Release {
 
 pub struct Exe {
     pub address: str
+    /// In bytes, never 0.
+    pub size: u64
     /// In lowercase hex.
     pub sha256: str
 }
@@ -61,7 +63,9 @@ priv fn exe_in(r: std.json.Value) -> Option<Exe> {
         if text_in(asset, "name") != .Some(EXE.clone()) { continue }
         let .Some(address) = address_in(asset, "browser_download_url") else { return .None }
         let .Some(sha256) = sha256_of(text_in(asset, "digest") ?? "") else { return .None }
-        return .Some(Exe { address: move address, sha256: move sha256 })
+        let size = if asset.get_view("size") is .Some(x) { x.as_u64() ?? 0 } else { 0 }
+        if size == 0 { return .None }
+        return .Some(Exe { address: move address, size, sha256: move sha256 })
     }
     .None
 }

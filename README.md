@@ -33,8 +33,15 @@ your IP address. Without internet, GPM opens as usual.
 
 If there is a newer version, GPM says so and links to what changed. It downloads and
 installs it only when you click, and checks the file against the SHA-256 that GitHub
-gives for it. Your `games.json` stays as it is. If GPM cannot write to its own folder,
-it gives you only the link.
+gives for it. Then GPM restarts as the new version, in the same folder and with the same
+file name, so shortcuts keep working. Your `games.json` stays as it is. With changes you
+have not applied, or while GPM is busy, it says what to do first. If GPM cannot write to
+its own folder, it gives you only the link. If anything goes wrong, the version you have
+stays, and GPM says why.
+
+If the PC loses power in the instant when the files change places, the folder can be left
+without `GPM.exe`. Both versions are there, whole: rename `GPM.exe.gpm-<numbers>.new` (the
+new one) or `.old` (the one you had) to `GPM.exe`.
 
 **v2.0.0 does not have this**: replace it by hand, once. Close GPM, put the new
 `GPM.exe` in the same folder, delete `GPM-v2.0.0.exe` and keep the `games.json` next

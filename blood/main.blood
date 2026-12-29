@@ -46,16 +46,17 @@ fn ask(asks: std.sync.Channel<gpm.app.Ask>, done: std.sync.Channel<gpm.app.Done>
     }
 }
 
-/// The thread that reaches the web, which can take as long as the network does.
-fn reach_web(asks: std.sync.Channel<gpm.app.WebAsk>, done: std.sync.Channel<gpm.app.Done>) needs { gpm.win.Web } {
+/// The thread that reaches the web, which can take as long as the network does. It also swaps in what it downloaded.
+fn reach_web(asks: std.sync.Channel<gpm.app.WebAsk>, done: std.sync.Channel<gpm.app.Done>) needs { std.sys.Fs, std.sys.Clock, gpm.win.Web } {
     loop {
         let next = asks.recv() catch { std.sync.ChannelClosed {} => break }
-        let _ = done.try_send(next.run())
+        let end = next.run() { d => { let _ = done.try_send(d.clone()) } }
+        let _ = done.try_send(move end)
     }
 }
 
 /// `ui.Window.run_with`, with `State.prepare` before each frame and the jobs and icons on other threads.
-fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker, gpm.win.ExePicker, gpm.win.ExeIcons, gpm.win.Web, std.tasks.Tasks } {
+fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.sys.Fs, std.sys.Clock, gpm.win.Registry, gpm.win.ElevatedWorker, gpm.win.ExePicker, gpm.win.ExeIcons, gpm.win.Web, std.tasks.Tasks } {
     let w = ui.Scene.open<gpm.app.Msg>(4096, gpm.app.WIDTH, gpm.app.HEIGHT)
     let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let jobs: std.sync.Channel<gpm.app.Job> = std.sync.Channel.new(0)
@@ -90,11 +91,16 @@ fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.
                 let _ = sh.set_theme(if light { .Light } else { .Dark })
                 w.invalidate()
             }
-            if done.try_recv() is .Ok(result) {
-                busy -= 1
+            while done.try_recv() is .Ok(result) {
                 s.finish(result)
                 w.invalidate()
+                // A download says a lot: with one of these in each turn, its end would come late.
+                if result.is_progress() { continue }
+                busy -= 1
+                break
             }
+            // The new GPM is opening, and what it finds in `games.json` must stay.
+            if s.is_over() { break }
             busy += s.send_jobs(jobs, searches, folder_searches)
             if s.take_pick() is .Some(next) {
                 busy += 1
@@ -132,6 +138,11 @@ fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.
             s.save_settings()
         }
         sh.close()
+        // Closed in the middle of the swap, which takes a moment: ending now could leave no exe with its name.
+        while s.is_installing() {
+            let result = done.recv() catch { std.sync.ChannelClosed {} => break }
+            if result.ends_install() { break }
+        }
         // A job can be waiting on UAC, on the file dialog or on the network, or in the middle of a long scan. The user closed GPM, so it does
         // not wait: a worker that was already started finishes its batch on its own.
         if busy > 0 { Win.exit(0) }

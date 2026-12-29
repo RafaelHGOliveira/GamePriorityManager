@@ -21,9 +21,16 @@ test "only plain https addresses are asked for" {
 test "any other address fails before anything is sent" {
     provide { gpm.win.WinHttp, gpm.win.Shell, gpm.win.Web.Live } {
         let failed = try {
-            let _ = gpm.win.Web.get("http://localhost/", 100, 1000)?
+            let _ = gpm.win.Web.get("http://localhost/", 100, 1000) { _so_far => }?
             false
         } catch { why => why == .BadAddress }
         assert failed
     }
+}
+
+/// Trying an update against a server on this PC changes these (`docs/release.md`). A release with that change would
+/// ask for its next version without TLS, so it must not get past the tests.
+test "GPM reaches the web over TLS, at its usual port" {
+    // WINHTTP_FLAG_SECURE and 443, from Microsoft's documentation.
+    assert gpm.win.WINHTTP_FLAG_SECURE == 0x0080_0000 && gpm.win.HTTPS_PORT == 443
 }
