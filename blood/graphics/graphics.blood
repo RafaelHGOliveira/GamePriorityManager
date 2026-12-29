@@ -1,0 +1,94 @@
+/// Graphics Preferences: what Windows is told about one exe at one exact path. Written by the app
+/// itself, never by the Elevated Worker, which may run as another user (ADR 0001).
+/// Only two tokens of the value are ever changed; the rest of it stays as found, in order.
+namespace gpm.graphics
+
+priv const GPU: str = "GpuPreference"
+priv const WINDOWED: str = "SwapEffectUpgradeEnable"
+
+/// `.None` means Default: Windows has no token for it.
+@derive(Copy, Eq, Show)
+pub struct Preference {
+    /// 1 is power saving, 2 is high performance.
+    pub gpu: Option<u32> = .None
+    /// Windowed Optimizations.
+    pub windowed: Option<bool> = .None
+}
+
+/// A write GPM refuses before touching the registry.
+@derive(Eq, Show)
+pub struct Refused { pub why: str }
+
+/// Where Windows reads them: one value per exe path. Tests pass a key of their own instead.
+pub fn key() -> gpm.win.Key { gpm.win.Key.new(.CurrentUser, "Software\\Microsoft\\DirectX\\UserGpuPreferences") }
+
+/// A token GPM does not understand reads as Default.
+pub fn read(root: gpm.win.Key, exe_path: str) -> Preference needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    let tokens = parse(gpm.win.Registry.get_str(root, "", exe_path)? ?? "")
+    let gpu = number(tokens, GPU)
+    let windowed = number(tokens, WINDOWED)
+    Preference {
+        gpu: if gpu == .Some(1) || gpu == .Some(2) { gpu } else { .None }
+        windowed: if windowed == .Some(1) { .Some(true) } else if windowed == .Some(0) { .Some(false) } else { .None }
+    }
+}
+
+/// Default removes the token, and the value when no other token is left.
+pub fn write(root: gpm.win.Key, exe_path: str, pref: Preference) needs { gpm.win.Registry } fails { gpm.win.RegError, Refused } {
+    if !is_absolute(exe_path) || !std.text.lower(exe_path).ends_with(".exe") { fail Refused { why: "invalid exe path: $exe_path" } }
+    if pref.gpu is .Some(g) && g != 1 && g != 2 { fail Refused { why: "GPU value not allowed: $g" } }
+    let tokens = parse(gpm.win.Registry.get_str(root, "", exe_path)? ?? "")
+    let gpu: Option<str> = if pref.gpu is .Some(g) { .Some("$g") } else { .None }
+    let windowed: Option<str> = if pref.windowed is .Some(on) { .Some(if on { "1" } else { "0" }) } else { .None }
+    tokens = put(tokens, GPU, gpu)
+    tokens = put(tokens, WINDOWED, windowed)
+    if tokens.is_empty() {
+        gpm.win.Registry.delete_value(root, "", exe_path)?
+        return
+    }
+    let text = ""
+    for t in tokens { text.push("$t;") }
+    gpm.win.Registry.set_str(root, "", exe_path, text)?
+}
+
+/// `C:\...` or `\\server\...`.
+priv fn is_absolute(path: str) -> bool {
+    if path.starts_with("\\\\") { return true }
+    path.len() > 2 && path.byte(1) == ':' && (path.byte(2) == '\\' || path.byte(2) == '/')
+}
+
+priv fn parse(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in raw.split(";") { if !t.trim().is_empty() { out.push(t.trim().clone()) } }
+    out
+}
+
+priv fn is_named(token: str, name: str) -> bool { std.text.lower(token).starts_with("${std.text.lower(name)}=") }
+
+/// Of the first token with this name.
+priv fn number(tokens: Vec<str>, name: str) -> Option<u32> {
+    for t in tokens {
+        if !is_named(t, name) { continue }
+        return try { .Some(std.num.parse_u64(t[name.len() + 1..t.len()].trim())?.to_u32()) } catch {
+            std.Malformed { .. } => .None
+            std.Overflow { .. } => .None
+        }
+    }
+    .None
+}
+
+/// `tokens` with the first one of this name changed, added at the end or, without a value, left out.
+priv fn put(tokens: Vec<str>, name: str, value: Option<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let found = false
+    for t in tokens {
+        if found || !is_named(t, name) {
+            out.push(t.clone())
+            continue
+        }
+        found = true
+        if value is .Some(v) { out.push("$name=$v") }
+    }
+    if !found && value is .Some(v) { out.push("$name=$v") }
+    out
+}
