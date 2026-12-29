@@ -147,6 +147,7 @@ priv fn pause() {
     std.sync.Channel.release(move nothing)
 }
 
+@derive(Copy)
 priv struct Launches { next: Launch, count: u64 }
 
 /// Steers `ElevatedWorker.InProcess`.

@@ -39,6 +39,9 @@ jobs:
         working-directory: blood
         run: blood pkg fetch
 
+      - name: Check and lint
+        run: ./scripts/check-blood.ps1
+
       # --frozen: exactly the packages in package.lock.
       - name: Test
         working-directory: blood

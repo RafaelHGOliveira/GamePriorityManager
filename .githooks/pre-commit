@@ -1,0 +1,5 @@
+#!/bin/sh
+# Checks the Blood code when a commit touches it. Turn on once per clone:
+#   git config core.hooksPath .githooks
+git diff --cached --name-only | grep -qE '^blood(-probe)?/' || exit 0
+exec pwsh -NoProfile -File scripts/check-blood.ps1 -IfInstalled
