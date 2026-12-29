@@ -31,6 +31,9 @@ and `build` need it. All four can run at the same time.
   `in_folder` from a folder, to the program. `library/resolve.blood` decides which join the list.
 - A new Store goes at the end of `Store` and `STORES` in `library/game.blood` and in `Store.is_new`, and its scan
   in `stores/stores.blood`. `stores/installed.blood` has the Windows list of installed programs.
+- A game added by hand goes through `State.add_game` in `app/manual.blood` and `Config.add` in
+  `library/manual.blood`, whatever its kind. `State.propose` asks between two exes.
+- A panel that opens from the result of a job has no `Cmds` to focus with: `State.wanted_focus`.
 - Colours come from `s.palette()`. Look at new UI in both themes.
 
 ## Tests

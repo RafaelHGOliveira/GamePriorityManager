@@ -1,0 +1,96 @@
+/// Shown when the user adds an exe of a program that GPM recognises, but that runs in another one: the
+/// user picks between the two. The answer is by path, because a load can replace the rows meanwhile.
+namespace gpm.app
+
+pub struct Proposal {
+    /// The exe the user picked.
+    picked: str
+    /// The program, on the exe that GPM proposes.
+    game: gpm.library.Game
+}
+
+/// Over anything else that is open: `picking` is free again, so nothing may ask for another exe.
+fn State.propose(mut s: State, picked: str, g: gpm.library.Game) {
+    s.proposal = .Some(Proposal { picked: picked.clone(), game: g.clone() })
+    s.menu = .None
+    s.hint = .None
+    s.settings_open = false
+    s.wanted_focus = .Some(proposal_button("use"))
+}
+
+/// `use_proposed` is `.None` when the user wants neither exe.
+fn State.answer_proposal(mut s: State, use_proposed: Option<bool>, mut cmds: ui.Cmds<Msg>) {
+    let .Some(p) = s.proposal else { return }
+    if use_proposed is .Some(proposed) {
+        let exe = if proposed { p.game.exe_path.clone() ?? p.picked.clone() } else { p.picked.clone() }
+        s.wanted_addition = .Some(Addition { game: p.game.clone(), exe: move exe })
+    }
+    s.proposal = .None
+    s.wanted_focus = .None
+    cmds.focus(add_button())
+}
+
+/// Gives the keyboard to what opened without a message to the window, which `Cmds.focus` needs. Call it
+/// after each new frame: `ui` focuses only what is drawn.
+pub fn State.focus_opened(mut s: State, mut w: ui.Scene<Msg>) {
+    let .Some(id) = s.wanted_focus else { return }
+    if w.rect_of(id).is_none() { return }
+    s.wanted_focus = .None
+    if w.eph.focus_to(id) { w.invalidate() }
+}
+
+/// As the user knows it: from the folder of the program on.
+priv fn Proposal.short(p: Proposal, exe: str) -> str {
+    let path = exe.replace("/", "\\")
+    let folder = gpm.library.join_path(p.game.install_dir.clone() ?? "", "")
+    if path.starts_with(folder) { path[folder.len()..path.len()].clone() } else { gpm.library.file_name(path) }
+}
+
+priv const PROPOSAL_W: f32 = 440.0
+priv const PROPOSAL_TOP: f32 = 140.0
+
+pub fn proposal_panel() -> ui.Id { ui.key("window").child("proposal").child("place").child("panel") }
+
+/// `use`, `keep` or `cancel`.
+pub fn proposal_button(key: str) -> ui.Id { proposal_panel().child(key) }
+
+/// A layer over the window, like the settings.
+fn draw_proposal(proposal: Proposal, p: Palette, mut v: ui.View<Msg>) {
+    let t = p.base
+    let layer = v.style(ui.Style { overlay: true })
+    let place = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: PROPOSAL_TOP, right: 0.0, bottom: 0.0 } })
+    let panel = v.style(ui.Style {
+        bg: .Some(t.surface), border_w: 1.0, border: .Some(t.subtle), radius: 8.0, pad: ui.Insets.all(12.0)
+        shadow_blur: 10.0, shadow_dy: 4.0, shadow_alpha: 0.22
+    })
+    let title = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
+    let text = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let plain = plain_button(p, 1.0)
+    let button = v.style(plain)
+    let main_button = v.style(ui.Style { bg: .Some(p.pending), hover_bg: .Some(p.pending), border: .Some(p.pending), color: .Some(t.bg), ..plain })
+    let picked = proposal.short(proposal.picked)
+    let exe = proposal.short(proposal.game.exe_path.clone() ?? "")
+    let why = if proposal.game.needs_exe_confirmation {
+        "You picked $picked, which may only be its launcher. The game probably runs in $exe, but GPM is not sure."
+    } else { "You picked $picked, but the game runs in $exe. A priority works only on the exe that runs the game." }
+    // Inside the padding of the panel and of a button, and their borders.
+    let room = PROPOSAL_W - 24.0 - 16.0 - 4.0
+    v.stack("proposal", ui.Box { h: .Fill, style: layer }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .AnswerProposal(.None))
+        draw_outside(.AnswerProposal(.None), mut v)
+        v.row("place", ui.Box { justify: .Center, style: place }) { mut v =>
+            v.col("panel", ui.Box { w: .Fixed(PROPOSAL_W), gap: 10.0, style: panel }) { mut v =>
+                v.text_box("title", proposal.game.name, .Fill, .Hug, title)
+                v.text_box("text", why, .Fill, .Hug, text)
+                let use_label = "Use $exe"
+                let keep_label = "Keep $picked"
+                let cut_use = cut_to_fit(use_label, plain.font, room, mut v)
+                let cut_keep = cut_to_fit(keep_label, plain.font, room, mut v)
+                v.button_box("use", cut_use ?? use_label, .Fill, .Fixed(BUTTON_H), main_button, .AnswerProposal(.Some(true)))
+                v.button_box("keep", cut_keep ?? keep_label, .Fill, .Fixed(BUTTON_H), button, .AnswerProposal(.Some(false)))
+                v.button_box("cancel", "Cancel", .Fill, .Fixed(BUTTON_H), button, .AnswerProposal(.None))
+            }
+            keep_open(mut v)
+        }
+    }
+}

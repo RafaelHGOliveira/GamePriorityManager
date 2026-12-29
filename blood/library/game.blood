@@ -91,6 +91,9 @@ pub fn has_exe(games: Vec<Game>, exe_path: Option<str>) -> bool {
 /// Whether both are there and lead to the same place, however they are written.
 pub fn same_path(a: Option<str>, b: Option<str>) -> bool { a is .Some(x) && b is .Some(y) && path_key(x) == path_key(y) }
 
+/// Whether the exe of this game is the one at `path`.
+pub fn Game.is_on(g: Game, path: str) -> bool { g.exe_path is .Some(exe) && path_key(exe) == path_key(path) }
+
 /// The same for every way to write a path.
 pub fn path_key(path: str) -> str { std.text.lower(path.replace("/", "\\")) }
 

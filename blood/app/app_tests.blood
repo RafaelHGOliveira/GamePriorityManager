@@ -62,6 +62,7 @@ fn Running.frame(mut r: Running) {
     for _ in 0..2 {
         r.state.prepare(mut r.scene)
         let _ = r.scene.step_with(r.state, mut r.window, ui.OutlineText { advance: 6.0 }, gpm.app.draw)
+        r.state.focus_opened(mut r.scene)
         r.state.follow_scrolls(mut r.scene)
         r.state.drop_lost_hint(mut r.scene)
         if !r.scene.wants_frame_now() { return }

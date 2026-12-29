@@ -82,6 +82,16 @@ test "a Battle.net game the user already added is not listed again, and the exe 
     }
 }
 
+test "a Battle.net game in the list is not added by hand" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        install_wow()?
+        let r = open()
+        r.add("$WOW\\_forever_\\Wow.exe")
+        assert r.rows() == [FOREVER_ROW] && r.status() == "World of Warcraft (Forever) is already in the list"
+        assert config()?.manual_games.is_empty()
+    }
+}
+
 test "v2.0.0 reads the file with a Battle.net game, and what it saves keeps the rest" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         install_steam()?

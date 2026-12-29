@@ -94,3 +94,18 @@ priv fn has_all(folder: str, files: Vec<str>) -> bool needs { std.sys.Fs } {
     for f in files { if !gpm.library.is_file("$folder$f") { return false } }
     true
 }
+
+/// The Port or Emulator that the exe the user picked belongs to, on the exe that runs the game as far as
+/// GPM can tell. `found` has the ones found before. Slow: never call it on the UI loop.
+pub fn recognise(path: str, found: Vec<gpm.library.Game>) -> Option<gpm.library.Game> needs { std.sys.Fs, gpm.win.Registry } {
+    let known = known_programs()
+    if identify(known, path) is .Some(g) { return .Some(g.clone()) }
+    let .Some(folder) = port_folder(path) else { return .None }
+    let recognised = recognised_games() catch { gpm.win.RegError { .. } => [] }
+    for g in found { if !g.needs_exe_confirmation && g.exe_path is .Some(exe) { recognised.push(exe.clone()) } }
+    let port = in_folder(known, recognised, folder)
+    if port is .Some(g) && !g.needs_exe_confirmation { return .Some(g.clone()) }
+    // Nothing else tells which one it is, so the user does, unless this is what the manifest starts.
+    if in_folder(known, [path.clone()], folder) is .Some(g) && !g.needs_exe_confirmation { return .Some(g.clone()) }
+    port
+}

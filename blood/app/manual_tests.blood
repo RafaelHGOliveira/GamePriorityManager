@@ -135,6 +135,8 @@ test "a game added during an Apply is read after it, and both are kept" {
         let apply = r.job()
         r.click(add_button())
         r.answer(.Some("C:\\b.exe"))
+        let look = r.job()
+        r.end(look)
         let find = r.job()
         r.end(find)
         // Both go to the same thread, which takes them in this order.

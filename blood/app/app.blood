@@ -55,8 +55,10 @@ pub enum Msg {
     Discard
     Apply
     Rescan
-    /// Asks for the exe of a new Manual Game.
+    /// Asks for the exe of a game to add.
     Add
+    /// Whether to use the exe that GPM proposes or the one the user picked; `.None` for neither.
+    AnswerProposal(Option<bool>)
     Remove(u64)
     /// Asks which exe the game in this row runs.
     Verify(u64)
@@ -98,6 +100,8 @@ pub struct State {
     icons: Icons = Icons {}
     pub search: str = ""
     pub status: str = ""
+    /// What came of the last "+ Add game" when nothing was added. Shown after `status`, which can be a failure.
+    note: str = ""
     pub menu: Option<Menu> = .None
     typed: Typed = Typed {}
     pub hint: Option<Hint> = .None
@@ -128,12 +132,18 @@ pub struct State {
     scans: u64 = 0
     reads: u64 = 0
     jobs: Vec<Job> = []
-    /// The file dialog is open, or about to: `wanted_pick` is the folder for one not opened yet.
+    /// The file dialog is open, or about to: `wanted_pick` is the folder for one not opened yet. Also
+    /// while GPM looks at an exe picked in it.
     picking: bool = false
     wanted_pick: Option<str> = .None
     pick_for: PickFor = .NewGame
     /// A Manual Game to remove, which `take_job` does because it touches `games.json`.
     wanted_removal: Option<gpm.library.Game> = .None
+    /// The answer to `proposal`, done there for the same reason.
+    wanted_addition: Option<Addition> = .None
+    proposal: Option<Proposal> = .None
+    /// What gets the keyboard once it is drawn.
+    wanted_focus: Option<ui.Id> = .None
     /// Something changed that no message to the window caused, so nobody asked for a frame.
     stale: bool = false
 }
@@ -150,6 +160,7 @@ pub fn State.open(exe_path: str, appdata: str, ops_prefix: str) -> State needs {
 
 /// What the status bar says. The scan message is not kept in `status`, so nothing can leave it there.
 priv fn State.status_text(s: State) -> str {
+    if !s.note.is_empty() { return if s.status.is_empty() { s.note.clone() } else { "${s.status} — ${s.note}" } }
     if s.status.is_empty() && s.scans > 0 { "Scanning stores..." } else { s.status.clone() }
 }
 
@@ -229,6 +240,8 @@ pub fn choice_button(i: u64, column: Column) -> ui.Id {
 
 pub fn cpu_button(i: u64) -> ui.Id { choice_button(i, .Cpu) }
 
+fn add_button() -> ui.Id { ui.key("window").child("root").child("tools").child("add") }
+
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Search(text) => s.search = move text
@@ -284,6 +297,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Apply => s.start_apply()
         .Rescan => if !s.loading { s.load(true) }
         .Add => s.ask_manual()
+        .AnswerProposal(use_proposed) => s.answer_proposal(use_proposed, mut cmds)
         .Remove(row) => s.wanted_removal = .Some(s.rows[row].game.clone())
         .Verify(row) => s.ask_exe(row)
         .Locate(row) => s.ask_other(row)
@@ -470,6 +484,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.hint is .Some(h) { draw_hint(h, s.mark_text(h.row, h.mark), p, mut v) }
         if s.menu is .Some(m) { draw_menu(m, m.column.labels(), s.chosen(m.row, m.column), p, mut v) }
         if s.settings_open { draw_settings(s, p, mut v) }
+        if s.proposal is .Some(proposal) { draw_proposal(proposal, p, mut v) }
     }
 }
 

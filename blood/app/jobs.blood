@@ -14,6 +14,8 @@ pub enum Job {
     Read { load: u64, games: Vec<gpm.library.Game>, located: Vec<str> }
     /// Reads the Graphics Preference of the file the user showed for the Other Override `exe`.
     Locate { exe: str, path: str }
+    /// Looks for the Port or Emulator that the exe the user picked belongs to. `found` has the ones in `games.json`.
+    Recognise { path: str, found: Vec<gpm.library.Game> }
 }
 
 pub enum Done {
@@ -24,6 +26,8 @@ pub enum Done {
     Located { exe: str, path: str, now: gpm.graphics.Preference }
     /// The registry failed with this code.
     LocateFailed { path: str, code: i32 }
+    /// `.None` when GPM does not know the exe at `path`.
+    Recognised { path: str, game: Option<gpm.library.Game> }
     /// The answer to the file dialog; `.None` when it was cancelled.
     Picked(Option<str>)
     PickFailed(u32)
@@ -43,6 +47,11 @@ pub fn State.take_job(mut s: State) -> Option<Job> needs { std.sys.Fs } {
         s.remove_manual(game.clone())
         s.wanted_removal = .None
     }
+    if s.wanted_addition is .Some(a) {
+        s.stale = true
+        s.add_game(a.game.clone(), a.exe.clone())
+        s.wanted_addition = .None
+    }
     if s.wanted_load is .Some(rescan) {
         s.wanted_load = .None
         s.start_find(rescan)
@@ -52,10 +61,11 @@ pub fn State.take_job(mut s: State) -> Option<Job> needs { std.sys.Fs } {
 }
 
 /// A scan can take long and must hold back neither an Apply nor the load of a game just added, so
-/// searches have two threads of their own: void loads do not matter, whatever their order. All other
-/// jobs share one thread, in the order asked: that is what keeps a load from reading the registry
-/// in the middle of an Apply.
-pub fn Job.is_search(j: Job) -> bool { j is .Find { .. } }
+/// searches have two threads of their own: void loads do not matter, whatever their order. Looking at an
+/// exe the user picked is one too: it reads no Priority Override, and an open UAC prompt must not hold
+/// it. All other jobs share one thread, in the order asked: that is what keeps a load from reading the
+/// registry in the middle of an Apply.
+pub fn Job.is_search(j: Job) -> bool { j is .Find { .. } || j is .Recognise { .. } }
 
 /// The jobs asked for go to the threads that run `work` on these. Answers how many there were.
 pub fn State.send_jobs(mut s: State, jobs: std.sync.Channel<Job>, searches: std.sync.Channel<Job>) -> u64 needs { std.sys.Fs } {
@@ -87,6 +97,7 @@ pub fn Job.run(j: Job) -> Done needs { std.sys.Fs, gpm.win.Registry, gpm.win.Ele
             } else { .None }
             .Found { load, scanned: scan, found: gpm.library.resolve(config, scanned) }
         }
+        .Recognise { path, found } => .Recognised { path: path.clone(), game: gpm.programs.recognise(path, found) }
         .Locate { exe, path } => try {
             .Located { exe: exe.clone(), path: path.clone(), now: gpm.graphics.read(gpm.graphics.key(), path)? }
         } catch { gpm.win.RegError { code } => .LocateFailed { path: path.clone(), code } }
@@ -112,6 +123,7 @@ pub fn State.finish(mut s: State, done: Done) needs { std.sys.Fs } {
         .Read { load, reading } => s.finish_read(load, reading)
         .Located { exe, path, now } => s.finish_locate(exe, path, now)
         .LocateFailed { path, code } => s.fail_locate(path, code)
+        .Recognised { path, game } => s.finish_recognise(path, game)
         .Picked(exe) => s.finish_pick(exe)
         .PickFailed(code) => s.fail_pick(code)
     }
