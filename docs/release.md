@@ -76,7 +76,6 @@ Only when the maintainer orders the tag. Find the last one with `git tag --sort=
    pre-release.
 
 A manual run with `rehearsal=false` publishes too, but only from the tag itself (`--ref <tag>`), for
-when the run of the push failed. Do not run it, or re-run the first one, once the release is out: it
-replaces the exe.
+when the run of the push failed. Once the release has its exe, the workflow refuses to publish it again.
 
 Antivirus vendors may flag new unsigned exes. The release text says so and links to what GPM writes.
