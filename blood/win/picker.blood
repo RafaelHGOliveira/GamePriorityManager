@@ -1,0 +1,142 @@
+/// The dialog that asks for an exe: `IFileOpenDialog`, as in v1.2.0. `ui.desktop` has one, but its
+/// C code does not link on Windows in Blood 0.0.26. `GetOpenFileNameW` would need no COM, but it
+/// can open in the folder of the last pick instead of the one asked for.
+namespace gpm.win
+
+pub shareable extern service Dialogs {
+    priv fn enter(reserved: u64, model: u32) -> u32 = "CoInitializeEx"
+    priv fn leave() = "CoUninitialize"
+    priv fn create(@ptr class: [u8], outer: u64, context: u32, @ptr interface: [u8], mut out: u64) -> u32 = "CoCreateInstance"
+    priv fn free_text(mem: u64) = "CoTaskMemFree"
+    priv fn shell_item(@ptr path: [u16], context: u64, @ptr interface: [u8], mut out: u64) -> u32 = "SHCreateItemFromParsingName"
+    priv fn next_window(parent: u64, after: u64, class: u64, @ptr title: [u16]) -> u64 = "FindWindowExW"
+    priv fn window_process(window: u64, mut pid: u32) -> u32 = "GetWindowThreadProcessId"
+    priv fn own_process() -> u32 = "GetCurrentProcessId"
+    /// Reads one address out of COM memory.
+    priv fn read(mut into: u64, from: u64, bytes: u64) = "RtlMoveMemory"
+    priv fn text_len(text: u64) -> i32 = "lstrlenW"
+    priv fn read_text(@ptr mut into: [u16], from: u64, bytes: u64) = "RtlMoveMemory"
+}
+
+/// The methods of a COM object, called by address. `this` is the object.
+pub shareable extern service Methods {
+    @indirect priv fn call(method: u64, this: u64) -> u32
+    @indirect priv fn with_address(method: u64, this: u64, a: u64) -> u32
+    @indirect priv fn with_number(method: u64, this: u64, a: u32) -> u32
+    @indirect priv fn with_filters(method: u64, this: u64, count: u32, filters: FilterSpec) -> u32
+    @indirect priv fn number_out(method: u64, this: u64, mut out: u32) -> u32
+    @indirect priv fn address_out(method: u64, this: u64, mut out: u64) -> u32
+    @indirect priv fn name_out(method: u64, this: u64, form: u32, mut out: u64) -> u32
+}
+
+/// COMDLG_FILTERSPEC, with the texts as plain addresses.
+@repr(C) @derive(Copy)
+priv struct FilterSpec { name: u64, spec: u64 }
+
+/// An HRESULT.
+@derive(Copy, Eq, Show)
+pub struct PickError { pub code: u32 }
+
+// GUIDs as they are in memory.
+priv const FILE_OPEN_DIALOG: [u8; 16] = [0x9c, 0x5a, 0x1c, 0xdc, 0x8a, 0xe8, 0xde, 0x4d, 0xa5, 0xa1, 0x60, 0xf8, 0x2a, 0x20, 0xae, 0xf7]
+priv const IID_FILE_OPEN_DIALOG: [u8; 16] = [0x88, 0x72, 0x7c, 0xd5, 0xad, 0xd4, 0x68, 0x47, 0xbe, 0x02, 0x9d, 0x96, 0x95, 0x32, 0xd9, 0x60]
+priv const IID_SHELL_ITEM: [u8; 16] = [0x1e, 0x6d, 0x82, 0x43, 0x18, 0xe7, 0xee, 0x42, 0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe]
+
+// Positions in the method tables.
+priv const RELEASE: u64 = 2
+priv const SHOW: u64 = 3
+priv const SET_FILE_TYPES: u64 = 4
+priv const SET_OPTIONS: u64 = 9
+priv const GET_OPTIONS: u64 = 10
+priv const SET_FOLDER: u64 = 12
+priv const GET_RESULT: u64 = 20
+priv const GET_DISPLAY_NAME: u64 = 5
+
+priv const COINIT_APARTMENTTHREADED: u32 = 0x2
+priv const COINIT_DISABLE_OLE1DDE: u32 = 0x4
+priv const CLSCTX_INPROC_SERVER: u32 = 0x1
+/// The process must not stay in the folder of the game, or Windows cannot remove that folder.
+priv const FOS_NOCHANGEDIR: u32 = 0x8
+priv const FOS_FORCEFILESYSTEM: u32 = 0x40
+priv const FOS_PATHMUSTEXIST: u32 = 0x800
+priv const FOS_FILEMUSTEXIST: u32 = 0x1000
+priv const SIGDN_FILESYSPATH: u32 = 0x8005_8000
+priv const CANCELLED: u32 = 0x8007_04c7
+
+/// `window` is the title of the window the dialog belongs to: it takes no input meanwhile.
+pub layer ExePicker.Live(move window: str): ExePicker needs { Dialogs, Methods, Shell } {
+    fn pick(folder: str) -> Option<str> fails { PickError } { pick_exe(own_window(window), folder)? }
+}
+
+/// The top level window of this process with that title, or 0.
+priv fn own_window(title: str) -> u64 needs { Dialogs } {
+    let wide = std.sys.utf8_to_utf16_nul(title)
+    let found: u64 = 0
+    loop {
+        found = Dialogs.next_window(0, found, 0, wide.view_of())
+        if found == 0 { return 0 }
+        let pid: u32 = 0
+        let _ = Dialogs.window_process(found, mut pid)
+        if pid == Dialogs.own_process() { return found }
+    }
+}
+
+priv fn check_com(result: u32) fails { PickError } { if result >= 0x8000_0000 { fail PickError { code: result } } }
+
+/// The address of a method: an object starts with the address of its table.
+priv fn method(object: u64, at: u64) -> u64 needs { Dialogs } {
+    let table: u64 = 0
+    Dialogs.read(mut table, object, 8)
+    let out: u64 = 0
+    Dialogs.read(mut out, table + at * 8, 8)
+    out
+}
+
+priv fn release(object: u64) needs { Dialogs, Methods } { let _ = Methods.call(method(object, RELEASE), object) }
+
+priv fn pick_exe(owner: u64, folder: str) -> Option<str> needs { Dialogs, Methods, Shell } fails { PickError } {
+    check_com(Dialogs.enter(0, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))?
+    defer Dialogs.leave()
+    let dialog: u64 = 0
+    check_com(Dialogs.create(FILE_OPEN_DIALOG, 0, CLSCTX_INPROC_SERVER, IID_FILE_OPEN_DIALOG, mut dialog))?
+    defer release(dialog)
+    let options: u32 = 0
+    check_com(Methods.number_out(method(dialog, GET_OPTIONS), dialog, mut options))?
+    let wanted = options | FOS_NOCHANGEDIR | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST
+    check_com(Methods.with_number(method(dialog, SET_OPTIONS), dialog, wanted))?
+    let name = hold("Programs (*.exe)")
+    defer { let _ = Shell.free(name) }
+    let spec = hold("*.exe")
+    defer { let _ = Shell.free(spec) }
+    check_com(Methods.with_filters(method(dialog, SET_FILE_TYPES), dialog, 1, FilterSpec { name, spec }))?
+    open_at(dialog, folder)
+    let shown = Methods.with_address(method(dialog, SHOW), dialog, owner)
+    if shown == CANCELLED { return .None }
+    check_com(shown)?
+    let item: u64 = 0
+    check_com(Methods.address_out(method(dialog, GET_RESULT), dialog, mut item))?
+    defer release(item)
+    let path: u64 = 0
+    check_com(Methods.name_out(method(item, GET_DISPLAY_NAME), item, SIGDN_FILESYSPATH, mut path))?
+    defer Dialogs.free_text(path)
+    .Some(text_at(path))
+}
+
+/// A folder that is not there any more is no reason not to ask: Windows then chooses where to open.
+priv fn open_at(dialog: u64, folder: str) needs { Dialogs, Methods } {
+    if folder.is_empty() { return }
+    let wide = std.sys.utf8_to_utf16_nul(folder)
+    let item: u64 = 0
+    if Dialogs.shell_item(wide.view_of(), 0, IID_SHELL_ITEM, mut item) != 0 { return }
+    let _ = Methods.with_address(method(dialog, SET_FOLDER), dialog, item)
+    release(item)
+}
+
+priv fn text_at(address: u64) -> str needs { Dialogs } {
+    let len = Dialogs.text_len(address).to_u64()
+    if len == 0 { return "" }
+    let data = Vec.filled<u16>(len, 0)
+    let into: [u16] = data.slice_mut(0, len)
+    Dialogs.read_text(mut into, address, len * 2)
+    std.utf16.utf16_to_utf8_lossy(data.view_of())
+}

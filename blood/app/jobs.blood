@@ -17,11 +17,18 @@ pub enum Done {
     Found { load: u64, scanned: bool, found: gpm.library.Resolved }
     Read { load: u64, games: Vec<gpm.library.Game>, changes: gpm.changes.PendingChanges }
     ReadFailed { load: u64, code: i32 }
+    /// The answer to the file dialog; `.None` when it was cancelled.
+    Picked(Option<str>)
+    PickFailed(u32)
 }
 
 /// The next job asked for, once. Call it until there is none, and before drawing: it reads
 /// `games.json` for a load and may have to say that it cannot.
 pub fn State.take_job(mut s: State) -> Option<Job> needs { std.sys.Fs } {
+    if s.wanted_removal is .Some(game) {
+        s.remove_manual(game.clone())
+        s.wanted_removal = .None
+    }
     if s.wanted_load is .Some(rescan) {
         s.wanted_load = .None
         s.start_find(rescan)
@@ -30,7 +37,8 @@ pub fn State.take_job(mut s: State) -> Option<Job> needs { std.sys.Fs } {
     .Some(move job)
 }
 
-/// A scan can take long and must not hold an Apply back, so it has a thread of its own. All other
+/// A scan can take long and must hold back neither an Apply nor the load of a game just added, so
+/// searches have two threads of their own: void loads do not matter, whatever their order. All other
 /// jobs share one thread, in the order asked: that is what keeps a load from reading the registry
 /// in the middle of an Apply.
 pub fn Job.is_search(j: Job) -> bool { j is .Find { .. } }
@@ -56,6 +64,8 @@ pub fn State.finish(mut s: State, done: Done) needs { std.sys.Fs } {
         .Found { load, scanned, found } => s.finish_find(load, scanned, found)
         .Read { load, games, changes } => s.finish_read(load, games, .Some(changes.clone()), 0)
         .ReadFailed { load, code } => s.finish_read(load, [], .None, code)
+        .Picked(exe) => s.finish_pick(exe)
+        .PickFailed(code) => s.fail_pick(code)
     }
 }
 
