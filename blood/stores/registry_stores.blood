@@ -1,0 +1,55 @@
+/// The Stores that keep their installed games in the registry: GOG, and the Beta Sources EA and
+/// Ubisoft. Each has one subkey per game. All are empty when the Store is not installed.
+namespace gpm.stores
+
+priv const GOG: str = "SOFTWARE\\WOW6432Node\\GOG.com\\Games"
+priv const EA: str = "SOFTWARE\\WOW6432Node\\Electronic Arts"
+priv const UBISOFT: str = "SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs"
+
+pub fn scan_gog() -> Vec<gpm.library.Game> needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    let games: Vec<gpm.library.Game> = []
+    let k = gpm.win.Key.new(.LocalMachine, GOG)
+    for id in gpm.win.Registry.subkeys(k, "")? {
+        let .Some(name) = game_text(k, id, "gameName") else { continue }
+        games.push(gpm.library.Game {
+            name: move name, store: .Gog, store_id: .Some(id.clone())
+            install_dir: game_text(k, id, "path")
+            // Empty for an add-on.
+            exe_path: given(game_text(k, id, "exe"))
+        })
+    }
+    games
+}
+
+/// Named after their keys: EA gives neither an id nor the exe.
+pub fn scan_ea() -> Vec<gpm.library.Game> needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    let games: Vec<gpm.library.Game> = []
+    let k = gpm.win.Key.new(.LocalMachine, EA)
+    for name in gpm.win.Registry.subkeys(k, "")? {
+        let .Some(folder) = game_text(k, name, "Install Dir") else { continue }
+        games.push(gpm.library.Game { name: name.clone(), store: .Ea, install_dir: .Some(without_last_separator(folder)) })
+    }
+    games
+}
+
+/// Named after their folders. Ubisoft does not give the exe.
+pub fn scan_ubisoft() -> Vec<gpm.library.Game> needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    let games: Vec<gpm.library.Game> = []
+    let k = gpm.win.Key.new(.LocalMachine, UBISOFT)
+    for id in gpm.win.Registry.subkeys(k, "")? {
+        let .Some(written) = game_text(k, id, "InstallDir") else { continue }
+        let folder = without_last_separator(written.replace("/", "\\"))
+        games.push(gpm.library.Game { name: gpm.library.file_name(folder), store: .Ubisoft, store_id: .Some(id.clone()), install_dir: .Some(move folder) })
+    }
+    games
+}
+
+/// `.None` also when Windows refuses to read it, so that only this game is lost.
+priv fn game_text(k: gpm.win.Key, sub: str, name: str) -> Option<str> needs { gpm.win.Registry } {
+    gpm.win.Registry.get_str(k, sub, name) catch { gpm.win.RegError { .. } => .None }
+}
+
+/// The drive keeps its separator: `C:` alone is not its root.
+priv fn without_last_separator(folder: str) -> str {
+    if folder.len() > 3 && (folder.ends_with("\\") || folder.ends_with("/")) { folder[0..folder.len() - 1].clone() } else { folder.clone() }
+}

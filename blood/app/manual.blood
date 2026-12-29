@@ -1,0 +1,83 @@
+/// Adding and removing Manual Games. The file dialog has a thread of its own: it stays open for as
+/// long as the user likes, and the window has to go on drawing and taking results meanwhile.
+namespace gpm.app
+
+/// What the exe is for. Not a row, which can move while the dialog is open.
+enum PickFor {
+    /// A new Manual Game.
+    NewGame
+    /// The game to verify.
+    Verify(gpm.library.Game)
+    /// The Other Override with this exe name.
+    Locate(str)
+}
+
+/// One dialog at a time.
+fn State.ask_manual(mut s: State) {
+    if s.picking { return }
+    s.picking = true
+    s.wanted_pick = .Some("")
+}
+
+/// The folder to open the dialog in ("" leaves it to Windows), once for each time it was asked for.
+/// Give it to `pick` on another thread, and the result to `State.finish`.
+pub fn State.take_pick(mut s: State) -> Option<str> {
+    let folder = s.wanted_pick.clone()
+    s.wanted_pick = .None
+    move folder
+}
+
+/// Blocks until the user answers.
+pub fn pick(folder: str) -> Done needs { gpm.win.ExePicker } {
+    try { .Picked(gpm.win.ExePicker.pick(folder)?) } catch { gpm.win.PickError { code } => .PickFailed(code) }
+}
+
+fn State.finish_pick(mut s: State, exe: Option<str>) needs { std.sys.Fs } {
+    s.picking = false
+    let pick_for = s.pick_for.clone()
+    s.pick_for = .NewGame
+    let .Some(path) = exe else { return }
+    match pick_for {
+        .NewGame => s.add_manual(path)
+        .Verify(g) => s.choose_exe(g, path)
+        .Locate(name) => s.locate_other(name, path)
+    }
+}
+
+priv fn State.add_manual(mut s: State, path: str) needs { std.sys.Fs } {
+    try {
+        gpm.library.Config.update(s.config_path) { mut c => c.manual_games.push(gpm.library.Game.manual(path)) }?
+        s.load(false)
+    } catch { std.sys.IoError { path: file, kind } => s.status = "Could not add the game: $file: $kind" }
+}
+
+fn State.fail_pick(mut s: State, code: u32) {
+    s.picking = false
+    s.pick_for = .NewGame
+    s.status = "Could not open the file dialog: error $code"
+}
+
+fn State.remove_manual(mut s: State, g: gpm.library.Game) needs { std.sys.Fs } {
+    s.stale = true
+    try {
+        gpm.library.Config.update(s.config_path) { mut c => c.remove_manual(g) }?
+        s.load(false)
+    } catch { std.sys.IoError { path, kind } => s.status = "Could not remove the game: $path: $kind" }
+}
+
+priv const REMOVE_W: f32 = 24.0
+
+pub fn remove_button(i: u64) -> ui.Id { row_id(i).child("line").child("remove").child("button") }
+
+priv fn draw_remove(i: u64, p: Palette, mut v: ui.View<Msg>) {
+    let t = p.base
+    let button = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(p.highlight), pressed_border: .Some(t.text), border_w: 1.0, border: .Some(ui.Color.clear()), radius: 4.0 })
+    v.stack("remove", ui.Box { w: .Fixed(REMOVE_W), h: .Fixed(REMOVE_W) }) { mut v =>
+        v.button_box("button", "", .Fill, .Fill, button, .Remove(i))
+        v.describe_click_label("Remove")
+        v.row("cross", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            v.system_symbol("symbol", "xmark", 14.0, 11.0, 1, .Color { color: t.muted })
+        }
+    }
+}

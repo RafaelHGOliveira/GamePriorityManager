@@ -1,0 +1,335 @@
+/// Loading through the running app. A test runs each job itself, so it decides what overlaps.
+namespace gpm.app.app_tests
+
+const FILE: str = "C:\\GPM\\games.json"
+
+fn install(id: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("C:\\Steam\\steamapps\\appmanifest_$id.acf", "\"AppState\" { \"appid\" \"$id\" \"name\" \"$name\" \"installdir\" \"$name\" }")?
+}
+
+/// Steam with Counter-Strike 2, whose exe is on the curated list, and Hades, whose exe is not.
+fn install_steam() needs { std.sys.Fs, gpm.win.Registry } fails { std.sys.IoError, gpm.win.RegError } {
+    for folder in ["C:\\GPM", "C:\\Temp", "C:\\Steam\\steamapps\\common\\CS2\\game\\bin\\win64"] { std.sys.Fs.make_dir_all(folder)? }
+    std.sys.write_text("C:\\Steam\\steamapps\\libraryfolders.vdf", r#""libraryfolders" { "0" { "path" "C:\\Steam" } }"#)?
+    std.sys.write_text("C:\\Steam\\steamapps\\common\\CS2\\game\\bin\\win64\\cs2.exe", "MZ")?
+    gpm.win.Registry.set_str(gpm.win.Key.new(.LocalMachine, "SOFTWARE\\WOW6432Node\\Valve\\Steam"), "", "InstallPath", "C:\\Steam")?
+    install("730", "CS2")?
+    install("1145360", "Hades")?
+}
+
+fn rescan_button() -> ui.Id { root().child("tools").child("rescan") }
+
+/// The next job, not run yet.
+fn Running.job(mut r: Running) -> gpm.app.Job needs { std.sys.Fs } {
+    let .Some(job) = r.state.take_job() else {
+        assert false
+        return .Read { load: 0, games: [] }
+    }
+    r.frame()
+    move job
+}
+
+fn config() -> gpm.library.Config needs { std.sys.Fs } fails { std.sys.IoError } { gpm.library.Config.load(FILE)? }
+
+fn cached() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for g in config()?.detected_games { out.push(g.name.clone()) }
+    out
+}
+
+test "the first run scans, says so, and the next one uses the cache" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        let r = just_opened()
+        let find = r.job()
+        assert find.is_search() && r.status() == "Scanning stores..." && r.rows().is_empty()
+        // The window goes on while it runs.
+        r.input(.Focus { id: search_field() })
+        r.input(.Commit { text: "s" })
+        assert r.state.search == "s"
+        r.end(find)
+        assert r.status() == ""
+        r.finish_load()
+        assert r.rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/"] && cached()? == ["CS2", "Hades"]
+
+        // Without the scan nobody sees the new game.
+        install("5", "New")?
+        let again = just_opened()
+        let from_cache = again.job()
+        assert again.status() == ""
+        again.end(from_cache)
+        again.finish_load()
+        assert again.rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/"]
+        again.click(rescan_button())
+        again.finish_load()
+        assert again.rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/", "New/Steam/"]
+    }
+}
+
+test "Rescan is off while a load runs" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        let r = open()
+        r.click(rescan_button())
+        assert r.state.loading
+        let find = r.job()
+        r.click(rescan_button())
+        assert r.state.take_job() is .None
+        r.end(find)
+        // Reading the registry is part of it.
+        r.click(rescan_button())
+        let read = r.job()
+        assert !read.is_search() && r.state.take_job() is .None
+        r.end(read)
+        assert !r.state.loading && r.state.take_job() is .None
+        r.click(rescan_button())
+        assert r.job().is_search()
+    }
+}
+
+test "a rescan drops pending edits and an open menu, and keeps the search" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        let r = open()
+        r.input(.Focus { id: search_field() })
+        r.input(.Commit { text: "cs" })
+        r.choose(0, 5)
+        assert r.count() == "1 pending"
+        install("6", "Aces")?
+        install("7", "Bees")?
+        r.click(rescan_button())
+        r.click(gpm.app.cpu_button(0))
+        assert r.state.menu.is_some()
+        r.finish_load()
+        assert r.state.menu.is_none() && r.count() == "0 pending" && r.state.search == "cs"
+        assert r.rows() == ["CS2/Steam/cs2.exe"] && r.state.rows.len() == 4
+        assert gpm.win.WorkerControl.prompts() == 0
+    }
+}
+
+test "a load reads what Windows has now" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        let r = open()
+        assert r.cpu(0) == .Some("Default")
+        gpm.priority.write(gpm.priority.ifeo(), "cs2.exe", .Some(3), .None)?
+        r.click(rescan_button())
+        r.finish_load()
+        assert r.cpu(0) == .Some("High") && r.count() == "0 pending"
+    }
+}
+
+test "a void load changes no rows and no file, but its message goes away" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        let r = open()
+        r.state.load(true)
+        let older = r.job()
+        r.state.load(false)
+        let newer = r.job()
+        assert r.status() == "Scanning stores..."
+        r.end(newer)
+        r.end(r.job())
+        assert !r.state.loading && r.status() == "Scanning stores..."
+        install("5", "New")?
+        r.end(older)
+        assert r.status() == "" && r.state.take_job() is .None
+        assert r.rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/"] && cached()? == ["CS2", "Hades"]
+    }
+}
+
+test "a load made void while it read the registry changes nothing" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        let r = open()
+        r.state.load(false)
+        r.end(r.job())
+        let read = r.job()
+        r.choose(0, 5)
+        r.state.load(false)
+        r.end(read)
+        assert r.state.loading && r.count() == "1 pending"
+        r.finish_load()
+        assert !r.state.loading && r.count() == "0 pending"
+    }
+}
+
+test "a load that fails is explained and leaves the list, and the next one works" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        let r = open()
+        r.click(rescan_button())
+        let find = r.job()
+        // Neither read nor written from now on.
+        std.sys.Fs.remove(FILE)?
+        std.sys.Fs.make_dir_all(FILE)?
+        r.end(find)
+        assert r.status().starts_with("Could not load games: C:\\GPM\\games.json: ")
+        assert r.rows().len() == 2 && !r.state.loading && r.state.take_job() is .None
+        r.click(rescan_button())
+        assert r.state.take_job() is .None && !r.state.loading
+        std.sys.Fs.remove_tree(FILE)?
+        r.click(rescan_button())
+        r.finish_load()
+        assert r.status() == "" && r.rows().len() == 2 && cached()?.len() == 2
+    }
+}
+
+test "settings and managed exes saved while a scan runs survive it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        let r = open()
+        r.click(rescan_button())
+        let find = r.job()
+        let c = config()?
+        c.theme = "light"
+        c.show_io_column = true
+        c.managed_exes.push("a.exe")
+        c.exe_choices.insert("Steam:1", "C:\\x.exe")
+        c.save(FILE)?
+        install("5", "New")?
+        r.end(find)
+        let after = config()?
+        assert after.detected_games.len() == 3
+        c.detected_games = after.detected_games.clone()
+        assert after == c
+    }
+}
+
+test "a scan does not hold an Apply back, and then shows what it wrote" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        let r = open()
+        r.choose(0, 5)
+        r.click(rescan_button())
+        let find = r.job()
+        r.click_apply()
+        let apply = r.job()
+        assert !apply.is_search()
+        r.end(apply)
+        assert r.count() == "0 pending" && r.status() == "Scanning stores..."
+        r.end(find)
+        r.finish_load()
+        assert r.cpu(0) == .Some("High") && r.count() == "0 pending" && managed()? == ["cs2.exe"]
+        assert cached()?.len() == 2
+    }
+}
+
+test "a registry read asked for during an Apply comes after it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        let r = open()
+        r.choose(0, 5)
+        r.click_apply()
+        let apply = r.job()
+        r.click(rescan_button())
+        let find = r.job()
+        r.end(find)
+        // Both go to the same thread, which takes them in this order.
+        let read = r.job()
+        assert !apply.is_search() && !read.is_search()
+        r.end(apply)
+        r.end(read)
+        assert r.cpu(0) == .Some("High") && r.count() == "0 pending" && !r.state.applying && !r.state.loading
+    }
+}
+
+/// What the background threads finish next, given to the UI loop.
+fn Running.take_done(mut r: Running, done: std.sync.Channel<gpm.app.Done>) -> str needs { std.sys.Fs } {
+    let .Ok(result) = done.recv_timeout(5_000_000_000) else { return "nothing" }
+    let kind = match result { .Found { .. } => "found", .Applied(_) => "applied", .Read { .. } => "read", _ => "other" }
+    r.state.finish(result)
+    r.scene.invalidate()
+    r.frame()
+    kind
+}
+
+test "a load asked for while the worker runs ends after it, and shows what it wrote" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess, std.tasks.PoolTasks } {
+        install_steam()?
+        let r = open()
+        r.choose(0, 5)
+        gpm.win.WorkerControl.next(.Wait)
+        r.click_apply()
+        let jobs: std.sync.Channel<gpm.app.Job> = std.sync.Channel.new(0)
+        let searches: std.sync.Channel<gpm.app.Job> = std.sync.Channel.new(0)
+        let done: std.sync.Channel<gpm.app.Done> = std.sync.Channel.new(0)
+        let order: Vec<str> = []
+        // The threads of `main`, and what its loop does in each turn.
+        scope {
+            let background = fork { gpm.app.work(jobs, done) }
+            let searching = fork { gpm.app.work(searches, done) }
+            let _ = r.state.send_jobs(jobs, searches)
+            r.click(rescan_button())
+            let _ = r.state.send_jobs(jobs, searches)
+            order.push(r.take_done(done))
+            // Now the registry read is asked for too, and the prompt is still up.
+            let _ = r.state.send_jobs(jobs, searches)
+            order.push(if done.recv_timeout(200_000_000).is_ok() { "too early" } else { "waits" })
+            gpm.win.WorkerControl.next(.Accept)
+            order.push(r.take_done(done))
+            order.push(r.take_done(done))
+            std.sync.Channel.close(jobs)
+            std.sync.Channel.close(searches)
+            let _ = background.join()
+            let _ = searching.join()
+        }
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move searches)
+        std.sync.Channel.release(move done)
+        assert order == ["found", "waits", "applied", "read"]
+        assert r.cpu(0) == .Some("High") && r.count() == "0 pending" && !r.state.applying && !r.state.loading
+    }
+}
+
+test "an Apply asked for during the registry read waits, and finds nothing left to apply" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        let r = open()
+        r.click(rescan_button())
+        r.end(r.job())
+        let read = r.job()
+        r.choose(0, 5)
+        r.click_apply()
+        assert r.state.take_job() is .None
+        r.end(read)
+        assert r.state.take_job() is .None && !r.state.applying
+        assert r.cpu(0) == .Some("Default") && r.count() == "0 pending" && gpm.win.WorkerControl.prompts() == 0
+        r.choose(0, 5)
+        r.apply()
+        assert cpu_of("cs2.exe")? == .Some(3)
+    }
+}
+
+test "the message of a failed Apply is not lost to the scan" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        let r = open()
+        r.choose(0, 5)
+        r.click(rescan_button())
+        let find = r.job()
+        gpm.win.WorkerControl.next(.Decline)
+        r.click_apply()
+        r.end(r.job())
+        r.end(find)
+        assert r.status() == "Apply cancelled"
+    }
+}
+
+test "a load that cannot read the registry says why, leaves the list, and the next one works" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        let r = open()
+        gpm.win.MemoryRegistry.lock("cs2.exe")
+        r.choose(0, 5)
+        r.click(rescan_button())
+        r.finish_load()
+        assert r.status() == "Could not load games: access denied"
+        assert r.rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/"] && r.count() == "1 pending"
+        assert !r.state.loading && r.state.take_job() is .None
+        gpm.win.MemoryRegistry.lock("")
+        r.click(rescan_button())
+        r.finish_load()
+        assert r.status() == "" && r.rows().len() == 2 && r.count() == "0 pending"
+    }
+}

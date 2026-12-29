@@ -1,0 +1,91 @@
+/// The value `UserGpuPreferences` keeps for one exe path, token by token.
+namespace gpm.graphics.graphics_tests
+
+const EXE: str = "F:\\Games\\Foo\\foo.exe"
+
+fn pref(gpu: Option<u32>, windowed: Option<bool>) -> gpm.graphics.Preference { gpm.graphics.Preference { gpu, windowed } }
+
+fn raw(path: str) -> Option<str> needs { gpm.win.Registry } fails { gpm.win.RegError } { gpm.win.Registry.get_str(gpm.graphics.key(), "", path)? }
+
+fn read_as(value: str) -> gpm.graphics.Preference needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    gpm.win.Registry.set_str(gpm.graphics.key(), "", EXE, value)?
+    gpm.graphics.read(gpm.graphics.key(), EXE)?
+}
+
+/// What the registry has after `new` is written over `before`.
+fn written_over(before: str, new: gpm.graphics.Preference) -> str needs { gpm.win.Registry } fails { gpm.win.RegError, gpm.graphics.Refused } {
+    gpm.win.Registry.set_str(gpm.graphics.key(), "", EXE, before)?
+    gpm.graphics.write(gpm.graphics.key(), EXE, new)?
+    raw(EXE)? ?? ""
+}
+
+test "what the registry has, and the Graphics Preference it is read as" {
+    provide { gpm.win.Registry.Memory } {
+        assert gpm.graphics.read(gpm.graphics.key(), EXE)? == pref(.None, .None)
+        assert read_as("GpuPreference=2;SwapEffectUpgradeEnable=1;")? == pref(.Some(2), .Some(true))
+        assert read_as("GpuPreference=1;")? == pref(.Some(1), .None)
+        assert read_as("GpuPreference=0;")? == pref(.None, .None)
+        assert read_as("GpuPreference=3;SwapEffectUpgradeEnable=2;")? == pref(.None, .None)
+        assert read_as(" GpuPreference=2 ; SwapEffectUpgradeEnable=0")? == pref(.Some(2), .Some(false))
+        assert read_as("gpupreference= 2;")? == pref(.Some(2), .None)
+        assert read_as("GpuPreference=banana;junk;Foo=bar;")? == pref(.None, .None)
+        assert read_as("GpuPreference=99999999999;")? == pref(.None, .None)
+        // Neither 2 nor 1 once cut to 32 bits.
+        assert read_as("GpuPreference=4294967298;SwapEffectUpgradeEnable=4294967297;")? == pref(.None, .None)
+        assert read_as("")? == pref(.None, .None)
+    }
+}
+
+test "a write changes only the two tokens GPM owns" {
+    provide { gpm.win.Registry.Memory } {
+        assert written_over("", pref(.Some(2), .Some(true)))? == "GpuPreference=2;SwapEffectUpgradeEnable=1;"
+        assert written_over("", pref(.Some(1), .Some(false)))? == "GpuPreference=1;SwapEffectUpgradeEnable=0;"
+        assert written_over("AutoHDREnable=2097;GpuPreference=1;VRROptimizeEnable=0;", pref(.Some(2), .None))? == "AutoHDREnable=2097;GpuPreference=2;VRROptimizeEnable=0;"
+        assert written_over("AutoHDREnable=2097;GpuPreference=2;SwapEffectUpgradeEnable=1;", pref(.None, .None))? == "AutoHDREnable=2097;"
+        assert written_over("GpuPreference=banana;junk;Foo=bar;", pref(.Some(1), .None))? == "GpuPreference=1;junk;Foo=bar;"
+    }
+}
+
+test "Default removes the value when no token is left, and creates none" {
+    provide { gpm.win.Registry.Memory } {
+        gpm.graphics.write(gpm.graphics.key(), EXE, pref(.None, .None))?
+        assert gpm.win.MemoryRegistry.dump().is_empty()
+        gpm.graphics.write(gpm.graphics.key(), EXE, pref(.Some(2), .None))?
+        gpm.graphics.write(gpm.graphics.key(), EXE, pref(.None, .None))?
+        assert gpm.win.MemoryRegistry.dump().is_empty()
+    }
+}
+
+fn is_refused(path: str, gpu: u32) -> bool needs { gpm.win.Registry } {
+    try {
+        gpm.graphics.write(gpm.graphics.key(), path, pref(.Some(gpu), .None))?
+        false
+    } catch {
+        gpm.graphics.Refused { .. } => true
+        gpm.win.RegError { .. } => false
+    }
+}
+
+test "a path that is not absolute or not an exe, and an unknown GPU, are refused" {
+    provide { gpm.win.Registry.Memory } {
+        for path in ["", "foo.exe", "..\\foo.exe", "\\foo.exe", "C:foo.exe", "F:\\Games\\Foo\\"] { assert is_refused(path, 2) }
+        assert is_refused(EXE, 3)
+        assert gpm.win.MemoryRegistry.dump().is_empty()
+        assert !is_refused("\\\\server\\share\\foo.EXE", 2)
+    }
+}
+
+test "on the real registry, other values stay and only GPM's own goes" {
+    provide { gpm.win.Advapi, gpm.win.Registry.Live, gpm.win.scratch_tests.Os } {
+        let t = gpm.win.scratch_tests.Scratch.new("graphics")
+        defer { t.clean() }
+        let other = "D:\\Other\\other.exe"
+        t.key.set_str("", other, "GpuPreference=1;")?
+        gpm.graphics.write(t.key, EXE, pref(.Some(2), .Some(false)))?
+        t.same(t.key.get_str("", EXE)?, .Some("GpuPreference=2;SwapEffectUpgradeEnable=0;"))?
+        t.same(gpm.graphics.read(t.key, EXE)?, pref(.Some(2), .Some(false)))?
+        gpm.graphics.write(t.key, EXE, pref(.None, .None))?
+        t.same(t.key.value_names("")?, [other.clone()])?
+        t.same(t.key.get_str("", other)?, .Some("GpuPreference=1;"))?
+    }
+}

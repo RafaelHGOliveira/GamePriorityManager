@@ -1,0 +1,85 @@
+/// Priority Overrides: what Windows is told about one exe filename, under `<exe>\PerfOptions`.
+/// Only `CpuPriorityClass` and `IoPriority` are ever written; every other value is left as found.
+namespace gpm.priority
+
+/// Idle, Below Normal, Normal, Above Normal, High. Realtime (4) is never allowed.
+pub const CPU_VALUES: [u32; 5] = [1, 5, 2, 6, 3]
+/// Very Low, Low, Normal, High.
+pub const IO_VALUES: [u32; 4] = [0, 1, 2, 3]
+
+priv const PERF: str = "PerfOptions"
+priv const CPU: str = "CpuPriorityClass"
+priv const IO: str = "IoPriority"
+priv const ACCESS_DENIED: i32 = 5
+
+/// `.None` in `cpu` or `io` means Default: Windows has no value for it.
+@derive(Eq, Show)
+pub struct PriorityOverride {
+    /// Lowercase filename: Windows does not look at the path or the case.
+    pub exe: str
+    pub cpu: Option<u32> = .None
+    pub io: Option<u32> = .None
+    /// The exe has a `Debugger` value. GPM never sets nor touches it.
+    pub has_debugger: bool = false
+}
+
+/// A write GPM refuses before touching the registry.
+@derive(Eq, Show)
+pub struct Refused { pub why: str }
+
+/// Where Windows reads them. Tests pass a key of their own instead.
+pub fn ifeo() -> gpm.win.Key {
+    gpm.win.Key.new(.LocalMachine, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options")
+}
+
+pub fn read(root: gpm.win.Key, exe: str) -> PriorityOverride needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    let perf = "$exe\\$PERF"
+    let debugger = false
+    for name in gpm.win.Registry.value_names(root, exe)? { if std.text.lower(name) == "debugger" { debugger = true } }
+    PriorityOverride {
+        exe: std.text.lower(exe)
+        cpu: gpm.win.Registry.get_dword(root, perf, CPU)?
+        io: gpm.win.Registry.get_dword(root, perf, IO)?
+        has_debugger: debugger
+    }
+}
+
+/// Every exe that has a CPU or I/O value. Keys the user may not read are skipped.
+pub fn read_all(root: gpm.win.Key) -> Vec<PriorityOverride> needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    let out: Vec<PriorityOverride> = []
+    for exe in gpm.win.Registry.subkeys(root, "")? {
+        try {
+            let found = read(root, exe)?
+            if found.cpu.is_some() || found.io.is_some() { out.push(move found) }
+        } catch {
+            gpm.win.RegError { code } if code == ACCESS_DENIED => {}
+            e => fail e
+        }
+    }
+    out
+}
+
+/// `.None` removes the value. Keys this leaves empty are removed too.
+pub fn write(root: gpm.win.Key, exe: str, cpu: Option<u32>, io: Option<u32>) needs { gpm.win.Registry } fails { gpm.win.RegError, Refused } {
+    // A separator would lead the write out of `<exe>\PerfOptions`.
+    if exe.trim().is_empty() || exe.contains("\\") || exe.contains("/") { fail Refused { why: "invalid exe name: $exe" } }
+    if cpu is .Some(c) && !is_one_of(c, CPU_VALUES) { fail Refused { why: "CPU value not allowed: $c" } }
+    if io is .Some(i) && !is_one_of(i, IO_VALUES) { fail Refused { why: "I/O value not allowed: $i" } }
+    let perf = "$exe\\$PERF"
+    put(root, perf, CPU, cpu)?
+    put(root, perf, IO, io)?
+    gpm.win.Registry.delete_if_empty(root, perf)?
+    gpm.win.Registry.delete_if_empty(root, exe)?
+}
+
+priv fn is_one_of(value: u32, allowed: [u32]) -> bool {
+    for a in allowed { if a == value { return true } }
+    false
+}
+
+priv fn put(root: gpm.win.Key, perf: str, name: str, value: Option<u32>) needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    match value {
+        .Some(v) => gpm.win.Registry.set_dword(root, perf, name, v)?
+        .None => gpm.win.Registry.delete_value(root, perf, name)?
+    }
+}

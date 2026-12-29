@@ -1,0 +1,21 @@
+/// Manual Games: the ones the user adds by picking an exe.
+namespace gpm.library
+
+/// Named after the file, with its folder as the install folder.
+pub fn Game.manual(exe_path: str) -> Game {
+    let file = file_name(exe_path)
+    let dot = file.len()
+    for i in 0..file.len() { if file.byte(i) == '.' { dot = i } }
+    let folder = exe_path[0..exe_path.len() - file.len()].clone()
+    // Only a drive keeps its separator: `C:` alone is not its root.
+    if folder.len() > 3 { folder = folder[0..folder.len() - 1].clone() }
+    Game { name: file[0..dot].clone(), store: .Manual, install_dir: .Some(move folder), exe_path: .Some(exe_path.clone()) }
+}
+
+/// Removes every Manual Game with the exe of `g`. A Store game cannot be removed.
+pub fn Config.remove_manual(mut c: Config, g: Game) {
+    if g.store != .Manual { return }
+    let kept: Vec<Game> = []
+    for m in c.manual_games { if m.exe_path != g.exe_path { kept.push(m.clone()) } }
+    c.manual_games = move kept
+}

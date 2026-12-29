@@ -1,0 +1,71 @@
+/// Valve's text format (`.vdf`, `.acf`): quoted keys, each with a quoted text or a `{ block }`.
+namespace gpm.stores
+
+/// A text inside a block. `depth` is 1 directly in the block and grows with each one inside it.
+@derive(Eq, Show)
+pub struct VdfText {
+    pub depth: u64
+    /// Lowercase: Valve does not look at the case.
+    pub key: str
+    pub text: str
+}
+
+/// The texts in the first top-level block, in order. Never fails: Steam may be writing the file at
+/// this moment, so one that stops short gives what is there.
+pub fn vdf_texts(source: str) -> Vec<VdfText> {
+    let out: Vec<VdfText> = []
+    let at: u64 = 0
+    let depth: u64 = 0
+    while true {
+        skip_space(source, mut at)
+        if at >= source.len() { return out }
+        if source.byte(at) == '}' {
+            at += 1
+            if depth <= 1 { return out }
+            depth -= 1
+            continue
+        }
+        let key = quoted(source, mut at)
+        skip_space(source, mut at)
+        if at >= source.len() { return out }
+        if source.byte(at) == '{' {
+            at += 1
+            depth += 1
+            continue
+        }
+        let text = quoted(source, mut at)
+        if depth == 0 { return out }
+        out.push(VdfText { depth, key: std.text.lower(key), text: move text })
+    }
+    out
+}
+
+/// The text of `key` directly in the block. The last one counts, as in Steam.
+pub fn vdf_find(texts: Vec<VdfText>, key: str) -> Option<str> {
+    let found: Option<str> = .None
+    for t in texts { if t.depth == 1 && t.key == key { found = .Some(t.text.clone()) } }
+    found
+}
+
+priv fn skip_space(source: str, mut at: u64) {
+    while at < source.len() {
+        match source.byte(at) {
+            ' ' | '\t' | '\r' | '\n' => at += 1
+            _ => return
+        }
+    }
+}
+
+/// Starts at the opening quote and leaves `at` after the closing one, or at the end.
+priv fn quoted(source: str, mut at: u64) -> str {
+    let bytes: Vec<u8> = []
+    at += 1
+    while at < source.len() && source.byte(at) != '"' {
+        // `\\` and `\"`
+        if source.byte(at) == '\\' && at + 1 < source.len() { at += 1 }
+        bytes.push(source.byte(at))
+        at += 1
+    }
+    at += 1
+    std.text.from_utf8_lossy(bytes.view_of())
+}

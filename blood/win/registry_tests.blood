@@ -1,0 +1,97 @@
+/// Real registry, no admin: every test owns a key, see `scratch_tests`.
+namespace gpm.win.registry_tests
+
+test "set, get and delete a dword" {
+    provide { gpm.win.Advapi, gpm.win.scratch_tests.Os } {
+        let t = gpm.win.scratch_tests.Scratch.new("dword")
+        defer { t.clean() }
+        t.key.set_dword("a.exe\\PerfOptions", "CpuPriorityClass", 3)?
+        t.same(t.key.get_dword("a.exe\\PerfOptions", "CpuPriorityClass")?, .Some(3))?
+        t.key.set_dword("a.exe\\PerfOptions", "CpuPriorityClass", 0x8001_0002)?
+        t.same(t.key.get_dword("a.exe\\PerfOptions", "CpuPriorityClass")?, .Some(0x8001_0002))?
+        t.key.delete_value("a.exe\\PerfOptions", "CpuPriorityClass")?
+        t.same(t.key.get_dword("a.exe\\PerfOptions", "CpuPriorityClass")?, .None)?
+    }
+}
+
+test "a missing key reads as empty" {
+    provide { gpm.win.Advapi, gpm.win.scratch_tests.Os } {
+        let k = gpm.win.scratch_tests.Scratch.new("missing").key
+        assert k.get_dword("nope.exe\\PerfOptions", "CpuPriorityClass")?.is_none()
+        assert k.get_str("nope.exe", "x")?.is_none()
+        assert k.value_names("nope.exe")?.is_empty()
+        assert k.subkeys("")?.is_empty()
+        assert !k.exists("nope.exe")?
+        k.delete_value("nope.exe", "x")?
+        k.delete_if_empty("nope.exe")?
+    }
+}
+
+test "only empty keys are deleted" {
+    provide { gpm.win.Advapi, gpm.win.scratch_tests.Os } {
+        let t = gpm.win.scratch_tests.Scratch.new("empty")
+        defer { t.clean() }
+        t.key.set_dword("b.exe\\PerfOptions", "IoPriority", 1)?
+        t.key.delete_if_empty("b.exe\\PerfOptions")?
+        t.key.delete_if_empty("b.exe")?
+        t.same(t.key.get_dword("b.exe\\PerfOptions", "IoPriority")?, .Some(1))?
+        t.key.delete_value("b.exe\\PerfOptions", "IoPriority")?
+        t.key.delete_if_empty("b.exe")?
+        t.is_true(t.key.exists("b.exe\\PerfOptions")?, "a key with a subkey stays")?
+        t.key.delete_if_empty("b.exe\\PerfOptions")?
+        t.key.delete_if_empty("b.exe")?
+        t.is_true(!t.key.exists("b.exe")?, "an empty key goes")?
+    }
+}
+
+test "subkeys and value names are listed" {
+    provide { gpm.win.Advapi, gpm.win.scratch_tests.Os } {
+        let t = gpm.win.scratch_tests.Scratch.new("list")
+        defer { t.clean() }
+        t.key.set_dword("c.exe\\PerfOptions", "CpuPriorityClass", 1)?
+        t.key.set_dword("d.exe\\PerfOptions", "IoPriority", 1)?
+        t.same(t.key.subkeys("")?, ["c.exe", "d.exe"])?
+        t.same(t.key.value_names("c.exe\\PerfOptions")?, ["CpuPriorityClass"])?
+    }
+}
+
+test "text values keep paths, accents and length" {
+    provide { gpm.win.Advapi, gpm.win.scratch_tests.Os } {
+        let t = gpm.win.scratch_tests.Scratch.new("text")
+        defer { t.clean() }
+        let path = "D:\\Jogos\\Ação 日本 🎮\\game.exe"
+        let long = "GpuPreference=2;"
+        while long.len() < 5000 { long.push("Other=1;") }
+        t.key.set_str("", path, long)?
+        t.key.set_str("", "blank", "")?
+        t.same(t.key.get_str("", path)?, .Some(long.clone()))?
+        t.same(t.key.get_str("", "blank")?, .Some(""))?
+        t.same(t.key.value_names("")?, [path.clone(), "blank"])?
+    }
+}
+
+test "text with variables comes expanded, and ends where it ends" {
+    provide { gpm.win.Advapi, gpm.win.scratch_tests.Os } {
+        let t = gpm.win.scratch_tests.Scratch.new("expand")
+        defer { t.clean() }
+        let plain = std.sys.utf8_to_utf16_nul("C:\\none\\")
+        let variable = std.sys.utf8_to_utf16_nul("%SystemDrive%\\none\\")
+        // REG_EXPAND_SZ
+        t.key.set("", "plain", 2, plain.view_of())?
+        t.key.set("", "variable", 2, variable.view_of())?
+        t.same(t.key.get_str("", "plain")?, .Some("C:\\none\\"))?
+        let expanded = t.key.get_str("", "variable")? ?? ""
+        t.is_true(expanded.ends_with(":\\none\\") && expanded.len() == 8, expanded)?
+    }
+}
+
+test "a value of another type is not read" {
+    provide { gpm.win.Advapi, gpm.win.scratch_tests.Os } {
+        let t = gpm.win.scratch_tests.Scratch.new("type")
+        defer { t.clean() }
+        t.key.set_str("", "text", "3")?
+        t.key.set_dword("", "number", 3)?
+        t.same(t.key.get_dword("", "text")?, .None)?
+        t.same(t.key.get_str("", "number")?, .None)?
+    }
+}

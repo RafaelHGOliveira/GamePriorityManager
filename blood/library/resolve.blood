@@ -1,0 +1,94 @@
+/// From what `games.json` and a scan know to the games GPM lists, each with its exe.
+namespace gpm.library
+
+pub struct Resolved {
+    /// For `Config.detected_games`: without the user's choices, which are kept apart.
+    pub detected: Vec<Game> = []
+    /// `detected` is not what `games.json` has.
+    pub is_new: bool = false
+    /// The detected games, then the Manual Games, with the exes the user chose.
+    pub games: Vec<Game> = []
+}
+
+/// `scanned` has the games of a fresh scan; `.None` uses the ones in `c`. Looks at many files:
+/// never call it on the UI loop.
+pub fn resolve(c: Config, scanned: Option<Vec<Game>>) -> Resolved needs { std.sys.Fs } {
+    let out = Resolved { is_new: scanned.is_some() }
+    let found = if scanned is .Some(s) { s.clone() } else { c.detected_games.clone() }
+    for g in found {
+        // A `games.json` from before they were left out still has them.
+        if gpm.stores.is_steam_tool(g.name) {
+            out.is_new = true
+            continue
+        }
+        let game = g.clone()
+        if scanned.is_none() && game.exe_path is .Some(exe) && !is_file(exe) {
+            // The game was updated, moved or removed.
+            game.exe_path = .None
+            game.needs_exe_confirmation = false
+            game.exe_candidates = []
+            out.is_new = true
+        }
+        if c.with_choice(game) is .Some(chosen) {
+            out.detected.push(move game)
+            out.games.push(move chosen)
+            continue
+        }
+        if game.exe_path.is_none() {
+            game.find_exe()
+            if game.exe_path.is_some() { out.is_new = true }
+        }
+        out.detected.push(game.clone())
+        out.games.push(move game)
+    }
+    for g in c.manual_games { out.games.push(c.with_choice(g) ?? g.as_added()) }
+    out
+}
+
+/// A Manual Game has the exe the user added it with, so there is nothing to verify.
+priv fn Game.as_added(g: Game) -> Game needs { std.sys.Fs } {
+    if g.exe_path.is_some() { return Game { needs_exe_confirmation: false, exe_candidates: [], ..g.clone() } }
+    let out = g.clone()
+    out.find_exe()
+    out
+}
+
+/// From now on `exe` is the one of this game, whatever GPM would pick.
+pub fn Config.choose_exe(mut c: Config, g: Game, exe: str) { c.exe_choices.insert(g.choice_key(), exe.clone()) }
+
+/// The game with the exe the user chose for it, while that file exists.
+priv fn Config.with_choice(c: Config, g: Game) -> Option<Game> needs { std.sys.Fs } {
+    let .Some(chosen) = c.exe_choices.lookup(g.choice_key()) else { return .None }
+    if !is_file(chosen) { return .None }
+    .Some(Game { exe_path: .Some(chosen.clone()), needs_exe_confirmation: false, exe_candidates: [], ..g.clone() })
+}
+
+/// For a game without an exe: the curated one, or what the heuristic picks in the install folder.
+/// One that stays without is looked for again on every load.
+priv fn Game.find_exe(mut g: Game) needs { std.sys.Fs } {
+    g.needs_exe_confirmation = true
+    g.exe_candidates = []
+    let .Some(folder) = g.install_dir else { return }
+    // It would be the root of the current drive.
+    if folder.is_empty() { return }
+    if g.store == .Steam && g.store_id is .Some(id) && gpm.stores.known_steam_exe(id) is .Some(relative) {
+        let exe = join_path(folder, relative)
+        if is_file(exe) {
+            g.exe_path = .Some(move exe)
+            g.needs_exe_confirmation = false
+            return
+        }
+    }
+    let found = exes_below(folder)
+    let pick = pick_exe(found.files)
+    g.exe_path = pick.exe.clone()
+    // The right one may be in the part that could not be read.
+    g.needs_exe_confirmation = pick.unsure || found.partial
+    g.exe_candidates = pick.candidates.clone()
+}
+
+/// Only a file, or a link to one: a folder is no exe, and the Elevated Worker refuses a whole batch
+/// for one name that does not end in `.exe`.
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind == .File } catch { std.sys.IoError { .. } => false }
+}

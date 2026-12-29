@@ -1,0 +1,21 @@
+/// The I/O column, off until the settings show it. It edits the same Priority Override as the CPU
+/// column, so a pending I/O change is counted and applied whether or not the column shows.
+namespace gpm.app
+
+/// The I/O choices in the order shown, and what each one is in the registry.
+pub const IO_LABELS: [str; 5] = ["Default", "Very Low", "Low", "Normal", "High"]
+const IO_CHOICES: [Option<u32>; 5] = [.None, .Some(0), .Some(1), .Some(2), .Some(3)]
+
+const IO_W: f32 = 120.0
+/// Between the CPU column and this one.
+const IO_GAP: f32 = 4.0
+
+/// The option showing; `.None` for a value GPM does not offer.
+fn io_chosen(e: gpm.changes.Edit) -> Option<u64> { index_of(IO_CHOICES, e.io) }
+
+fn draw_io(s: State, i: u64, mut v: ui.View<Msg>) {
+    v.spacer("io_gap", .Fixed(IO_GAP), .Hug)
+    v.col("io", ui.Box { w: .Fixed(IO_W), h: .Fixed(BUTTON_H) }) { mut v =>
+        if s.rows[i].edit is .Some(_) { draw_choice(s, i, .Io, mut v) }
+    }
+}

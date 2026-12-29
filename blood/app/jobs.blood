@@ -1,0 +1,160 @@
+/// Work that would freeze the window. `on` only asks for it; the caller of the UI loop takes the
+/// `Job`, runs it on another thread and hands the `Done` back to `State.finish` on the UI loop,
+/// the only place that touches the state and `games.json`.
+namespace gpm.app
+
+pub enum Job {
+    /// Writes Graphics Preferences, without elevation; `is_last` when no `Apply` comes after it.
+    WriteGraphics { writes: Vec<gpm.changes.GraphicsWrite>, is_last: bool }
+    /// Writes the batch to this ops file and runs the Elevated Worker on it.
+    Apply { ops: Vec<gpm.worker.Op>, ops_path: str }
+    /// Finds the games and their exes: with `scan` in the Stores, otherwise in `config`.
+    Find { load: u64, config: gpm.library.Config, scan: bool }
+    /// Reads what Windows has for these games.
+    Read { load: u64, games: Vec<gpm.library.Game> }
+}
+
+pub enum Done {
+    GraphicsWritten { results: Vec<gpm.changes.GraphicsResult>, is_last: bool }
+    Applied(gpm.changes.Applied)
+    Found { load: u64, scanned: bool, found: gpm.library.Resolved }
+    Read { load: u64, reading: Reading }
+    /// The answer to the file dialog; `.None` when it was cancelled.
+    Picked(Option<str>)
+    PickFailed(u32)
+}
+
+pub enum Reading {
+    /// What Windows has for these games.
+    Read { games: Vec<gpm.library.Game>, changes: gpm.changes.PendingChanges }
+    /// The registry failed with this code.
+    Failed(i32)
+}
+
+/// The next job asked for, once. Call it until there is none, and before drawing: it reads
+/// `games.json` for a load and may have to say that it cannot.
+pub fn State.take_job(mut s: State) -> Option<Job> needs { std.sys.Fs } {
+    if s.wanted_removal is .Some(game) {
+        s.remove_manual(game.clone())
+        s.wanted_removal = .None
+    }
+    if s.wanted_load is .Some(rescan) {
+        s.wanted_load = .None
+        s.start_find(rescan)
+    }
+    let job = s.jobs.remove(0) catch { std.NotFound { .. } => return .None }
+    .Some(move job)
+}
+
+/// A scan can take long and must hold back neither an Apply nor the load of a game just added, so
+/// searches have two threads of their own: void loads do not matter, whatever their order. All other
+/// jobs share one thread, in the order asked: that is what keeps a load from reading the registry
+/// in the middle of an Apply.
+pub fn Job.is_search(j: Job) -> bool { j is .Find { .. } }
+
+/// The jobs asked for go to the threads that run `work` on these. Answers how many there were.
+pub fn State.send_jobs(mut s: State, jobs: std.sync.Channel<Job>, searches: std.sync.Channel<Job>) -> u64 needs { std.sys.Fs } {
+    let sent: u64 = 0
+    while s.take_job() is .Some(job) {
+        sent += 1
+        let _ = if job.is_search() { searches.try_send(move job) } else { jobs.try_send(move job) }
+    }
+    sent
+}
+
+/// A background thread: runs what comes in `jobs`, one at a time, until it is closed.
+pub fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker } {
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed {} => break }
+        let _ = done.try_send(job.run())
+    }
+}
+
+pub fn Job.run(j: Job) -> Done needs { std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker } {
+    match j {
+        .WriteGraphics { writes, is_last } => .GraphicsWritten { results: gpm.changes.write_graphics(gpm.graphics.key(), writes), is_last }
+        .Apply { ops, ops_path } => .Applied(gpm.changes.apply(ops, ops_path))
+        .Find { load, config, scan } => {
+            let scanned: Option<Vec<gpm.library.Game>> = if scan { .Some(gpm.stores.scan(config.beta_sources_enabled)) } else { .None }
+            .Found { load, scanned: scan, found: gpm.library.resolve(config, scanned) }
+        }
+        .Read { load, games } => {
+            let reading: Reading = try {
+                let changes = gpm.changes.PendingChanges.load(gpm.priority.ifeo(), exe_names(games))?
+                changes.load_graphics(gpm.graphics.key(), exe_paths(games))?
+                changes.load_graphics(gpm.graphics.key(), other_paths(changes)?)?
+                .Read { games: games.clone(), changes: move changes }
+            } catch { gpm.win.RegError { code } => .Failed(code) }
+            .Read { load, reading: move reading }
+        }
+    }
+}
+
+pub fn State.finish(mut s: State, done: Done) needs { std.sys.Fs } {
+    match done {
+        .GraphicsWritten { results, is_last } => s.finish_graphics(results, is_last)
+        .Applied(applied) => s.finish_apply(applied)
+        .Found { load, scanned, found } => s.finish_find(load, scanned, found)
+        .Read { load, reading } => s.finish_read(load, reading)
+        .Picked(exe) => s.finish_pick(exe)
+        .PickFailed(code) => s.fail_pick(code)
+    }
+}
+
+fn State.start_apply(mut s: State) {
+    if s.applying { return }
+    // What is pending now is about to be replaced. The Apply goes on only if that load fails.
+    if s.reads > 0 {
+        s.apply_waits = true
+        return
+    }
+    let writes = s.changes.graphics_batch()
+    let ops = s.changes.batch()
+    if writes.is_empty() && ops.is_empty() { return }
+    s.applying = true
+    s.graphics_written = false
+    // First, so that they are done whatever becomes of the prompt, and alone they raise none.
+    if !writes.is_empty() { s.jobs.push(.WriteGraphics { writes: move writes, is_last: ops.is_empty() }) }
+    if ops.is_empty() { return }
+    s.applies += 1
+    s.jobs.push(.Apply { ops: move ops, ops_path: "${s.ops_prefix}-${s.applies}.json" })
+}
+
+priv fn State.finish_apply(mut s: State, applied: gpm.changes.Applied) needs { std.sys.Fs } {
+    s.applying = false
+    match applied {
+        .Declined => s.status = if s.graphics_written {
+            "Apply cancelled — GPU changes were applied, CPU/I-O changes are still pending"
+        } else { "Apply cancelled" }
+        .Ran { report, reads } => {
+            let changed = s.changes.settle(report, reads)
+            // Never "nothing was written": a worker that died may have written part (ADR 0004).
+            s.status = if !report.batch_rejected { "" } else if s.graphics_written {
+                "Apply failed: ${report.batch_error ?? "unknown reason"}. GPU changes were applied; CPU/I-O rows still marked pending were not written."
+            } else {
+                "Apply failed: ${report.batch_error ?? "unknown reason"}. Rows still marked pending were not written."
+            }
+            s.record_managed(changed)
+        }
+    }
+}
+
+/// GPM set these, which is how an Orphaned Override is told from someone else's.
+priv fn State.record_managed(mut s: State, exes: Vec<str>) needs { std.sys.Fs } {
+    if exes.is_empty() { return }
+    try {
+        gpm.library.Config.update(s.config_path) { mut c =>
+            for exe in exes {
+                let known = false
+                for m in c.managed_exes { if std.text.lower(m) == exe { known = true } }
+                if !known { c.managed_exes.push(exe.clone()) }
+            }
+        }?
+    } catch {
+        std.sys.IoError { path, kind } => {
+            let unsaved = "games.json could not be saved: $path: $kind"
+            // After a batch that failed, both are said.
+            s.status = if s.status.is_empty() { "Applied, but $unsaved" } else { "${s.status} $unsaved" }
+        }
+    }
+}

@@ -1,0 +1,294 @@
+/// Only the rows near the view are drawn. None of this may show: what is on screen, the keyboard
+/// and the mouse have to work as if all of them were.
+namespace gpm.app.app_tests
+
+fn Running.wheel(mut r: Running, dy: f32) { r.input(.Wheel { x: 300.0, y: 300.0, dy }) }
+
+/// How far the list is scrolled, taken from where a drawn row is. `listed` are the rows it shows.
+fn Running.scrolled(r: Running, listed: Vec<u64>) -> f32 {
+    let .Some(list) = r.scene.rect_of(gpm.app.list_id()) else { assert false; return 0.0 }
+    for k in 0..listed.len() {
+        if r.scene.rect_of(gpm.app.row_id(listed[k])) is .Some(row) { return list.y + k.to_f32() * 42.0 - row.y }
+    }
+    assert false
+    0.0
+}
+
+fn all_of(r: Running) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..r.state.rows.len() { out.push(i) }
+    out
+}
+
+/// Every place of the view where a row belongs has that row, with its name. Answers how many.
+fn Running.check_view(r: Running, listed: Vec<u64>) -> u64 {
+    let .Some(list) = r.scene.rect_of(gpm.app.list_id()) else { assert false; return 0 }
+    let start = list.y - r.scrolled(listed)
+    let seen: u64 = 0
+    for k in 0..listed.len() {
+        let y = start + k.to_f32() * 42.0
+        if y + 40.0 <= list.y || y >= list.y + list.h { continue }
+        seen += 1
+        let i = listed[k]
+        let .Some(row) = r.scene.rect_of(gpm.app.row_id(i)) else { assert false; return 0 }
+        assert (row.y - y).abs() < 0.1 && row.h == 40.0
+        assert r.text(cell(i, "name").child("text")) == .Some(r.state.rows[i].game.name.clone())
+    }
+    seen
+}
+
+/// Every row of the list, as `Running.rows` gives them, found by scrolling from the top to the end.
+/// Leaves the list at the top.
+fn Running.rows_by_scrolling(mut r: Running) -> Vec<str> {
+    let out: Vec<str> = []
+    for _ in 0..r.state.rows.len() {
+        for row in r.rows() { if !out.contains(row) { out.push(row.clone()) } }
+        r.wheel(200.0)
+    }
+    r.wheel(-1_000_000.0)
+    out
+}
+
+/// Puts the keyboard on the CPU of the first row.
+fn Running.focus_first(mut r: Running) {
+    r.input(.Focus { id: gpm.app.cpu_button(0) })
+    assert r.scene.focused() == gpm.app.cpu_button(0)
+}
+
+test "only rows near the view are drawn, and every place in it has its row" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let names: Vec<str> = []
+        for i in 0..600 { names.push("game ${1000 + i}") }
+        let r = start(names)?
+        for dy in [60.0f32, 130.0, 3000.0, -60.0, -2500.0, 1_000_000.0, -130.0, -1_000_000.0] {
+            for _ in 0..12 {
+                r.wheel(dy)
+                assert r.check_view(all_of(r)) > 8
+                assert r.rows().len() < 30
+            }
+        }
+        r.wheel(1_000_000.0)
+        assert r.is_in_view(599) && r.scrolled(all_of(r)) > 600.0 * 42.0 - 620.0
+        // Nothing to scroll past the last row.
+        let end = r.scrolled(all_of(r))
+        r.wheel(500.0)
+        assert r.scrolled(all_of(r)) == end
+    }
+}
+
+test "a small scroll draws nothing again" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(many())?
+        r.wheel(1000.0)
+        r.scene.input_with(mut r.state, .Wheel { x: 300.0, y: 300.0, dy: 42.0 }, gpm.app.draw) { mut st, move msg, move cmds =>
+            gpm.app.on(mut st, move msg, mut cmds)
+            move cmds
+        }
+        r.state.prepare(mut r.scene)
+        let kind = r.scene.step_with(r.state, mut r.window, ui.OutlineText { advance: 6.0 }, gpm.app.draw)
+        assert kind is ui.engine.FrameKind.Paint
+        assert r.check_view(all_of(r)) > 8
+        // The thumb moved in that same frame.
+        let _ = r.check_thumb(.Games, 60)
+        assert r.scene.scroll_of(gpm.app.list_id()) == 1042.0
+    }
+}
+
+test "the keyboard stays on a row that is scrolled far away, and goes on from there" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(many())?
+        r.focus_first()
+        for _ in 0..40 { r.wheel(100.0) }
+        assert r.is_in_view(59) && r.scene.focused() == gpm.app.cpu_button(0)
+        // `ui` presses nothing out of view.
+        r.press(.Enter)
+        assert r.state.menu.is_none() && r.scene.focused() == gpm.app.cpu_button(0)
+        r.step(.Down)
+        assert r.scene.focused() == gpm.app.cpu_button(1) && r.is_in_view(1)
+        assert r.check_view(all_of(r)) > 8
+        // The same with the row where it was.
+        r.press(.Enter)
+        assert r.scene.focused() == gpm.app.menu_item(0)
+        r.press(.Escape)
+        assert r.scene.focused() == gpm.app.cpu_button(1)
+        r.wheel(1500.0)
+        r.wheel(-1500.0)
+        assert r.scene.focused() == gpm.app.cpu_button(1) && r.is_in_view(1)
+    }
+}
+
+test "Tab from a row that is scrolled away starts over, in both directions" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        for (back, stop) in [(false, search_field()), (true, root().child("bar").child("apply"))] {
+            let r = start(many())?
+            r.focus_first()
+            for _ in 0..40 { r.wheel(100.0) }
+            r.tab(back)
+            assert r.scene.focused() == stop
+            // The row is not kept any more once others are drawn.
+            r.wheel(-1000.0)
+            r.wheel(1000.0)
+            assert r.scene.rect_of(gpm.app.row_id(0)).is_none()
+        }
+    }
+}
+
+test "Tab goes through the rows on screen after a scroll" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(many())?
+        for _ in 0..40 { r.wheel(100.0) }
+        r.input(.Focus { id: gpm.app.cpu_button(55) })
+        for i in 56..60 {
+            for stop in [gpm.app.choice_button(i - 1, .Gpu), gpm.app.remove_button(i), gpm.app.cpu_button(i)] {
+                r.press(.Tab)
+                assert r.scene.focused() == stop
+            }
+        }
+        r.press(.Tab)
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.others_toggle()
+    }
+}
+
+test "Down goes on from a row out of view to one far from it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        // Between the first and the last there is nothing to stop at.
+        let games: Vec<gpm.library.Game> = [manual("a", .Some("C:\\a.exe"))]
+        for i in 0..200 { games.push(manual("b ${1000 + i}", .None)) }
+        games.push(manual("c", .Some("C:\\c.exe")))
+        let r = start_with(games)?
+        r.focus_first()
+        r.step(.Down)
+        assert r.scene.focused() == gpm.app.cpu_button(201) && r.is_in_view(201)
+        r.step(.Up)
+        assert r.scene.focused() == gpm.app.cpu_button(0) && r.is_in_view(0)
+        assert r.check_view(all_of(r)) > 8
+    }
+}
+
+test "the explanation of a mark goes away when its row is scrolled away" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let games: Vec<gpm.library.Game> = [manual("a", .Some("C:\\1\\game.exe"))]
+        for i in 0..100 { games.push(manual("b ${1000 + i}", .Some("C:\\g\\b$i.exe"))) }
+        let r = start_with(games)?
+        assert r.hint_over(0, "generic").is_some()
+        let .Some(at) = r.scene.rect_of(cell(0, "exe").child("generic")) else { assert false; return }
+        r.input(.Wheel { x: at.x + 8.0, y: at.y + 8.0, dy: 2000.0 })
+        assert !r.is_in_view(0)
+        // The mouse did not move: `ui` tells with the next tick.
+        r.input(.Tick { now_ns: 2_000_000_000 })
+        assert r.state.hint.is_none() && r.text(gpm.app.hint_box().child("text")) == .None
+    }
+}
+
+test "a search while scrolled to the end shows all it finds, and clearing it shows the list again" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(many())?
+        for _ in 0..40 { r.wheel(100.0) }
+        r.input(.Focus { id: search_field() })
+        // In the very next frame: nothing asks for another one.
+        r.input(.Commit { text: "game 13" })
+        let found: Vec<u64> = []
+        for i in 30..40 { found.push(i) }
+        assert r.check_view(found) == 10 && r.rows().len() == 10
+        for _ in 0..7 { r.press(.Backspace) }
+        assert r.state.search == "" && r.check_view(all_of(r)) > 8
+    }
+}
+
+test "a long result of a search scrolls to its last row" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let names: Vec<str> = []
+        for i in 0..200 { names.push("${if i % 2 == 0 { "even" } else { "odd" }} ${1000 + i}") }
+        let r = start(names)?
+        r.input(.Focus { id: search_field() })
+        r.input(.Commit { text: "ODD" })
+        let odd: Vec<u64> = []
+        for i in 100..200 { odd.push(i) }
+        for _ in 0..60 {
+            r.wheel(90.0)
+            assert r.check_view(odd) > 8
+        }
+        assert r.is_in_view(199)
+    }
+}
+
+test "a taller window and a closed section have rows all the way down" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        set_others()?
+        let r = start(many())?
+        r.wheel(500.0)
+        let before = r.check_view(all_of(r))
+        r.click(gpm.app.others_toggle())
+        assert r.check_view(all_of(r)) < before
+        r.click(gpm.app.others_toggle())
+        assert r.check_view(all_of(r)) == before
+        r.input(.Resize { width: gpm.app.WIDTH, height: 1400.0 })
+        assert r.check_view(all_of(r)) > before + 15
+        r.input(.Resize { width: gpm.app.WIDTH, height: 400.0 })
+        assert r.check_view(all_of(r)) > 2
+    }
+}
+
+/// Lays the window out again without drawing, which is all `ui` does while a border is dragged.
+fn Running.drag_border(mut r: Running, height: f32) {
+    r.scene.input_with(mut r.state, .Resize { width: gpm.app.WIDTH, height }, gpm.app.draw) { mut st, move msg, move cmds =>
+        gpm.app.on(mut st, move msg, mut cmds)
+        move cmds
+    }
+    // With a view that depends on the height, `ui` does not even do that.
+    assert !r.scene.slab.v.reads_viewport
+    let kind = r.scene.step_with(r.state, mut r.window, ui.OutlineText { advance: 6.0 }, gpm.app.draw)
+    assert !(kind is ui.engine.FrameKind.Rebuild { .. })
+}
+
+test "a border dragged down shows rows before the drag ends" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(many())?
+        r.wheel(210.0)
+        let before = r.check_view(all_of(r))
+        assert r.rows().len() < 30
+        // The mouse leaves the window to reach its border: Windows then says it is at -1, -1.
+        r.input(.Move { x: -1.0, y: -1.0 })
+        r.drag_border(900.0)
+        assert r.check_view(all_of(r)) >= before + 6
+        r.drag_border(2160.0)
+        assert r.check_view(all_of(r)) >= before + 36
+        r.drag_border(500.0)
+        r.input(.Move { x: 300.0, y: 300.0 })
+        assert r.check_view(all_of(r)) > 5 && r.rows().len() < 30
+        // At the end of the list the new room is above.
+        r.input(.Resize { width: gpm.app.WIDTH, height: gpm.app.HEIGHT })
+        r.wheel(1_000_000.0)
+        r.input(.Move { x: -1.0, y: -1.0 })
+        r.drag_border(1400.0)
+        assert r.check_view(all_of(r)) >= before + 18 && r.is_in_view(59)
+    }
+}
+
+test "a load that leaves fewer rows while scrolled to the end shows them" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(many())?
+        for _ in 0..40 { r.wheel(100.0) }
+        gpm.library.Config { manual_games: [manual("a", .Some("C:\\a.exe")), manual("b", .Some("C:\\b.exe"))] }.save("C:\\GPM\\games.json")?
+        r.click(rescan_button())
+        r.finish_load()
+        assert r.rows() == ["a/Manual/a.exe", "b/Manual/b.exe"] && r.check_view(all_of(r)) == 2
+    }
+}
+
+test "a change to a Linked Row shows in the ones that were not drawn" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let games: Vec<gpm.library.Game> = [manual("a", .Some("C:\\1\\cs2.exe"))]
+        for i in 0..100 { games.push(manual("b ${1000 + i}", .Some("C:\\g\\b$i.exe"))) }
+        games.push(manual("c", .Some("D:\\2\\CS2.exe")))
+        let r = start_with(games)?
+        assert has_mark(r, 0, "linked") && r.cpu(101) == .None
+        r.choose(0, 5)
+        r.wheel(1_000_000.0)
+        assert has_mark(r, 101, "linked") && r.cpu(101) == .Some("High") && r.has_dot(101) && r.count() == "1 pending"
+        r.choose(101, 0)
+        r.wheel(-1_000_000.0)
+        assert r.cpu(0) == .Some("Default") && !r.has_dot(0) && r.count() == "0 pending"
+    }
+}

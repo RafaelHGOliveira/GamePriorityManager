@@ -1,0 +1,132 @@
+/// The scroll bars of the two lists; `ui` has none. The thumb is inside a scroll of its own, the rail,
+/// with as much empty space on each side as it can travel. Scrolling the rail moves it, and like any
+/// scroll that draws nothing again: a turn of the wheel stays as cheap as without a bar.
+namespace gpm.app
+
+@derive(Copy, Eq)
+pub enum List { Games, Others }
+
+priv const LISTS: [List; 2] = [.Games, .Others]
+
+/// Over the empty space at the right end of the rows.
+priv const BAR_W: f32 = 8.0
+priv const THUMB_W: f32 = 6.0
+priv const THUMB_MIN_H: f32 = 28.0
+
+@derive(Copy)
+pub struct ScrollBars {
+    /// The height of each list in the last frame, in the order of `LISTS`.
+    heights: [f32; 2] = [0.0, 0.0]
+    drag: Option<BarDrag> = .None
+    /// A turn of the wheel over a bar.
+    wheel: Option<BarWheel> = .None
+}
+
+@derive(Copy)
+priv struct BarDrag {
+    list: List
+    /// How far the mouse is from where it took the thumb.
+    dy: f32
+    /// How far the list was scrolled then. Known only to `State.prepare`.
+    from: Option<f32> = .None
+    ended: bool = false
+}
+
+@derive(Copy)
+priv struct BarWheel { list: List, dy: f32 }
+
+/// How a bar looks: the height of its thumb, how far that can go, and how far the list can scroll.
+@derive(Copy)
+priv struct Bar { thumb: f32, travel: f32, most: f32 }
+
+/// The scroll and its bar.
+priv fn List.frame(l: List) -> ui.Id {
+    match l {
+        .Games => ui.key("window").child("root").child("card").child("list")
+        .Others => section().child("list")
+    }
+}
+
+/// What scrolls.
+pub fn List.id(l: List) -> ui.Id { l.frame().child("rows") }
+
+fn List.rail(l: List) -> ui.Id { l.frame().child("bar").child("track").child("rail") }
+
+priv fn List.index(l: List) -> u64 { if l == .Games { 0 } else { 1 } }
+
+/// `.None` when all the rows fit.
+priv fn State.bar(s: State, l: List) -> Option<Bar> {
+    let height = s.bars.heights[l.index()]
+    let rows = if l == .Games { s.listed().len() } else { s.others.len() }
+    let most = row_top(rows) - ROW_GAP - height
+    if height <= 0.0 || most <= 0.5 { return .None }
+    let thumb = std.num.min(std.num.max(height * height / (height + most), THUMB_MIN_H), height)
+    .Some(Bar { thumb, travel: height - thumb, most })
+}
+
+/// A list with its bar. `rows` draws what is in the list.
+fn draw_list(s: State, l: List, height: ui.Sizing, p: Palette, mut v: ui.View<Msg>, rows: |mut ui.View<Msg>| -> ()) {
+    v.stack("list", ui.Box { h: height }) { mut v =>
+        v.scroll("rows", ui.Box { h: .Fill, gap: ROW_GAP }) { mut v => rows(mut v) }
+        if s.bar(l) is .Some(bar) {
+            let thumb = v.style(ui.Style { bg: .Some(p.edge), hover_bg: .Some(p.base.muted), pressed_bg: .Some(p.base.muted), radius: THUMB_W / 2.0 })
+            v.row("bar", ui.Box { h: .Fill, justify: .End }) { mut v =>
+                v.col("track", ui.Box { w: .Fixed(BAR_W), h: .Fill }) { mut v =>
+                    v.scroll("rail", ui.Box { h: .Fill }) { mut v =>
+                        v.spacer("above", .Fill, .Fixed(bar.travel))
+                        v.rect("thumb", ui.Box { w: .Fixed(THUMB_W), h: .Fixed(bar.thumb), style: thumb })
+                        v.decorative()
+                        v.on_drag { e => .Some(.DragBar { list: l, dy: e.dy, ended: e.kind == .End || e.kind == .Cancel }) }
+                        v.spacer("below", .Fill, .Fixed(bar.travel))
+                    }
+                }
+                // The wheel is for the list, not for the rail.
+                v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+                    if e.kind is .Wheel { dy, .. } { .Send(.WheelOnBar { list: l, dy }) } else { .Pass }
+                }
+            }
+        }
+    }
+}
+
+fn State.drag_bar(mut s: State, list: List, dy: f32, ended: bool) {
+    let from: Option<f32> = if s.bars.drag is .Some(d) && d.list == list && !d.ended { d.from } else { .None }
+    s.bars.drag = .Some(BarDrag { list, dy, from, ended })
+}
+
+fn State.wheel_on_bar(mut s: State, list: List, dy: f32) {
+    let before = if s.bars.wheel is .Some(b) && b.list == list { b.dy } else { 0.0 }
+    s.bars.wheel = .Some(BarWheel { list, dy: before + dy })
+}
+
+/// Part of `State.prepare`: scrolls the lists as the bars ask.
+fn State.scroll_from_bars(mut s: State, mut w: ui.Scene<Msg>) {
+    if s.bars.wheel is .Some(b) {
+        s.bars.wheel = .None
+        if s.bar(b.list) is .Some(bar) { let _ = w.eph.scroll_by(b.list.id(), b.dy, bar.most, w.now_ns) }
+    }
+    let .Some(d) = s.bars.drag else { return }
+    let at = w.eph.scroll_at(d.list.id(), w.now_ns).x
+    let from = d.from ?? at
+    // `ui` ends a drag without a word when the thumb goes away.
+    s.bars.drag = if d.ended || !w.is_dragging() { .None } else { .Some(BarDrag { from: .Some(from), ..d }) }
+    let .Some(bar) = s.bar(d.list) else { return }
+    if bar.travel > 0.0 { let _ = w.eph.scroll_by(d.list.id(), from + d.dy * bar.most / bar.travel - at, bar.most, w.now_ns) }
+}
+
+/// Puts each thumb where its list is scrolled to. After anything that scrolls and before the frame,
+/// and again after it: only then is it known how tall a list turned out, and `ui` asks for one more
+/// frame when this changes anything.
+pub fn State.follow_scrolls(mut s: State, mut w: ui.Scene<Msg>) {
+    for l in LISTS {
+        // A list that is not shown keeps its height for when it is.
+        if w.rect_of(l.id()) is .Some(list) && (list.h - s.bars.heights[l.index()]).abs() > 0.1 {
+            s.bars.heights[l.index()] = list.h
+            w.invalidate()
+        }
+        let .Some(bar) = s.bar(l) else { continue }
+        let scrolled = std.num.clamp(w.eph.scroll_at(l.id(), w.now_ns).x / bar.most, 0.0, 1.0)
+        let by = bar.travel * (1.0 - scrolled) - w.eph.scroll_at(l.rail(), w.now_ns).x
+        if by.abs() > 0.05 { let _ = w.eph.scroll_by(l.rail(), by, bar.travel, w.now_ns) }
+    }
+}

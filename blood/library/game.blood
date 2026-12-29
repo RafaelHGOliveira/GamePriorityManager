@@ -1,0 +1,76 @@
+/// A game in the list, as `games.json` stores it.
+namespace gpm.library
+
+/// In `games.json` a Store is its position in this list, starting at 0: never reorder it.
+@derive(Copy, Eq, Show)
+pub enum Store { Steam, Epic, Gog, Ea, Ubisoft, Manual }
+
+priv const STORES: [Store; 6] = [.Steam, .Epic, .Gog, .Ea, .Ubisoft, .Manual]
+
+/// Shown in the list, and part of the exe choice keys in `games.json`.
+pub fn Store.name(s: Store) -> str {
+    match s {
+        .Steam => "Steam"
+        .Epic => "Epic"
+        .Gog => "Gog"
+        .Ea => "Ea"
+        .Ubisoft => "Ubisoft"
+        .Manual => "Manual"
+    }
+}
+
+impl std.Json for Store {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let n: u8 = 0
+        for i in 0..STORES.len() { if STORES[i] == x { n = i.to_u8() } }
+        std.Json.to_json(n, mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Store fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Store fails { std.json.Bad } {
+        let start = at
+        let n: u8 = std.Json.from_json_at(bytes, mut at, depth)?
+        if n.to_u64() >= STORES.len() {
+            fail std.json.Bad { at: start, expected: "a Store from 0 to 5", found: .Number }
+        }
+        STORES[n.to_u64()]
+    }
+    fn absent() -> Store fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a Store", found: .Missing } }
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Game {
+    pub name: str
+    pub store: Store
+    /// Steam appid, Epic AppName, GOG id...
+    pub store_id: Option<str> = .None
+    pub install_dir: Option<str> = .None
+    /// Absolute; `.None` until resolved.
+    pub exe_path: Option<str> = .None
+    /// The heuristic was not confident.
+    pub needs_exe_confirmation: bool = false
+    pub exe_candidates: Vec<str> = []
+}
+
+/// What follows the last separator.
+pub fn file_name(path: str) -> str {
+    let at: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '\\' || path.byte(i) == '/' { at = i + 1 } }
+    path[at..path.len()].clone()
+}
+
+/// `folder` may end in a separator, as `C:\` does.
+pub fn join_path(folder: str, rest: str) -> str {
+    if folder.ends_with("\\") || folder.ends_with("/") { "$folder$rest" } else { "$folder\\$rest" }
+}
+
+/// The exe filename in lowercase,which is what Windows keys a Priority Override by.
+pub fn Game.exe_name(g: Game) -> Option<str> {
+    if g.exe_path is .Some(p) { .Some(std.text.lower(file_name(p))) } else { .None }
+}
+
+/// The key of this game in `Config.exe_choices`.
+pub fn Game.choice_key(g: Game) -> str {
+    let id = if g.store_id is .Some(s) { s.clone() } else if g.install_dir is .Some(d) { d.clone() } else { g.name.clone() }
+    "${g.store.name()}:$id"
+}

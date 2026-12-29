@@ -1,0 +1,138 @@
+/// Pending Changes: what the user picked and Windows does not have yet, and Apply.
+namespace gpm.changes
+
+/// One Priority Override being edited. `now` is what GPM last read from Windows.
+pub struct Edit {
+    pub now: gpm.priority.PriorityOverride
+    pub cpu: Option<u32>
+    pub io: Option<u32>
+    /// Why the last Apply could not write it.
+    pub error: Option<str> = .None
+}
+
+pub fn Edit.is_pending(e: Edit) -> bool { e.cpu != e.now.cpu || e.io != e.now.io }
+
+pub struct PendingChanges {
+    /// One per exe filename, so Linked Rows cannot disagree: they refer to the same entry.
+    pub overrides: Vec<Edit> = []
+    /// Which of them are the Other Overrides.
+    pub others: Vec<u64> = []
+    /// One per exe path.
+    pub graphics: Vec<GraphicsEdit> = []
+}
+
+/// Reads what Windows has for the exes of the listed games, and every other Priority Override there is.
+/// Repeated names, in any case, give one entry.
+pub fn PendingChanges.load(root: gpm.win.Key, exes: [str]) -> PendingChanges needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    let p = PendingChanges {}
+    for exe in exes { if p.find(exe).is_none() { p.track(gpm.priority.read(root, exe)?) } }
+    for now in gpm.priority.read_all(root)? {
+        if p.find(now.exe).is_some() { continue }
+        p.others.push(p.overrides.len())
+        p.track(now.clone())
+    }
+    p
+}
+
+priv fn PendingChanges.track(mut p: PendingChanges, move now: gpm.priority.PriorityOverride) {
+    p.overrides.push(Edit { cpu: now.cpu, io: now.io, now: move now })
+}
+
+pub fn PendingChanges.find(p: PendingChanges, exe: str) -> Option<u64> {
+    let name = std.text.lower(exe)
+    for i in 0..p.overrides.len() { if p.overrides[i].now.exe == name { return .Some(i) } }
+    .None
+}
+
+pub fn PendingChanges.count(p: PendingChanges) -> u64 {
+    let n: u64 = 0
+    for e in p.overrides { if e.is_pending() { n += 1 } }
+    for e in p.graphics { if e.is_pending() { n += 1 } }
+    n
+}
+
+/// Goes back to what GPM last read from Windows. Nothing is written or read.
+pub fn PendingChanges.discard(mut p: PendingChanges) {
+    for i in 0..p.overrides.len() {
+        p.overrides[i].cpu = p.overrides[i].now.cpu
+        p.overrides[i].io = p.overrides[i].now.io
+        p.overrides[i].error = .None
+    }
+    p.discard_graphics()
+}
+
+/// The batch for the Elevated Worker. Both values of an exe go together, because a missing one
+/// means Default and would be removed.
+pub fn PendingChanges.batch(p: PendingChanges) -> Vec<gpm.worker.Op> {
+    let ops: Vec<gpm.worker.Op> = []
+    for e in p.overrides {
+        if !e.is_pending() { continue }
+        ops.push(gpm.worker.Op { exe: .Some(e.now.exe.clone()), cpu: widen(e.cpu), io: widen(e.io) })
+    }
+    ops
+}
+
+priv fn widen(value: Option<u32>) -> Option<i64> { if value is .Some(v) { .Some(v.to_i64()) } else { .None } }
+
+/// What the registry says about one exe after an Apply, or why it could not be read.
+pub enum Reread { Now(gpm.priority.PriorityOverride), Failed { exe: str, why: str } }
+
+pub enum Applied {
+    /// The user said no to UAC: nothing ran.
+    Declined
+    Ran { report: gpm.worker.Report, reads: Vec<Reread> }
+}
+
+/// Writes `ops` to `ops_path` and runs the Elevated Worker on it. Blocks until it ends, so it
+/// belongs in the background; `PendingChanges.settle` takes the result on the UI loop.
+///
+/// The registry is read again even when the batch was refused: a worker that died may have written
+/// part of it, and only the registry knows (ADR 0004).
+pub fn apply(ops: Vec<gpm.worker.Op>, ops_path: str) -> Applied needs { std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker } {
+    let report = try {
+        std.sys.write_text(ops_path, std.json.encode(ops))?
+        let .Some(code) = gpm.win.ElevatedWorker.run(ops_path)? else { return .Declined }
+        let path = gpm.worker.report_path(ops_path)
+        if std.sys.Fs.exists(path)? {
+            std.json.decode<gpm.worker.Report>(std.sys.Fs.read_text(path)?)?
+        } else {
+            gpm.worker.Report.rejected("worker exited with code $code without a report")
+        }
+    } catch {
+        std.sys.IoError { path, kind } => gpm.worker.Report.rejected("$path: $kind")
+        gpm.win.LaunchError { code } => gpm.worker.Report.rejected("the worker could not be started: error $code")
+        std.Malformed { .. } => gpm.worker.Report.rejected("the worker's report is damaged")
+        std.json.Bad { .. } => gpm.worker.Report.rejected("the worker's report is damaged")
+    }
+    let reads: Vec<Reread> = []
+    for op in ops {
+        let exe = op.exe ?? ""
+        reads.push(try { .Now(gpm.priority.read(gpm.priority.ifeo(), exe)?) } catch {
+            gpm.win.RegError { code } => .Failed { exe: exe.clone(), why: gpm.win.reg_error_text(code) }
+        })
+    }
+    .Ran { report: move report, reads: move reads }
+}
+
+/// Takes in what an Apply did. What still differs from the registry stays pending, and so does an
+/// edit made while the worker ran. Returns the exes whose value changed: GPM manages them now.
+pub fn PendingChanges.settle(mut p: PendingChanges, report: gpm.worker.Report, reads: Vec<Reread>) -> Vec<str> {
+    let changed: Vec<str> = []
+    for r in reads {
+        let exe = match r { .Now(now) => now.exe.clone(), .Failed { exe, .. } => exe.clone() }
+        let .Some(i) = p.find(exe) else { continue }
+        p.overrides[i].error = .None
+        // The reason of a refused batch is not about one exe; the status bar shows it.
+        if !report.batch_rejected {
+            for o in report.results { if !o.success && std.text.lower(o.exe) == exe { p.overrides[i].error = o.error.clone() } }
+        }
+        match r {
+            .Now(now) => {
+                if now.cpu != p.overrides[i].now.cpu || now.io != p.overrides[i].now.io { changed.push(move exe) }
+                p.overrides[i].now = now.clone()
+            }
+            .Failed { why, .. } => if p.overrides[i].error.is_none() { p.overrides[i].error = .Some(why.clone()) }
+        }
+    }
+    changed
+}

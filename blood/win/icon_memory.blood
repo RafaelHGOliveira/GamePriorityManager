@@ -1,0 +1,34 @@
+/// In-memory `ExeIcons` for tests.
+namespace gpm.win
+
+/// Steers `ExeIcons.Memory`.
+pub service IconFiles {
+    /// From now on this exe is not there.
+    fn remove(exe: str)
+    fn restore(exe: str)
+    /// Every exe read so far, in order.
+    fn reads() -> Vec<str>
+}
+
+priv struct IconDisk { gone: Vec<str>, reads: Vec<str> }
+
+/// Every exe has an icon, whose "pixels" are the path itself.
+pub layer ExeIcons.Memory: ExeIcons, IconFiles {
+    let state: Shared<Mutex<IconDisk>> = Shared.new_mutex<IconDisk>(IconDisk { gone: [], reads: [] })
+
+    fn remove(exe: str) { state.with_mutex { mut d => d.gone.push(exe.clone()) } }
+    fn restore(exe: str) {
+        state.with_mutex { mut d =>
+            let left: Vec<str> = []
+            for g in d.gone { if g != exe { left.push(g.clone()) } }
+            d.gone = move left
+        }
+    }
+    fn reads() -> Vec<str> { state.with_mutex { mut d => d.reads.clone() } }
+    fn read(exe: str) -> Option<Icon> {
+        state.with_mutex { mut d =>
+            d.reads.push(exe.clone())
+            if d.gone.contains(exe) { .None } else { .Some(Icon { rgba: std.bytes.of_str(exe), size: 1 }) }
+        }
+    }
+}

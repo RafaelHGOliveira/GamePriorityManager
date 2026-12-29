@@ -1,0 +1,136 @@
+/// The icons of the rows in view and next to it. `ui` holds 256 images at most and reading an icon
+/// takes milliseconds, so only those exes are read, on a thread of their own, and the image that has
+/// been away the longest gives its place to the next one.
+///
+/// The caller of the UI loop asks for work with `wanted_icons` after each frame, runs `read_icons`
+/// elsewhere, and puts what `finish_icons` answers in the window.
+namespace gpm.app
+
+/// How many images are held: more than are ever wanted at once, and under the 256 of `ui`.
+pub const ICON_SLOTS: u64 = 200
+/// How many exes are read before looking again at which rows are in view.
+pub const ICON_BATCH: u64 = 8
+/// Rows above and below the view whose icons are read too. New images cost a redraw of the whole
+/// window: this lets a scroll bring them a full batch at a time, before their rows show.
+priv const ICON_AHEAD: f32 = 12.0
+
+/// One exe, for as long as the app is open.
+priv struct ExeIcon {
+    path: str
+    slot: Option<u64> = .None
+    /// It was read and has none.
+    missing: bool = false
+    /// `Icons.now` when it was last in view or next to it.
+    seen: u64 = 0
+}
+
+@derive(Copy)
+priv struct IconSlot { owner: u64, image: ui.ImageId }
+
+pub struct Icons {
+    exes: Vec<ExeIcon> = []
+    /// Lowercase path to its place in `exes`.
+    by_path: Map<str, u64> = Map.new()
+    slots: Vec<IconSlot> = []
+    /// Being read now. One batch at a time, so no exe is read or uploaded twice at once.
+    batch: Vec<u64> = []
+    now: u64 = 0
+}
+
+/// Pixels to put in the window, in place of `old` unless that is none.
+pub struct IconUpload { pub slot: u64, pub old: ui.ImageId, pub icon: gpm.win.Icon }
+
+/// The place of `path` in `exes`, for `Row.icon`.
+fn Icons.entry(mut c: Icons, path: str) -> u64 {
+    let key = std.text.lower(path)
+    if c.by_path.lookup(key) is .Some(k) { return k }
+    let k = c.exes.len()
+    c.exes.push(ExeIcon { path: path.clone() })
+    c.by_path.insert(move key, k)
+    k
+}
+
+/// A new load tries again what had no icon: the game may have been installed since.
+fn Icons.retry_missing(mut c: Icons) { for k in 0..c.exes.len() { c.exes[k].missing = false } }
+
+/// The image for `Row.icon`; none until it is there.
+fn Icons.image(c: Icons, icon: Option<u64>) -> ui.ImageId {
+    let .Some(k) = icon else { return ui.ImageId.none() }
+    let .Some(slot) = c.exes[k].slot else { return ui.ImageId.none() }
+    c.slots[slot].image
+}
+
+/// The next exes to read: the ones in view first. Rows next to the view wait until they fill a batch.
+/// Empty while the last ones are being read.
+pub fn State.wanted_icons(mut s: State, w: ui.Scene<Msg>) -> Vec<str> {
+    if !s.icons.batch.is_empty() { return [] }
+    let .Some(list) = w.rect_of(list_id()) else { return [] }
+    s.icons.now += 1
+    let ahead = ICON_AHEAD * ROW_PITCH
+    let in_view: Vec<u64> = []
+    let near: Vec<u64> = []
+    // Computed and not asked of `ui`, because the rows next to the view may not be drawn.
+    let start = list.y - w.eph.scroll_at(list_id(), w.now_ns).x
+    let listed = s.listed()
+    for n in 0..listed.len() {
+        let i = listed[n]
+        let top = start + row_top(n)
+        if top >= list.y + list.h + ahead { break }
+        if top + ROW_H <= list.y - ahead { continue }
+        let .Some(k) = s.rows[i].icon else { continue }
+        s.icons.exes[k].seen = s.icons.now
+        if s.icons.exes[k].slot.is_some() || s.icons.exes[k].missing { continue }
+        if top + ROW_H > list.y && top < list.y + list.h { in_view.push(k) } else { near.push(k) }
+    }
+    let must = !in_view.is_empty()
+    for k in near { in_view.push(k) }
+    for k in in_view {
+        if s.icons.batch.len() == ICON_BATCH { break }
+        if !s.icons.batch.contains(k) { s.icons.batch.push(k) }
+    }
+    if !must && s.icons.batch.len() < ICON_BATCH { s.icons.batch = [] }
+    let out: Vec<str> = []
+    for k in s.icons.batch { out.push(s.icons.exes[k].path.clone()) }
+    out
+}
+
+/// In the order asked. Slow: it reads the exes.
+pub fn read_icons(exes: Vec<str>) -> Vec<Option<gpm.win.Icon>> needs { gpm.win.ExeIcons } {
+    let out: Vec<Option<gpm.win.Icon>> = []
+    for exe in exes { out.push(gpm.win.ExeIcons.read(exe)) }
+    out
+}
+
+/// Takes what `read_icons` gave. Each upload has to be answered with `icon_uploaded`.
+pub fn State.finish_icons(mut s: State, read: Vec<Option<gpm.win.Icon>>) -> Vec<IconUpload> {
+    let out: Vec<IconUpload> = []
+    for n in 0..s.icons.batch.len() {
+        let k = s.icons.batch[n]
+        if read[n] is .Some(icon) {
+            let slot = s.icons.free_slot(k)
+            s.icons.exes[k].slot = .Some(slot)
+            out.push(IconUpload { slot, old: s.icons.slots[slot].image, icon: icon.clone() })
+        } else { s.icons.exes[k].missing = true }
+    }
+    s.icons.batch = []
+    out
+}
+
+/// `image` is none when the window did not take it. That exe is left without an icon.
+pub fn State.icon_uploaded(mut s: State, slot: u64, image: ui.ImageId) {
+    s.icons.slots[slot].image = image
+    if image.is_none() { s.icons.exes[s.icons.slots[slot].owner].missing = true }
+}
+
+/// A slot for exe `k`: a new one, or the one out of view the longest.
+priv fn Icons.free_slot(mut c: Icons, k: u64) -> u64 {
+    if c.slots.len() < ICON_SLOTS {
+        c.slots.push(IconSlot { owner: k, image: ui.ImageId.none() })
+        return c.slots.len() - 1
+    }
+    let oldest: u64 = 0
+    for n in 1..c.slots.len() { if c.exes[c.slots[n].owner].seen < c.exes[c.slots[oldest].owner].seen { oldest = n } }
+    c.exes[c.slots[oldest].owner].slot = .None
+    c.slots[oldest].owner = k
+    oldest
+}

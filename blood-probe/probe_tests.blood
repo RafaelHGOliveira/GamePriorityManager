@@ -1,0 +1,29 @@
+/// The expected text is what the C# probe printed.
+namespace probe.probe_tests
+
+test "the report names the exe, its CPU priority class and its I/O priority" {
+    let text = probe.report("C:\\Games\\eldenring.exe", 0x4000, .Value(2))
+    assert text == "Process:            eldenring.exe\r\nCPU priority class: BelowNormal\r\nIO priority:        2 (0=VeryLow 1=Low 2=Normal 3=High)\r\n"
+}
+
+test "every CPU priority class has its name" {
+    assert probe.class_name(0x40) == "Idle"
+    assert probe.class_name(0x4000) == "BelowNormal"
+    assert probe.class_name(0x20) == "Normal"
+    assert probe.class_name(0x8000) == "AboveNormal"
+    assert probe.class_name(0x80) == "High"
+    assert probe.class_name(0x100) == "RealTime"
+}
+
+test "a refused I/O query shows its NTSTATUS" {
+    let text = probe.report("a.exe", 0x20, .Refused(0xc000_0022))
+    assert text.ends_with("IO priority:        query failed (NTSTATUS 0xC0000022)\r\n")
+}
+
+test "Windows answers for the running process" {
+    provide { probe.Windows } {
+        let text = probe.own_report()
+        assert text.contains(".exe\r\nCPU priority class: ")
+        assert !text.contains("query failed") && !text.contains("unknown")
+    }
+}

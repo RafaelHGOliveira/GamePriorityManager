@@ -1,0 +1,276 @@
+/// Apply through the running app. The worker is the real one, in this process, on fake files and a
+/// fake registry; a test decides when it runs, which is when a person would answer UAC.
+namespace gpm.app.app_tests
+
+/// Clicks Apply. Nothing has run yet: the prompt is up.
+fn Running.click_apply(mut r: Running) { r.click(root().child("bar").child("apply")) }
+
+/// What the second thread does, and the UI loop taking the result.
+fn Running.work(mut r: Running) needs { std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker } {
+    let .Some(job) = r.state.take_job() else { assert false; return }
+    r.end(job)
+}
+
+fn Running.apply(mut r: Running) needs { std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker } {
+    r.click_apply()
+    r.work()
+}
+
+fn Running.status(r: Running) -> str { r.text(root().child("bar").child("status")) ?? "?" }
+
+fn managed() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } { gpm.library.Config.load("C:\\GPM\\games.json")?.managed_exes }
+
+fn cpu_of(exe: str) -> Option<u32> needs { gpm.win.Registry } fails { gpm.win.RegError } { gpm.priority.read(gpm.priority.ifeo(), exe)?.cpu }
+
+/// The error of row `i`, read with the mouse on its dot.
+fn Running.row_error(mut r: Running, i: u64) -> Option<str> {
+    let .Some(at) = r.scene.rect_of(cell(i, "dot")) else { return .None }
+    r.input(.Move { x: 40.0, y: 5.0 })
+    r.input(.Move { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+    r.text(gpm.app.hint_box().child("text"))
+}
+
+test "Apply writes every change behind one prompt and nothing stays pending" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a", "b", "c"])?
+        r.choose(0, 5)
+        r.choose(1, 1)
+        r.apply()
+        assert gpm.win.WorkerControl.prompts() == 1
+        assert cpu_of("a.exe")? == .Some(3) && cpu_of("b.exe")? == .Some(1) && cpu_of("c.exe")? == .None
+        assert gpm.win.MemoryRegistry.dump().len() == 2
+        assert r.count() == "0 pending" && !r.has_dot(0) && r.status() == ""
+        assert managed()? == ["a.exe", "b.exe"]
+        // The Manual Games are still there.
+        assert gpm.library.Config.load("C:\\GPM\\games.json")?.manual_games.len() == 3
+    }
+}
+
+test "nothing pending raises no prompt" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.click_apply()
+        assert r.state.take_job() is .None && !r.state.applying
+        assert gpm.win.WorkerControl.prompts() == 0
+    }
+}
+
+test "Default removes the override" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        gpm.priority.write(gpm.priority.ifeo(), "a.exe", .Some(3), .None)?
+        let r = start(["a"])?
+        r.choose(0, 0)
+        r.apply()
+        assert gpm.win.MemoryRegistry.dump().is_empty() && r.count() == "0 pending"
+    }
+}
+
+test "changing only the CPU priority keeps the I/O value" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        gpm.priority.write(gpm.priority.ifeo(), "a.exe", .Some(5), .Some(1))?
+        let r = start(["a"])?
+        r.choose(0, 5)
+        r.apply()
+        assert gpm.priority.read(gpm.priority.ifeo(), "a.exe")? == gpm.priority.PriorityOverride { exe: "a.exe", cpu: .Some(3), io: .Some(1) }
+    }
+}
+
+test "a declined prompt keeps the changes and says so; Discard clears the message" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.choose(0, 5)
+        gpm.win.WorkerControl.next(.Decline)
+        r.apply()
+        assert r.status() == "Apply cancelled" && r.count() == "1 pending" && r.cpu(0) == .Some("High")
+        assert gpm.win.MemoryRegistry.dump().is_empty() && managed()?.is_empty()
+        r.click(root().child("bar").child("discard"))
+        assert r.status() == "" && r.count() == "0 pending"
+    }
+}
+
+test "a write that fails stays pending with its error, and a retry clears it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["bad", "good"])?
+        r.choose(0, 5)
+        r.choose(1, 5)
+        gpm.win.MemoryRegistry.deny("bad.exe", "CpuPriorityClass")
+        r.apply()
+        assert r.count() == "1 pending" && r.has_dot(0) && !r.has_dot(1) && r.status() == ""
+        assert r.row_error(0) == .Some("access denied")
+        assert managed()? == ["good.exe"]
+        gpm.win.MemoryRegistry.deny("", "")
+        r.apply()
+        assert r.count() == "0 pending" && !r.has_dot(0)
+        assert managed()? == ["good.exe", "bad.exe"]
+    }
+}
+
+test "Discard clears the errors of the rows" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["bad"])?
+        r.choose(0, 5)
+        gpm.win.MemoryRegistry.deny("bad.exe", "CpuPriorityClass")
+        r.apply()
+        r.click(root().child("bar").child("discard"))
+        r.choose(0, 5)
+        assert r.has_dot(0) && r.row_error(0) == .None
+    }
+}
+
+test "a write that fails halfway is recorded as managed, because the registry changed" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.choose(0, 5)
+        gpm.win.MemoryRegistry.deny("a.exe", "IoPriority")
+        r.apply()
+        assert cpu_of("a.exe")? == .Some(3) && managed()? == ["a.exe"]
+        // The CPU value landed and the I/O one was already right: nothing is left to apply.
+        assert r.count() == "0 pending"
+    }
+}
+
+test "a refused batch writes nothing, stays pending and gives the reason once" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        // The app never offers Realtime: a tampered state stands in for a tampered file.
+        r.state.changes.overrides[0].cpu = .Some(4)
+        r.scene.invalidate()
+        r.frame()
+        r.apply()
+        assert r.status() == "Apply failed: invalid cpu value 4 for a.exe. Rows still marked pending were not written."
+        assert r.count() == "1 pending" && r.row_error(0) == .None
+        assert gpm.win.MemoryRegistry.dump().is_empty() && managed()?.is_empty()
+        r.choose(0, 5)
+        r.apply()
+        assert r.status() == "" && r.count() == "0 pending"
+    }
+}
+
+test "a long failure message stays inside the window and off the buttons" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(["a"])?
+        r.state.status = "Apply failed: C:\\Users\\someone with a long name\\AppData\\Local\\Temp\\gpm-ops-12345-1234567890123-1.json: No such file or directory. Rows still marked pending were not written."
+        r.scene.invalidate()
+        r.frame()
+        let .Some(text) = r.scene.rect_of(root().child("bar").child("status")) else { assert false; return }
+        let .Some(discard) = r.scene.rect_of(root().child("bar").child("discard")) else { assert false; return }
+        let .Some(apply) = r.scene.rect_of(root().child("bar").child("apply")) else { assert false; return }
+        assert text.x + text.w <= discard.x && text.y >= 0.0 && text.y + text.h <= gpm.app.HEIGHT
+        assert apply.x + apply.w <= gpm.app.WIDTH && apply.y + apply.h <= gpm.app.HEIGHT
+    }
+}
+
+test "a worker that dies after writing shows what landed" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.choose(0, 5)
+        gpm.win.WorkerControl.next(.Die)
+        r.apply()
+        assert r.status() == "Apply failed: worker exited with code 4 without a report. Rows still marked pending were not written."
+        assert r.count() == "0 pending" && r.cpu(0) == .Some("High") && managed()? == ["a.exe"]
+    }
+}
+
+test "a worker that does not start, or an ops file that cannot be written, is explained" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.choose(0, 5)
+        gpm.win.WorkerControl.next(.Fail)
+        r.apply()
+        assert r.status().starts_with("Apply failed: the worker could not be started") && r.count() == "1 pending"
+
+        gpm.win.WorkerControl.next(.Accept)
+        std.sys.Fs.make_dir_all("C:\\Temp\\gpm-ops-2.json")?
+        r.apply()
+        assert r.status().starts_with("Apply failed: ") && r.count() == "1 pending"
+        assert gpm.win.WorkerControl.prompts() == 1
+    }
+}
+
+test "while the worker runs the app goes on: Apply waits, edits stay pending" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a", "b"])?
+        r.choose(0, 5)
+        r.click_apply()
+        assert r.state.applying
+        let .Some(job) = r.state.take_job() else { assert false; return }
+
+        r.click_apply()
+        assert r.state.take_job() is .None
+        r.choose(0, 1)
+        r.choose(1, 2)
+        assert r.count() == "2 pending"
+
+        let done = job.run()
+        r.state.finish(done)
+        r.scene.invalidate()
+        r.frame()
+        assert cpu_of("a.exe")? == .Some(3) && cpu_of("b.exe")? == .None
+        assert r.cpu(0) == .Some("Idle") && r.cpu(1) == .Some("Below Normal") && r.count() == "2 pending"
+        r.apply()
+        assert cpu_of("a.exe")? == .Some(1) && cpu_of("b.exe")? == .Some(5) && r.count() == "0 pending"
+    }
+}
+
+test "settings saved while the worker ran survive" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.choose(0, 5)
+        r.click_apply()
+        let c = gpm.library.Config.load("C:\\GPM\\games.json")?
+        c.theme = "light"
+        c.managed_exes.push("A.EXE")
+        c.save("C:\\GPM\\games.json")?
+        r.work()
+        let after = gpm.library.Config.load("C:\\GPM\\games.json")?
+        assert after.theme == "light" && after.managed_exes == ["A.EXE"]
+    }
+}
+
+test "Apply works by keyboard and keeps the focus" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.choose(0, 5)
+        // Past the GPU of the row, the Other Overrides and Discard.
+        for _ in 0..4 { r.press(.Tab) }
+        assert r.scene.focused() == root().child("bar").child("apply")
+        r.press(.Enter)
+        r.work()
+        assert cpu_of("a.exe")? == .Some(3)
+        assert r.scene.focused() == root().child("bar").child("apply")
+    }
+}
+
+test "a games.json that cannot be saved does not hide why the Apply failed" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        std.sys.Fs.remove("C:\\GPM\\games.json")?
+        std.sys.Fs.make_dir_all("C:\\GPM\\games.json")?
+        r.choose(0, 5)
+        gpm.win.WorkerControl.next(.Die)
+        r.apply()
+        let failed = "Apply failed: worker exited with code 4 without a report. Rows still marked pending were not written."
+        assert r.status().starts_with("$failed games.json could not be saved: C:\\GPM\\games.json: ")
+        gpm.win.WorkerControl.next(.Accept)
+        r.choose(0, 1)
+        r.apply()
+        assert r.status().starts_with("Applied, but games.json could not be saved: C:\\GPM\\games.json: ")
+    }
+}
+
+test "a worker report that cannot be read, or is damaged, is explained, and the registry says what landed" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.choose(0, 5)
+        gpm.win.WorkerControl.next(.HideReport)
+        r.apply()
+        assert r.status().starts_with("Apply failed: C:\\Temp\\gpm-ops-1.result.json: ")
+        assert r.status().ends_with(". Rows still marked pending were not written.")
+        assert r.count() == "0 pending" && r.cpu(0) == .Some("High") && managed()? == ["a.exe"] && !r.state.applying
+        r.choose(0, 1)
+        gpm.win.WorkerControl.next(.CutReport)
+        r.apply()
+        assert r.status() == "Apply failed: the worker's report is damaged. Rows still marked pending were not written."
+        assert r.count() == "0 pending" && r.cpu(0) == .Some("Idle")
+    }
+}

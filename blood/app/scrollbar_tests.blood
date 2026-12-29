@@ -1,0 +1,132 @@
+/// The scroll bars: where the thumb is, and what the mouse does with it.
+namespace gpm.app.app_tests
+
+fn thumb_of(list: gpm.app.List) -> ui.Id { list.rail().child("thumb") }
+
+/// The thumb is inside its list, as far down as the list is scrolled. Answers how far, from 0 to 1.
+fn Running.check_thumb(r: Running, list: gpm.app.List, rows: u64) -> f32 {
+    let .Some(thumb) = r.scene.rect_of(thumb_of(list)) else { assert false; return 0.0 }
+    let .Some(place) = r.scene.rect_of(list.id()) else { assert false; return 0.0 }
+    assert thumb.y >= place.y - 0.1 && thumb.y + thumb.h <= place.y + place.h + 0.1
+    assert thumb.x >= place.x + place.w - 8.0 && thumb.x + thumb.w <= place.x + place.w
+    let part = (thumb.y - place.y) / (place.h - thumb.h)
+    let most = rows.to_f32() * 42.0 - 2.0 - place.h
+    assert (part - r.scene.scroll_of(list.id()) / most).abs() < 0.001
+    // Places are sums of fractions, so the top is only nearly 0.
+    if part.abs() < 0.0001 { 0.0 } else { part }
+}
+
+test "the thumb follows the list, and is as tall as the part of it that shows" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(many())?
+        assert r.check_thumb(.Games, 60) == 0.0
+        let .Some(thumb) = r.scene.rect_of(thumb_of(.Games)) else { assert false; return }
+        let .Some(list) = r.scene.rect_of(gpm.app.list_id()) else { assert false; return }
+        assert (thumb.h / list.h - list.h / (60.0 * 42.0 - 2.0)).abs() < 0.01
+        let last: f32 = 0.0
+        for _ in 0..4 {
+            r.wheel(300.0)
+            let part = r.check_thumb(.Games, 60)
+            assert part > last
+            last = part
+        }
+        r.wheel(1_000_000.0)
+        assert r.check_thumb(.Games, 60) > 0.999
+        // Up and Down take it along.
+        r.wheel(-1_000_000.0)
+        assert r.check_thumb(.Games, 60) == 0.0
+        r.focus_first()
+        for _ in 0..30 { r.step(.Down) }
+        assert r.check_thumb(.Games, 60) > 0.3
+        r.input(.Resize { width: gpm.app.WIDTH, height: 900.0 })
+        r.wheel(1_000_000.0)
+        assert r.check_thumb(.Games, 60) > 0.999
+    }
+}
+
+test "a list that fits has no bar" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        set_others()?
+        let r = start(many())?
+        r.click(gpm.app.others_toggle())
+        assert r.scene.rect_of(thumb_of(.Others)).is_none() && r.scene.rect_of(thumb_of(.Games)).is_some()
+        r.input(.Focus { id: search_field() })
+        r.input(.Commit { text: "game 10" })
+        assert r.rows().len() < 11 && r.scene.rect_of(thumb_of(.Games)).is_some()
+        r.input(.Commit { text: "1" })
+        assert r.rows().len() == 1 && r.scene.rect_of(thumb_of(.Games)).is_none()
+    }
+}
+
+/// Presses the thumb and moves the mouse, in two steps, to `dy` from there. Leaves it pressed.
+fn Running.pull(mut r: Running, list: gpm.app.List, dy: f32) -> (f32, f32) {
+    let .Some(at) = r.scene.rect_of(thumb_of(list)) else { assert false; return (0.0, 0.0) }
+    let x = at.x + at.w / 2.0
+    let y = at.y + at.h / 2.0
+    r.input(.Move { x, y })
+    r.input(.Down { x, y })
+    r.input(.Move { x, y: y + dy / 2.0 })
+    // Off the bar: the button is still down.
+    r.input(.Move { x: x - 200.0, y: y + dy })
+    (x - 200.0, y + dy)
+}
+
+test "dragging the thumb scrolls the list, and changes nothing else" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(many())?
+        r.wheel(200.0)
+        let .Some(before) = r.scene.rect_of(thumb_of(.Games)) else { assert false; return }
+        let (x, y) = r.pull(.Games, 100.0)
+        let .Some(after) = r.scene.rect_of(thumb_of(.Games)) else { assert false; return }
+        assert (after.y - before.y - 100.0).abs() < 0.5
+        let _ = r.check_thumb(.Games, 60)
+        assert r.check_view(all_of(r)) > 8
+        r.input(.Move { x, y: y + 5000.0 })
+        assert r.check_thumb(.Games, 60) > 0.999 && r.is_in_view(59)
+        r.input(.Move { x, y: y - 5000.0 })
+        assert r.check_thumb(.Games, 60) == 0.0
+        r.input(.Up { x, y: y - 5000.0 })
+        // It was let go.
+        r.input(.Move { x, y })
+        assert r.check_thumb(.Games, 60) == 0.0
+        assert r.count() == "0 pending" && r.state.menu.is_none()
+        let _ = r.pull(.Games, 50.0)
+        assert r.check_thumb(.Games, 60) > 0.1
+    }
+}
+
+test "a drag ends when its bar goes away" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(many())?
+        let (x, y) = r.pull(.Games, 100.0)
+        r.input(.Focus { id: search_field() })
+        r.input(.Commit { text: "game 101" })
+        assert r.scene.rect_of(thumb_of(.Games)).is_none()
+        r.input(.Up { x, y })
+        for _ in 0..8 { r.press(.Backspace) }
+        assert r.state.search == ""
+        r.wheel(-1_000_000.0)
+        assert r.check_thumb(.Games, 60) == 0.0
+        r.wheel(84.0)
+        assert r.scene.scroll_of(gpm.app.list_id()) == 84.0
+    }
+}
+
+test "Other Overrides have a bar too, and the wheel works over both" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        for i in 0..30 { gpm.priority.write(gpm.priority.ifeo(), "tool${10 + i}.exe", .Some(5), .None)? }
+        let r = start(many())?
+        r.click(gpm.app.others_toggle())
+        assert r.check_thumb(.Others, 30) == 0.0
+        let (x, y) = r.pull(.Others, 60.0)
+        r.input(.Up { x, y })
+        assert r.check_thumb(.Others, 30) > 0.4 && r.check_thumb(.Games, 60) == 0.0
+        for (list, rows) in [(gpm.app.List.Games, 60u64), (gpm.app.List.Others, 30)] {
+            let was = r.check_thumb(list, rows)
+            let scrolled = r.scene.scroll_of(list.id())
+            let .Some(at) = r.scene.rect_of(thumb_of(list)) else { assert false; return }
+            r.input(.Wheel { x: at.x + 3.0, y: at.y + 5.0, dy: 84.0 })
+            assert r.scene.scroll_of(list.id()) == scrolled + 84.0 && r.check_thumb(list, rows) > was
+        }
+    }
+}

@@ -1,0 +1,96 @@
+/// The part of Pending Changes about Graphics Preferences: one per exe path, so Linked Rows keep
+/// their own (ADR 0001), and written by the app itself, never by the Elevated Worker.
+namespace gpm.changes
+
+/// One Graphics Preference being edited. `now` is what GPM last read from Windows.
+pub struct GraphicsEdit {
+    pub path: str
+    pub now: gpm.graphics.Preference
+    pub picked: gpm.graphics.Preference
+    /// Why the last Apply could not write it.
+    pub error: Option<str> = .None
+}
+
+pub fn GraphicsEdit.is_pending(e: GraphicsEdit) -> bool { e.picked != e.now }
+
+/// Reads what Windows has for these paths; repeated paths, in any case, give one entry.
+pub fn PendingChanges.load_graphics(mut p: PendingChanges, root: gpm.win.Key, paths: [str]) needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    for path in paths {
+        if p.find_graphics(path).is_some() { continue }
+        let now = gpm.graphics.read(root, path)?
+        p.graphics.push(GraphicsEdit { path: path.clone(), now, picked: now })
+    }
+}
+
+/// An exe the user showed for an Other Override. Windows had no Graphics Preference for a file at this
+/// path, or the load would have found it, so nothing is read here.
+pub fn PendingChanges.add_graphics(mut p: PendingChanges, path: str) -> u64 {
+    if p.find_graphics(path) is .Some(i) { return i }
+    p.graphics.push(GraphicsEdit { path: path.clone(), now: gpm.graphics.Preference {}, picked: gpm.graphics.Preference {} })
+    p.graphics.len() - 1
+}
+
+pub fn PendingChanges.find_graphics(p: PendingChanges, path: str) -> Option<u64> {
+    let wanted = std.text.lower(path)
+    for i in 0..p.graphics.len() { if std.text.lower(p.graphics[i].path) == wanted { return .Some(i) } }
+    .None
+}
+
+fn PendingChanges.discard_graphics(mut p: PendingChanges) {
+    for i in 0..p.graphics.len() {
+        p.graphics[i].picked = p.graphics[i].now
+        p.graphics[i].error = .None
+    }
+}
+
+pub struct GraphicsWrite { pub path: str, pub picked: gpm.graphics.Preference }
+
+/// What became of one write.
+pub struct GraphicsResult {
+    pub path: str
+    pub written: bool
+    /// Why it was not written, or could not be read again.
+    pub error: Option<str>
+    /// What the registry says afterwards; `.None` when it could not be read.
+    pub now: Option<gpm.graphics.Preference>
+}
+
+pub fn PendingChanges.graphics_batch(p: PendingChanges) -> Vec<GraphicsWrite> {
+    let out: Vec<GraphicsWrite> = []
+    for e in p.graphics { if e.is_pending() { out.push(GraphicsWrite { path: e.path.clone(), picked: e.picked }) } }
+    out
+}
+
+/// Writes each one and reads it again. One that fails does not stop the others. Belongs in the
+/// background; `PendingChanges.settle_graphics` takes the results on the UI loop.
+pub fn write_graphics(root: gpm.win.Key, writes: Vec<GraphicsWrite>) -> Vec<GraphicsResult> needs { gpm.win.Registry } {
+    let out: Vec<GraphicsResult> = []
+    for w in writes {
+        let result = GraphicsResult { path: w.path.clone(), written: false, error: .None, now: .None }
+        try {
+            gpm.graphics.write(root, w.path, w.picked)?
+            result.written = true
+        } catch {
+            gpm.win.RegError { code } => result.error = .Some(gpm.win.reg_error_text(code))
+            gpm.graphics.Refused { why } => result.error = .Some(why.clone())
+        }
+        try { result.now = .Some(gpm.graphics.read(root, w.path)?) } catch {
+            gpm.win.RegError { code } => if result.error.is_none() { result.error = .Some(gpm.win.reg_error_text(code)) }
+        }
+        out.push(move result)
+    }
+    out
+}
+
+/// Takes in what `write_graphics` did. What still differs from the registry stays pending, and so
+/// does an edit made meanwhile. True when at least one was written.
+pub fn PendingChanges.settle_graphics(mut p: PendingChanges, results: Vec<GraphicsResult>) -> bool {
+    let wrote = false
+    for r in results {
+        if r.written { wrote = true }
+        let .Some(i) = p.find_graphics(r.path) else { continue }
+        p.graphics[i].error = r.error.clone()
+        if r.now is .Some(now) { p.graphics[i].now = now }
+    }
+    wrote
+}

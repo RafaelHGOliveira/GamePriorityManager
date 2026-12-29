@@ -1,0 +1,113 @@
+/// Starting a program through the shell, which is the only way to ask for elevation (ADR 0003:
+/// the UI never elevates, it relaunches this same exe as the Elevated Worker).
+namespace gpm.win
+
+pub shareable extern service Shell {
+    priv fn execute(mut info: ExecuteInfo) -> i32 = "ShellExecuteExW"
+    priv fn alloc(flags: u32, bytes: u64) -> u64 = "LocalAlloc"
+    fn free(mem: u64) -> u64 = "LocalFree"
+    /// Copies into memory from `alloc`, whose address a struct field can hold.
+    priv fn copy(dst: u64, @ptr src: [u16], len: i32) -> u64 = "lstrcpynW"
+    priv fn last_error() -> u32 = "GetLastError"
+    priv fn wait_for(handle: u64, timeout_ms: u32) -> u32 = "WaitForSingleObject"
+    priv fn exit_code(handle: u64, mut code: u32) -> i32 = "GetExitCodeProcess"
+    priv fn close(handle: u64) -> i32 = "CloseHandle"
+    priv fn module_path(module: u64, @ptr mut out: [u16], len: u32) -> u32 = "GetModuleFileNameW"
+}
+
+/// SHELLEXECUTEINFOW (112 bytes on x64). Handles and pointers are plain addresses.
+@repr(C)
+priv struct ExecuteInfo {
+    size: u32
+    mask: u32
+    hwnd: u64
+    verb: u64
+    file: u64
+    params: u64
+    directory: u64
+    show: i32
+    instance: u64
+    id_list: u64
+    class: u64
+    class_key: u64
+    hotkey: u32
+    icon: u64
+    process: u64
+}
+
+@derive(Copy, Eq, Show)
+pub struct LaunchError { pub code: u32 }
+
+/// A started program. `wait` consumes it, so its handle is always closed.
+pub linear struct Process { priv handle: u64 }
+
+priv const ERROR_CANCELLED: u32 = 1223
+priv const SEE_MASK_NOCLOSEPROCESS: u32 = 0x0000_0040
+priv const SEE_MASK_NOASYNC: u32 = 0x0000_0100
+priv const SEE_MASK_FLAG_NO_UI: u32 = 0x0000_0400
+priv const INFINITE: u32 = 0xffff_ffff
+priv const MAX_PATH_UNITS: u64 = 32768
+
+/// `verb` is what the shell calls it: `runas` asks for elevation. `.None` when the user declined the
+/// UAC prompt. The new process gets no visible window.
+pub fn launch(verb: str, file: str, params: str) -> Option<Process> needs { Shell } fails { LaunchError } {
+    let verb_text = hold(verb)
+    defer { let _ = Shell.free(verb_text) }
+    let file_text = hold(file)
+    defer { let _ = Shell.free(file_text) }
+    let params_text = hold(params)
+    defer { let _ = Shell.free(params_text) }
+    let info = ExecuteInfo {
+        size: std.mem.size_of<ExecuteInfo>().to_u32()
+        mask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI
+        hwnd: 0
+        verb: verb_text
+        file: file_text
+        params: params_text
+        directory: 0
+        show: 0
+        instance: 0
+        id_list: 0
+        class: 0
+        class_key: 0
+        hotkey: 0
+        icon: 0
+        process: 0
+    }
+    if Shell.execute(mut info) == 0 {
+        let code = Shell.last_error()
+        if code == ERROR_CANCELLED { return .None }
+        fail LaunchError { code }
+    }
+    // The shell can hand the file to a program already running, which gives no process to follow.
+    if info.process == 0 { fail LaunchError { code: 0 } }
+    .Some(Process { handle: info.process })
+}
+
+/// `s` in memory with an address of its own. The caller frees it.
+fn hold(s: str) -> u64 needs { Shell } {
+    let wide = std.sys.utf8_to_utf16_nul(s)
+    let mem = Shell.alloc(0, wide.len() * 2)
+    assert mem != 0
+    let _ = Shell.copy(mem, wide.view_of(), wide.len().to_i32())
+    mem
+}
+
+/// Blocks until the program ends and returns its exit code.
+pub fn Process.wait(move p: Process) -> u32 needs { Shell } {
+    let Process { handle } = move p
+    let _ = Shell.wait_for(handle, INFINITE)
+    let code: u32 = 0
+    let ok = Shell.exit_code(handle, mut code)
+    let _ = Shell.close(handle)
+    assert ok != 0
+    code
+}
+
+/// The full path of the running exe.
+pub fn own_path() -> str needs { Shell } {
+    let data = Vec.filled<u16>(MAX_PATH_UNITS, 0)
+    let into: [u16] = data.slice_mut(0, MAX_PATH_UNITS)
+    let len = Shell.module_path(0, mut into, MAX_PATH_UNITS.to_u32()).to_u64()
+    std.utf16.utf16_to_utf8_lossy(data.view_of()[0..len])
+}

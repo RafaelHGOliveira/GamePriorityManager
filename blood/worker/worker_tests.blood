@@ -1,0 +1,115 @@
+/// The Elevated Worker by its entry point: an ops file and a registry in, exit code, report and
+/// registry out. It has to hold whoever wrote the file.
+namespace gpm.worker.worker_tests
+
+const OPS: str = "C:\\Temp\\gpm-ops-1.json"
+
+fn run(json: str) -> u8 needs { std.sys.Fs, gpm.win.Registry } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("C:\\Temp")?
+    std.sys.write_text(OPS, json)?
+    gpm.worker.run(OPS, gpm.priority.ifeo())
+}
+
+fn report() -> gpm.worker.Report needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.json.decode<gpm.worker.Report>(std.sys.Fs.read_text("C:\\Temp\\gpm-ops-1.result.json")?)?
+}
+
+fn dump() -> Vec<str> needs { gpm.win.MemoryRegistry } { gpm.win.MemoryRegistry.dump() }
+
+test "a valid batch is written, null removes the value, exit 0" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        gpm.priority.write(gpm.priority.ifeo(), "cs2.exe", .Some(3), .None)?
+        assert run("[{\"exe\":\"EldenRing.exe\",\"cpu\":3,\"io\":2},{\"exe\":\"cs2.exe\",\"cpu\":null,\"io\":null}]")? == 0
+        assert gpm.priority.read(gpm.priority.ifeo(), "eldenring.exe")? == gpm.priority.PriorityOverride { exe: "eldenring.exe", cpu: .Some(3), io: .Some(2) }
+        assert dump().len() == 2
+        let r = report()?
+        assert !r.batch_rejected && r.batch_error == .None
+        assert r.results.len() == 2 && r.results[0].success && r.results[1].success
+    }
+}
+
+test "the report has the names v1.2.0 uses" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let _ = run("[{\"exe\":\"a.exe\",\"cpu\":3}]")?
+        assert std.sys.Fs.read_text("C:\\Temp\\gpm-ops-1.result.json")? == "{\"batchRejected\":false,\"batchError\":null,\"results\":[{\"exe\":\"a.exe\",\"success\":true,\"error\":null}]}"
+    }
+}
+
+test "one bad entry refuses the whole batch, writes nothing, exit 3" {
+    let long = ""
+    for _ in 0..252 { long.push("a") }
+    let bad = [
+        "[]"
+        "null"
+        "[{\"cpu\":3}]"
+        "[{\"exe\":\"good.exe\",\"cpu\":3},{\"exe\":\"..\\\\evil.exe\",\"cpu\":3}]"
+        "[{\"exe\":\"good.exe\",\"cpu\":3},{\"exe\":\"dir/evil.exe\",\"cpu\":3}]"
+        "[{\"exe\":\"good.exe\",\"cpu\":3},{\"exe\":\"evil.dll\",\"cpu\":3}]"
+        "[{\"exe\":\"good.exe\",\"cpu\":3},{\"exe\":\"evil\",\"cpu\":3}]"
+        "[{\"exe\":\"good.exe\",\"cpu\":3},{\"exe\":\"  \",\"cpu\":3}]"
+        "[{\"exe\":\"good.exe\",\"cpu\":3},{\"exe\":\"bad|name.exe\",\"cpu\":3}]"
+        "[{\"exe\":\"good.exe\",\"cpu\":3},{\"exe\":\"bad\\nname.exe\",\"cpu\":3}]"
+        "[{\"exe\":\"good.exe\",\"cpu\":3},{\"exe\":\"$long.exe\",\"cpu\":3}]"
+        "[{\"exe\":\"good.exe\",\"cpu\":3},{\"exe\":\"GOOD.EXE\",\"cpu\":3}]"
+        "[{\"exe\":\"good.exe\",\"cpu\":3},{\"exe\":\"a.exe\",\"cpu\":4}]"
+        "[{\"exe\":\"good.exe\",\"cpu\":3},{\"exe\":\"a.exe\",\"cpu\":0}]"
+        "[{\"exe\":\"good.exe\",\"cpu\":3},{\"exe\":\"a.exe\",\"cpu\":4294967299}]"
+        "[{\"exe\":\"good.exe\",\"cpu\":3},{\"exe\":\"a.exe\",\"io\":-1}]"
+        "[{\"exe\":\"good.exe\",\"cpu\":3},{\"exe\":\"a.exe\",\"io\":4}]"
+    ]
+    for json in bad {
+        provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+            assert run(json)? == 3
+            assert dump().is_empty()
+            let r = report()?
+            assert r.batch_rejected && r.batch_error.is_some() && r.results.is_empty()
+        }
+    }
+}
+
+test "an exe name of exactly 255 characters is accepted, whatever its bytes" {
+    let long = ""
+    for _ in 0..251 { long.push("é") }
+    assert gpm.worker.validate([gpm.worker.Op { exe: .Some("$long.exe"), cpu: .Some(3) }]) == .None
+}
+
+test "a write that fails is reported alone, exit 2" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        gpm.win.MemoryRegistry.deny("b.exe", "CpuPriorityClass")
+        assert run("[{\"exe\":\"a.exe\",\"cpu\":3},{\"exe\":\"b.exe\",\"cpu\":3}]")? == 2
+        let r = report()?
+        assert !r.batch_rejected
+        assert r.results == [
+            gpm.worker.OpResult { exe: "a.exe", success: true },
+            gpm.worker.OpResult { exe: "b.exe", success: false, error: .Some("access denied") },
+        ]
+        assert dump().len() == 1
+    }
+}
+
+test "an ops file that is missing or not a batch gives a rejected report, exit 4" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        for json in ["{not json[", "{}", "[{\"exe\":\"a.exe\",\"cpu\":\"3\"}]", "[{\"exe\":\"a.exe\",\"cpu\":3.5}]"] {
+            assert run(json)? == 4
+            assert report()?.batch_rejected
+        }
+        std.sys.Fs.remove(OPS)?
+        assert gpm.worker.run(OPS, gpm.priority.ifeo()) == 4
+        assert report()?.batch_rejected
+        assert dump().is_empty()
+    }
+}
+
+test "on the real registry, Default on everything leaves no key behind" {
+    provide { gpm.win.Advapi, gpm.win.Registry.Live, std.sys.MemFs, gpm.win.scratch_tests.Os } {
+        let t = gpm.win.scratch_tests.Scratch.new("worker")
+        defer { t.clean() }
+        std.sys.Fs.make_dir_all("C:\\Temp")?
+        std.sys.write_text(OPS, "[{\"exe\":\"a.exe\",\"cpu\":3,\"io\":1}]")?
+        t.same(gpm.worker.run(OPS, t.key), 0)?
+        t.same(t.key.get_dword("a.exe\\PerfOptions", "CpuPriorityClass")?, .Some(3))?
+        std.sys.write_text(OPS, "[{\"exe\":\"a.exe\",\"cpu\":null,\"io\":null}]")?
+        t.same(gpm.worker.run(OPS, t.key), 0)?
+        t.is_true(!t.key.exists("a.exe")?, "no key is left")?
+    }
+}

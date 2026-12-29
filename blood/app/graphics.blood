@@ -1,0 +1,63 @@
+/// The GPU column, and the Windowed Optimizations one that is off until the settings show it. Both
+/// edit the Graphics Preference of the row's exe path, so a pending change is counted and applied
+/// whether or not its column shows.
+namespace gpm.app
+
+/// The GPU choices in the order shown, and what each one is in the registry.
+pub const GPU_LABELS: [str; 3] = ["Windows default", "Power saving", "High performance"]
+const GPU_CHOICES: [Option<u32>; 3] = [.None, .Some(1), .Some(2)]
+
+/// The same for Windowed Optimizations.
+pub const WINDOWED_LABELS: [str; 3] = ["Default", "On", "Off"]
+const WINDOWED_CHOICES: [Option<bool>; 3] = [.None, .Some(true), .Some(false)]
+
+const GPU_W: f32 = 156.0
+const WINDOWED_W: f32 = 100.0
+/// Before each of these columns.
+const GRAPHICS_GAP: f32 = 4.0
+
+fn exe_paths(games: Vec<gpm.library.Game>) -> Vec<str> {
+    let out: Vec<str> = []
+    for g in games { if g.exe_path is .Some(path) { out.push(path.clone()) } }
+    out
+}
+
+fn State.is_graphics_pending(s: State, i: u64) -> bool {
+    if s.rows[i].graphics is .Some(g) { s.changes.graphics[g].is_pending() } else { false }
+}
+
+/// Why the last Apply could not write the Graphics Preference of this row.
+fn State.graphics_error(s: State, i: u64) -> Option<str> {
+    if s.rows[i].graphics is .Some(g) { s.changes.graphics[g].error.clone() } else { .None }
+}
+
+/// The first half of an Apply. `is_last` when no Priority Override follows it.
+fn State.finish_graphics(mut s: State, results: Vec<gpm.changes.GraphicsResult>, is_last: bool) {
+    s.graphics_written = s.changes.settle_graphics(results)
+    if is_last {
+        s.applying = false
+        s.status = ""
+    }
+}
+
+fn draw_graphics_head(s: State, head: ui.StyleId, mut v: ui.View<Msg>) {
+    v.spacer("gpu_gap", .Fixed(GRAPHICS_GAP), .Hug)
+    v.text_box("gpu", "GPU", .Fixed(GPU_W), .Hug, head)
+    if s.settings.windowed_column {
+        v.spacer("windowed_gap", .Fixed(GRAPHICS_GAP), .Hug)
+        v.text_box("windowed", "WINDOWED", .Fixed(WINDOWED_W), .Hug, head)
+    }
+}
+
+fn draw_graphics(s: State, i: u64, mut v: ui.View<Msg>) {
+    v.spacer("gpu_gap", .Fixed(GRAPHICS_GAP), .Hug)
+    v.col("gpu", ui.Box { w: .Fixed(GPU_W), h: .Fixed(BUTTON_H) }) { mut v =>
+        if s.rows[i].graphics is .Some(_) { draw_choice(s, i, .Gpu, mut v) }
+    }
+    if s.settings.windowed_column {
+        v.spacer("windowed_gap", .Fixed(GRAPHICS_GAP), .Hug)
+        v.col("windowed", ui.Box { w: .Fixed(WINDOWED_W), h: .Fixed(BUTTON_H) }) { mut v =>
+            if s.rows[i].graphics is .Some(_) { draw_choice(s, i, .Windowed, mut v) }
+        }
+    }
+}

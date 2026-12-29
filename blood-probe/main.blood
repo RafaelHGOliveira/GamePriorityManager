@@ -1,0 +1,71 @@
+/// Prints this process's EFFECTIVE priorities, to verify that Windows honours the Priority
+/// Overrides. The exe can be renamed: they go by filename, and so does the report.
+namespace probe
+
+extern service Windows {
+    priv fn current_process() -> u64 = "GetCurrentProcess"
+    priv fn priority_class(process: u64) -> u32 = "GetPriorityClass"
+    priv fn module_path(module: u64, @ptr mut out: [u16], len: u32) -> u32 = "GetModuleFileNameW"
+    priv fn query(process: u64, class: u32, mut info: u32, size: u32, returned: u64) -> u32 = "NtQueryInformationProcess"
+}
+
+priv const PROCESS_IO_PRIORITY: u32 = 33
+priv const MAX_PATH_UNITS: u64 = 32768
+
+/// What Windows answered: the I/O priority, or the NTSTATUS it refused with.
+@derive(Copy, Eq, Show)
+enum IoPriority { Value(u32), Refused(u32) }
+
+/// The names .NET gives them, which the C# probe printed.
+fn class_name(class: u32) -> str {
+    match class {
+        0x40 => "Idle"
+        0x4000 => "BelowNormal"
+        0x20 => "Normal"
+        0x8000 => "AboveNormal"
+        0x80 => "High"
+        0x100 => "RealTime"
+        _ => "unknown ($class)"
+    }
+}
+
+fn report(path: str, class: u32, io: IoPriority) -> str {
+    let parts = path.split("\\")
+    let name = parts[parts.len() - 1]
+    let io_text = match io {
+        .Value(v) => "$v (0=VeryLow 1=Low 2=Normal 3=High)"
+        .Refused(status) => {
+            let hex = std.bytes.Bytes.new()
+            hex.push_hex(status.to_u64(), 8, .Upper)
+            "query failed (NTSTATUS 0x${hex.to_str() ?? "?"})"
+        }
+    }
+    "Process:            $name\r\nCPU priority class: ${class_name(class)}\r\nIO priority:        $io_text\r\n"
+}
+
+fn own_report() -> str needs { Windows } {
+    let data = Vec.filled<u16>(MAX_PATH_UNITS, 0)
+    let into: [u16] = data.slice_mut(0, MAX_PATH_UNITS)
+    let len = Windows.module_path(0, mut into, MAX_PATH_UNITS.to_u32()).to_u64()
+    let path = std.utf16.utf16_to_utf8_lossy(data.view_of()[0..len])
+    let me = Windows.current_process()
+    let value: u32 = 0
+    let status = Windows.query(me, PROCESS_IO_PRIORITY, mut value, 4, 0)
+    let io: IoPriority = if status == 0 { .Value(value) } else { .Refused(status) }
+    report(path, Windows.priority_class(me), io)
+}
+
+/// Waits for Enter, or for the end of the input when it is not a keyboard.
+fn wait_for_enter() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let input = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut input)? > 0 {
+        for b in input.view_of() { if b == '\n' { return } }
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host, Windows } {
+        std.sys.Stdio.write_out("${own_report()}\r\nPress Enter to exit.\r\n")?
+        wait_for_enter()?
+    }
+}

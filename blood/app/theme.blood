@@ -1,0 +1,65 @@
+/// Dark or light: which one shows, and its colours. `ui` can switch an open window, but does not
+/// read what Windows is set to, so GPM does.
+namespace gpm.app
+
+pub struct Palette {
+    /// The same choice, for `ui.kit`.
+    pub kind: ui.tokens.Theme
+    pub base: ui.Theme
+    /// The border of what can be clicked or typed in. `base.border` is too faint for it.
+    pub edge: ui.Color
+    /// The option of an open menu that the mouse or the keyboard is on.
+    pub highlight: ui.Color
+    pub warning: ui.Color
+    /// Something other than GPM is involved.
+    pub foreign: ui.Color
+    /// What is pending, and what applies it.
+    pub pending: ui.Color
+}
+
+pub fn Palette.of(light: bool) -> Palette {
+    if light {
+        Palette {
+            kind: .Light
+            base: ui.Theme.light()
+            edge: ui.Color.from_rgb(0x8a8a93, 1.0)
+            highlight: ui.Color.from_rgb(0xd4d4d8, 1.0)
+            warning: ui.Color.from_rgb(0x8a4b00, 1.0)
+            foreign: ui.Color.from_rgb(0xc4320a, 1.0)
+            pending: ui.Color.from_rgb(0x0067c0, 1.0)
+        }
+    } else {
+        Palette {
+            kind: .Dark
+            base: ui.Theme.dark()
+            edge: ui.Color.from_rgb(0x66666f, 1.0)
+            highlight: ui.Color.from_rgb(0x52525b, 1.0)
+            warning: ui.Color.from_rgb(0xffa500, 1.0)
+            foreign: ui.Color.from_rgb(0xff4500, 1.0)
+            pending: ui.Color.from_rgb(0x4cc2ff, 1.0)
+        }
+    }
+}
+
+/// Anything that is not `dark` or `light` follows Windows, as in v1.2.0.
+pub fn State.is_light(s: State) -> bool {
+    match s.settings.theme {
+        "light" => true
+        "dark" => false
+        _ => s.windows_light
+    }
+}
+
+fn State.palette(s: State) -> Palette { Palette.of(s.is_light()) }
+
+/// Reads what Windows is set to now. Cheap: the UI loop calls it on every turn, and Windows wakes
+/// the loop when the setting changes.
+pub fn State.follow_windows(mut s: State) needs { gpm.win.Registry } {
+    let was = s.is_light()
+    let personalize = gpm.win.Key.new(.CurrentUser, "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize")
+    // Without the value Windows itself is light. When it cannot be read, what showed stays.
+    s.windows_light = try { gpm.win.Registry.get_dword(personalize, "", "AppsUseLightTheme")? != .Some(0) } catch {
+        gpm.win.RegError { .. } => s.windows_light
+    }
+    if s.is_light() != was { s.stale = true }
+}

@@ -1,0 +1,227 @@
+/// Access to ONE registry key and what is below it. Production: the IFEO root under HKLM and
+/// `UserGpuPreferences` under HKCU. Tests: `HKCU\Software\GPM-Test\<unique>`.
+///
+/// Subkeys are relative and may be nested (`eldenring.exe\PerfOptions`); `""` is the key itself.
+/// A missing key or value reads as `.None` or empty, never as a failure.
+namespace gpm.win
+
+pub shareable extern service Advapi {
+    priv fn open_key(hkey: u64, @ptr sub: [u16], options: u32, access: u32, mut out: u64) -> i32 = "RegOpenKeyExW"
+    priv fn create_key(
+        hkey: u64,
+        @ptr sub: [u16],
+        reserved: u32,
+        class: u64,
+        options: u32,
+        access: u32,
+        security: u64,
+        mut out: u64,
+        disposition: u64,
+    ) -> i32 = "RegCreateKeyExW"
+    priv fn close_key(hkey: u64) -> i32 = "RegCloseKey"
+    priv fn get_value(
+        hkey: u64,
+        @ptr sub: [u16],
+        @ptr name: [u16],
+        flags: u32,
+        kind: u64,
+        @ptr mut data: [u16],
+        mut size: u32,
+    ) -> i32 = "RegGetValueW"
+    priv fn set_value(hkey: u64, @ptr name: [u16], reserved: u32, kind: u32, @ptr data: [u16], size: u32) -> i32 = "RegSetValueExW"
+    priv fn delete_value(hkey: u64, @ptr name: [u16]) -> i32 = "RegDeleteValueW"
+    priv fn delete_key(hkey: u64, @ptr sub: [u16], access: u32, reserved: u32) -> i32 = "RegDeleteKeyExW"
+    priv fn enum_key(
+        hkey: u64,
+        index: u32,
+        @ptr mut name: [u16],
+        mut len: u32,
+        reserved: u64,
+        class: u64,
+        class_len: u64,
+        written: u64,
+    ) -> i32 = "RegEnumKeyExW"
+    priv fn enum_value(
+        hkey: u64,
+        index: u32,
+        @ptr mut name: [u16],
+        mut len: u32,
+        reserved: u64,
+        kind: u64,
+        data: u64,
+        size: u64,
+    ) -> i32 = "RegEnumValueW"
+}
+
+/// A registry call Windows refused, with its Win32 error code (5 = access denied).
+@derive(Copy, Eq, Show)
+pub struct RegError { pub code: i32 }
+
+/// For the user: what the code means, when it is the one they are likely to meet.
+pub fn reg_error_text(code: i32) -> str { if code == 5 { "access denied" } else { "registry error $code" } }
+
+@derive(Copy, Eq, Show)
+pub enum Hive { LocalMachine, CurrentUser }
+
+pub struct Key { priv hive: Hive, priv path: str }
+
+priv const ERROR_SUCCESS: i32 = 0
+priv const ERROR_FILE_NOT_FOUND: i32 = 2
+priv const ERROR_PATH_NOT_FOUND: i32 = 3
+priv const ERROR_MORE_DATA: i32 = 234
+priv const ERROR_NO_MORE_ITEMS: i32 = 259
+priv const ERROR_UNSUPPORTED_TYPE: i32 = 1630
+
+// The 64-bit view, whatever the process is: IFEO is what 64-bit Windows reads.
+priv const KEY_READ: u32 = 0x0002_0119
+priv const KEY_READ_WRITE: u32 = 0x0002_011f
+priv const KEY_WOW64_64KEY: u32 = 0x0000_0100
+
+priv const REG_SZ: u32 = 1
+priv const REG_DWORD: u32 = 4
+priv const RRF_RT_REG_SZ: u32 = 0x0000_0002
+priv const RRF_RT_REG_DWORD: u32 = 0x0000_0010
+
+// Longest value name Windows accepts, plus its NUL. Key names are shorter (255).
+priv const MAX_NAME: u64 = 16384
+
+priv fn Hive.handle(h: Hive) -> u64 {
+    match h {
+        .LocalMachine => 0xffff_ffff_8000_0002
+        .CurrentUser => 0xffff_ffff_8000_0001
+    }
+}
+
+pub fn Key.new(hive: Hive, path: str) -> Key { Key { hive, path: path.clone() } }
+
+priv fn Key.full(k: Key, sub: str) -> Vec<u16> {
+    std.sys.utf8_to_utf16_nul(if sub.is_empty() { k.path.clone() } else { "${k.path}\\$sub" })
+}
+
+priv fn is_missing(code: i32) -> bool { code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND }
+
+priv fn check(code: i32) fails { RegError } {
+    if code != ERROR_SUCCESS { fail RegError { code } }
+}
+
+/// The open handle, or `.None` when the key does not exist.
+priv fn Key.open(k: Key, sub: str, access: u32) -> Option<u64> needs { Advapi } fails { RegError } {
+    let path = k.full(sub)
+    let h: u64 = 0
+    let code = Advapi.open_key(k.hive.handle(), path.view_of(), 0, access, mut h)
+    if is_missing(code) { return .None }
+    check(code)?
+    .Some(h)
+}
+
+pub fn Key.exists(k: Key, sub: str) -> bool needs { Advapi } fails { RegError } {
+    let .Some(h) = k.open(sub, KEY_READ)? else { return false }
+    let _ = Advapi.close_key(h)
+    true
+}
+
+pub fn Key.subkeys(k: Key, sub: str) -> Vec<str> needs { Advapi } fails { RegError } {
+    k.names(sub, true)?
+}
+
+pub fn Key.value_names(k: Key, sub: str) -> Vec<str> needs { Advapi } fails { RegError } {
+    k.names(sub, false)?
+}
+
+priv fn Key.names(k: Key, sub: str, keys: bool) -> Vec<str> needs { Advapi } fails { RegError } {
+    let out: Vec<str> = []
+    let .Some(h) = k.open(sub, KEY_READ)? else { return out }
+    defer { let _ = Advapi.close_key(h) }
+    let name = Vec.filled<u16>(MAX_NAME, 0)
+    let i: u32 = 0
+    while true {
+        let len = MAX_NAME.to_u32()
+        let into: [u16] = name.slice_mut(0, MAX_NAME)
+        let code = if keys {
+            Advapi.enum_key(h, i, mut into, mut len, 0, 0, 0, 0)
+        } else {
+            Advapi.enum_value(h, i, mut into, mut len, 0, 0, 0, 0)
+        }
+        if code == ERROR_NO_MORE_ITEMS { break }
+        check(code)?
+        out.push(std.utf16.utf16_to_utf8_lossy(name.view_of()[0..len.to_u64()]))
+        i += 1
+    }
+    out
+}
+
+/// The value as a DWORD; `.None` when it is missing or has another type.
+pub fn Key.get_dword(k: Key, sub: str, name: str) -> Option<u32> needs { Advapi } fails { RegError } {
+    let path = k.full(sub)
+    let wide = std.sys.utf8_to_utf16_nul(name)
+    let data = Vec.filled<u16>(2, 0)
+    let size: u32 = 4
+    let into: [u16] = data.slice_mut(0, 2)
+    let code = Advapi.get_value(k.hive.handle(), path.view_of(), wide.view_of(), RRF_RT_REG_DWORD, 0, mut into, mut size)
+    if is_missing(code) || code == ERROR_UNSUPPORTED_TYPE || code == ERROR_MORE_DATA { return .None }
+    check(code)?
+    .Some(data[0].to_u32() | (data[1].to_u32() << 16))
+}
+
+/// The value as text (REG_EXPAND_SZ comes expanded); `.None` when it is missing or not text.
+pub fn Key.get_str(k: Key, sub: str, name: str) -> Option<str> needs { Advapi } fails { RegError } {
+    let path = k.full(sub)
+    let wide = std.sys.utf8_to_utf16_nul(name)
+    let units: u64 = 512
+    while true {
+        let data = Vec.filled<u16>(units, 0)
+        let size = (units * 2).to_u32()
+        let into: [u16] = data.slice_mut(0, units)
+        let code = Advapi.get_value(k.hive.handle(), path.view_of(), wide.view_of(), RRF_RT_REG_SZ, 0, mut into, mut size)
+        if code == ERROR_MORE_DATA {
+            units *= 2
+            continue
+        }
+        if is_missing(code) || code == ERROR_UNSUPPORTED_TYPE { return .None }
+        check(code)?
+        // Up to the NUL that RegGetValueW guarantees. For expanded text `size` goes past it, over
+        // what is left of the text before it was expanded.
+        let len: u64 = 0
+        while len < size.to_u64() / 2 && data[len] != 0 { len += 1 }
+        return .Some(std.utf16.utf16_to_utf8_lossy(data.view_of()[0..len]))
+    }
+    .None
+}
+
+/// Creates the key when it is missing.
+pub fn Key.set_dword(k: Key, sub: str, name: str, value: u32) needs { Advapi } fails { RegError } {
+    let data: Vec<u16> = [(value & 0xffff).to_u16(), (value >> 16).to_u16()]
+    k.set(sub, name, REG_DWORD, data.view_of())?
+}
+
+/// Creates the key when it is missing.
+pub fn Key.set_str(k: Key, sub: str, name: str, value: str) needs { Advapi } fails { RegError } {
+    let data = std.sys.utf8_to_utf16_nul(value)
+    k.set(sub, name, REG_SZ, data.view_of())?
+}
+
+fn Key.set(k: Key, sub: str, name: str, kind: u32, data: [u16]) needs { Advapi } fails { RegError } {
+    let path = k.full(sub)
+    let wide = std.sys.utf8_to_utf16_nul(name)
+    let h: u64 = 0
+    check(Advapi.create_key(k.hive.handle(), path.view_of(), 0, 0, 0, KEY_READ_WRITE, 0, mut h, 0))?
+    defer { let _ = Advapi.close_key(h) }
+    check(Advapi.set_value(h, wide.view_of(), 0, kind, data, (data.len() * 2).to_u32()))?
+}
+
+pub fn Key.delete_value(k: Key, sub: str, name: str) needs { Advapi } fails { RegError } {
+    let .Some(h) = k.open(sub, KEY_READ_WRITE)? else { return }
+    defer { let _ = Advapi.close_key(h) }
+    let wide = std.sys.utf8_to_utf16_nul(name)
+    let code = Advapi.delete_value(h, wide.view_of())
+    if !is_missing(code) { check(code)? }
+}
+
+/// Deletes `sub` only if it has no values and no subkeys. `""` is refused: the root is not ours.
+pub fn Key.delete_if_empty(k: Key, sub: str) needs { Advapi } fails { RegError } {
+    if sub.is_empty() || !k.exists(sub)? { return }
+    if k.value_names(sub)?.len() > 0 || k.subkeys(sub)?.len() > 0 { return }
+    let path = k.full(sub)
+    let code = Advapi.delete_key(k.hive.handle(), path.view_of(), KEY_WOW64_64KEY, 0)
+    if !is_missing(code) { check(code)? }
+}

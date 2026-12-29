@@ -1,0 +1,203 @@
+/// In-memory `Registry` and `ElevatedWorker` for tests. Each `provide` starts empty.
+namespace gpm.win
+
+@derive(Eq, Show)
+priv enum MemValue { Dword(u32), Text(str) }
+
+priv struct MemEntry { key: str, name: str, value: MemValue }
+
+/// Reads back what a test left in `Registry.Memory`.
+pub service MemoryRegistry {
+    /// `HKCU\path\sub|name = value`, one per value, in the order they were first written.
+    fn dump() -> Vec<str>
+    /// From now on Windows refuses to write or delete `value` under this exe, or anywhere when that
+    /// is ""; both "" allow everything.
+    fn deny(exe: str, value: str)
+    /// From now on Windows refuses to read the key of this exe.
+    fn lock(exe: str)
+}
+
+priv struct Denial { exe: str = "", value: str = "", locked: str = "" }
+
+priv fn mem_check(denied: Shared<Mutex<Denial>>, sub: str, name: str) fails { RegError } {
+    let hit = denied.with_mutex { mut d => !d.value.is_empty() && d.value == name && (d.exe.is_empty() || std.text.lower(sub).starts_with("${d.exe}\\")) }
+    if hit { fail RegError { code: 5 } }
+}
+
+priv fn mem_key(k: Key, sub: str) -> str {
+    let hive = match k.hive { .LocalMachine => "HKLM", .CurrentUser => "HKCU" }
+    if sub.is_empty() { "$hive\\${k.path}" } else { "$hive\\${k.path}\\$sub" }
+}
+
+priv fn same(a: str, b: str) -> bool { std.text.lower(a) == std.text.lower(b) }
+
+priv fn mem_find(entries: Vec<MemEntry>, key: str, name: str) -> Option<u64> {
+    for i in 0..entries.len() { if same(entries[i].key, key) && same(entries[i].name, name) { return .Some(i) } }
+    .None
+}
+
+priv fn mem_set(mut entries: Vec<MemEntry>, key: str, name: str, move value: MemValue) {
+    if mem_find(entries, key, name) is .Some(i) { entries[i].value = move value; return }
+    entries.push(MemEntry { key: key.clone(), name: name.clone(), value: move value })
+}
+
+/// Keys exist only while something below them has a value, so `delete_if_empty` has nothing to do.
+pub layer Registry.Memory: Registry, MemoryRegistry {
+    let state: Shared<Mutex<Vec<MemEntry>>> = Shared.new_mutex<Vec<MemEntry>>([])
+    let denied: Shared<Mutex<Denial>> = Shared.new_mutex<Denial>(Denial {})
+
+    fn deny(exe: str, value: str) {
+        denied.with_mutex { mut d =>
+            d.exe = exe.clone()
+            d.value = value.clone()
+        }
+    }
+    fn lock(exe: str) { denied.with_mutex { mut d => d.locked = exe.clone() } }
+
+    fn subkeys(k: Key, sub: str) -> Vec<str> {
+        let base = "${std.text.lower(mem_key(k, sub))}\\"
+        state.with_mutex { mut st =>
+            let out: Vec<str> = []
+            for e in st {
+                if !std.text.lower(e.key).starts_with(base) { continue }
+                let rest = e.key[base.len()..e.key.len()].clone()
+                let first = rest.split("\\")[0].clone()
+                if !out.contains(first) { out.push(move first) }
+            }
+            out
+        }
+    }
+    fn value_names(k: Key, sub: str) -> Vec<str> fails { RegError } {
+        let is_locked = denied.with_mutex { mut d => !d.locked.is_empty() && same(d.locked, sub) }
+        if is_locked { fail RegError { code: 5 } }
+        let key = mem_key(k, sub)
+        state.with_mutex { mut st =>
+            let out: Vec<str> = []
+            for e in st { if same(e.key, key) { out.push(e.name.clone()) } }
+            out
+        }
+    }
+    fn get_dword(k: Key, sub: str, name: str) -> Option<u32> {
+        let key = mem_key(k, sub)
+        state.with_mutex { mut st =>
+            let out: Option<u32> = .None
+            if mem_find(st, key, name) is .Some(i) { if st[i].value is .Dword(d) { out = .Some(d) } }
+            out
+        }
+    }
+    fn get_str(k: Key, sub: str, name: str) -> Option<str> {
+        let key = mem_key(k, sub)
+        state.with_mutex { mut st =>
+            let out: Option<str> = .None
+            if mem_find(st, key, name) is .Some(i) { if st[i].value is .Text(t) { out = .Some(t.clone()) } }
+            out
+        }
+    }
+    fn set_dword(k: Key, sub: str, name: str, value: u32) fails { RegError } {
+        mem_check(denied, sub, name)?
+        let key = mem_key(k, sub)
+        state.with_mutex { mut st => mem_set(mut st, key, name, .Dword(value)) }
+    }
+    fn set_str(k: Key, sub: str, name: str, value: str) fails { RegError } {
+        mem_check(denied, sub, name)?
+        let key = mem_key(k, sub)
+        state.with_mutex { mut st => mem_set(mut st, key, name, .Text(value.clone())) }
+    }
+    fn delete_value(k: Key, sub: str, name: str) fails { RegError } {
+        mem_check(denied, sub, name)?
+        let key = mem_key(k, sub)
+        state.with_mutex { mut st => if mem_find(st, key, name) is .Some(i) { let _ = st.remove(i) ?? MemEntry { key: "", name: "", value: .Dword(0) } } }
+    }
+    fn delete_if_empty(_k: Key, _sub: str) {}
+
+    fn dump() -> Vec<str> {
+        state.with_mutex { mut st =>
+            let out: Vec<str> = []
+            for e in st {
+                let value = match e.value { .Dword(d) => "$d", .Text(t) => t.clone() }
+                out.push("${e.key}|${e.name} = $value")
+            }
+            out
+        }
+    }
+}
+
+/// What becomes of a launch in a test.
+@derive(Copy, Eq)
+pub enum Launch {
+    /// The real worker code runs in this process, on the test's files and registry.
+    Accept
+    Decline
+    /// Windows does not start it.
+    Fail
+    /// It writes, then dies before its report.
+    Die
+    /// It writes, and Windows does not let the app read its report.
+    HideReport
+    /// It writes, and its report is cut short.
+    CutReport
+    /// The prompt stays up until another one of these is set, which is then what happens.
+    Wait
+}
+
+/// A millisecond, on a channel that gets nothing: sleeping needs a service threads cannot share.
+priv fn pause() {
+    let nothing: std.sync.Channel<u8> = std.sync.Channel.new(0)
+    let _ = nothing.recv_timeout(1_000_000)
+    std.sync.Channel.release(move nothing)
+}
+
+priv struct Launches { next: Launch, count: u64 }
+
+/// Steers `ElevatedWorker.InProcess`.
+pub service WorkerControl {
+    fn next(how: Launch)
+    /// How many times a UAC prompt would have shown.
+    fn prompts() -> u64
+}
+
+pub layer ElevatedWorker.InProcess: ElevatedWorker, WorkerControl needs { std.sys.Fs, Registry } {
+    let state: Shared<Mutex<Launches>> = Shared.new_mutex<Launches>(Launches { next: .Accept, count: 0 })
+
+    fn next(how: Launch) { state.with_mutex { mut l => l.next = how } }
+    fn prompts() -> u64 { state.with_mutex { mut l => l.count } }
+    fn run(ops_file: str) -> Option<u32> fails { LaunchError } {
+        let launch = state.with_mutex { mut l =>
+            l.count += 1
+            l.next
+        }
+        while launch == .Wait {
+            pause()
+            launch = state.with_mutex { mut l => l.next }
+        }
+        match launch {
+            .Decline => .None
+            // `Wait` is over by now.
+            .Fail | .Wait => fail LaunchError { code: 2 }
+            .Accept => .Some(gpm.worker.run(ops_file, gpm.priority.ifeo()).to_u32())
+            .Die => {
+                let _ = gpm.worker.run(ops_file, gpm.priority.ifeo())
+                let _ = try { std.sys.Fs.remove(gpm.worker.report_path(ops_file))?; true } catch { std.sys.IoError { .. } => false }
+                .Some(4)
+            }
+            .HideReport | .CutReport => {
+                let code = gpm.worker.run(ops_file, gpm.priority.ifeo())
+                let report = gpm.worker.report_path(ops_file)
+                let _ = try {
+                    if launch == .CutReport { std.sys.write_text(report, "{\"batchRejected\":fal")? } else {
+                        // A folder in its place is there and cannot be read.
+                        std.sys.Fs.remove(report)?
+                        std.sys.Fs.make_dir_all(report)?
+                    }
+                    true
+                } catch { std.sys.IoError { .. } => false }
+                .Some(code.to_u32())
+            }
+        }
+    }
+}
+
+/// A user who always picks `path`, or always cancels.
+pub layer ExePicker.Fixed(move path: Option<str>): ExePicker {
+    fn pick(_folder: str) -> Option<str> { path.clone() }
+}
