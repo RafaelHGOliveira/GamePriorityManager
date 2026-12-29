@@ -56,7 +56,7 @@ priv fn Resolved.add_programs(mut out: Resolved, c: Config, scanned: Option<Vec<
         // Forgotten only by a scan: until then its drive may just be disconnected.
         if scanned.is_none() || c.on_disk(g).is_some() { out.programs.push(g.clone()) }
     }
-    if scanned is .Some(s) { for g in s { if g.store.is_program() { let _ = add_found(mut out.programs, g) } } }
+    if scanned is .Some(s) { for g in s { if g.store.is_program() && !c.is_removed(g) { let _ = add_found(mut out.programs, g) } } }
     for g in out.programs {
         let .Some(game) = c.on_disk(g) else { continue }
         if has_exe(out.games, game.exe_path) { continue }

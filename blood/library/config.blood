@@ -10,6 +10,9 @@ pub struct Config {
     /// The Ports and Emulators found so far. Without the field nobody has looked for them yet.
     @std.Json(omit_empty)
     pub found_programs: Option<Vec<Game>> = .None
+    /// The games the user removed, of any kind but a Store's: see `Config.was_removed`.
+    @std.Json(omit_empty)
+    pub removed_games: Vec<Game> = []
     /// `Game.choice_key` to the exe the user chose.
     pub exe_choices: Map<str, str> = Map.new()
     /// Lowercase exe names GPM has written Priority Overrides for.

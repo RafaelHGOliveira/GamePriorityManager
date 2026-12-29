@@ -1,0 +1,78 @@
+/// The games the user removed. GPM finds Ports and Emulators by itself, so without this they would be
+/// back with the next scan.
+namespace gpm.library
+
+/// Whether the user can remove a game of this kind. One from a Store goes when the Store no longer has it.
+pub fn Store.is_removable(s: Store) -> bool { s == .Manual || s.is_program() }
+
+/// Removes `g`, given as its row shows it, and remembers that. With a Manual Game go all the others on its
+/// exe, and the Port or Emulator that would only now show in its place.
+pub fn Config.remove(mut c: Config, g: Game) {
+    if !g.store.is_removable() { return }
+    c.remember_removal(g)
+    if g.store == .Manual {
+        let kept: Vec<Game> = []
+        for m in c.manual_games { if m.exe_path != g.exe_path { kept.push(m.clone()) } }
+        c.manual_games = move kept
+    }
+    // Without the field the first search has still to be done, and it must stay so.
+    let .Some(programs) = c.found_programs.clone() else { return }
+    let kept: Vec<Game> = []
+    for p in programs {
+        let key = p.choice_key()
+        let shown = p.clone()
+        if c.exe_choices.lookup(key) is .Some(exe) {
+            shown.exe_path = .Some(exe.clone())
+            shown.needs_exe_confirmation = false
+        }
+        if !g.is_same_game(shown) {
+            kept.push(p.clone())
+            continue
+        }
+        // With the exe GPM found, which is not the one in the row when the user chose another.
+        c.remember_removal(p)
+        let _ = c.exe_choices.remove(key)
+    }
+    c.found_programs = .Some(move kept)
+}
+
+/// Whether the user removed this game, which a scan found again, maybe on another exe.
+fn Config.is_removed(c: Config, g: Game) -> bool {
+    for r in c.removed_games { if r.is_same_game(g) { return true } }
+    false
+}
+
+/// Whether the exe at `path` is of a game the user removed. For a Port or Emulator, an exe next to its own
+/// or in its install folder counts too, such as its launcher. Not in the folders below: a program can
+/// be in a folder that has all of the user's games.
+pub fn Config.was_removed(c: Config, path: str) -> bool {
+    let folder = Game.manual(path).install_dir
+    for r in c.removed_games {
+        if r.is_on(path) { return true }
+        if !r.store.is_program() { continue }
+        if same_path(r.install_dir, folder) || r.exe_path is .Some(exe) && same_path(Game.manual(exe).install_dir, folder) { return true }
+    }
+    false
+}
+
+/// The user adds `g` on `exe`, so from now on neither was removed.
+fn Config.forget_removal(mut c: Config, g: Game, exe: str) {
+    let kept: Vec<Game> = []
+    for r in c.removed_games { if !r.is_same_game(g) && !r.is_on(exe) { kept.push(r.clone()) } }
+    c.removed_games = move kept
+}
+
+priv fn Config.remember_removal(mut c: Config, g: Game) {
+    let removed = Game { exe_candidates: [], ..g.clone() }
+    if !c.removed_games.contains(removed) { c.removed_games.push(move removed) }
+}
+
+/// Whether `g` is the game that was removed as `r`. The folder alone does not tell, because several
+/// Emulators can share one, and the exe alone does not either, because an update can move it.
+priv fn Game.is_same_game(r: Game, g: Game) -> bool {
+    if same_path(r.exe_path, g.exe_path) { return true }
+    if !g.store.is_program() { return false }
+    // As in the list: a guess in the folder of a Manual Game is most likely the same game.
+    if !r.store.is_program() { return g.needs_exe_confirmation && has_game_below([r.clone()], g.install_dir) }
+    same_path(r.install_dir, g.install_dir) && (r.name == g.name || r.needs_exe_confirmation || g.needs_exe_confirmation)
+}
