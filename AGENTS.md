@@ -6,6 +6,7 @@ Windows app that sets per-exe CPU/IO priority via the registry (IFEO `PerfOption
 
 ## Build/test: Blood
 - Blood is pinned to 0.0.26 and needs LLVM. `scripts/setup-blood.ps1 -Dir <folder>` downloads both and prints the lines that put them in the shell.
+- On a machine that never built it, first `blood pkg fetch`, from `blood/`: it downloads the packages.
 - From `blood/`, and the first two from `blood-probe/` too: `blood --all-errors check`, `blood test --frozen` (`-k NAME` for some), `blood lint`.
 - Always run `check` too: `blood test` passes even when `main()` does not compile.
 - `blood lint` exits 1 on known findings: compare its output with that of `main`, not with zero.
