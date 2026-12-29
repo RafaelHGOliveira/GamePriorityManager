@@ -8,6 +8,7 @@ namespace gpm.app
 pub struct Settings {
     /// `auto`, `dark` or `light`.
     pub theme: str = "auto"
+    pub io_column: bool = false
     /// EA and Ubisoft are scanned too, from the next scan on.
     pub beta_sources: bool = false
 }
@@ -15,12 +16,14 @@ pub struct Settings {
 fn Settings.of(c: gpm.library.Config) -> Settings {
     Settings {
         theme: c.theme.clone()
+        io_column: c.show_io_column
         beta_sources: c.beta_sources_enabled
     }
 }
 
 fn Settings.put(s: Settings, mut c: gpm.library.Config) {
     c.theme = s.theme.clone()
+    c.show_io_column = s.io_column
     c.beta_sources_enabled = s.beta_sources
 }
 
@@ -94,6 +97,7 @@ fn draw_settings(s: State, p: Palette, mut v: ui.View<Msg>) {
                         .Set(Settings { theme: THEMES[i].clone(), ..s.settings })
                     }
                 }
+                draw_check("io", "Show I/O column", s.settings.io_column, .Set(Settings { io_column: !s.settings.io_column, ..s.settings.clone() }), p, mut v)
                 draw_check("beta", "Beta sources (EA, Ubisoft)", s.settings.beta_sources, .Set(Settings { beta_sources: !s.settings.beta_sources, ..s.settings.clone() }), p, mut v)
                 v.text_box("path", s.config_path, .Fill, .Hug, path)
             }

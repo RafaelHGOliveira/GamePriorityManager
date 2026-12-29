@@ -1,0 +1,178 @@
+/// The I/O column: the setting that shows it, and what is picked in it.
+namespace gpm.app.app_tests
+
+/// Starts the app over a `games.json` with these Manual Games and the I/O column turned on.
+fn start_with_io(names: [str]) -> Running needs { std.sys.Fs, gpm.win.Registry } fails { std.sys.IoError } {
+    let games: Vec<gpm.library.Game> = []
+    for n in names { games.push(manual(n, .Some("C:\\g\\$n\\$n.exe"))) }
+    gpm.library.Config { manual_games: move games, show_io_column: true }.save("C:\\GPM\\games.json")?
+    std.sys.Fs.make_dir_all("C:\\Temp")?
+    open()
+}
+
+/// The I/O priority shown in row `i`; `.None` when there is nothing to choose with.
+fn Running.io(r: Running, i: u64) -> Option<str> { r.text(gpm.app.choice_button(i, .Io)) }
+
+fn Running.has_io_head(r: Running) -> bool { r.text(root().child("card").child("head").child("io")) == .Some("I/O") }
+
+fn Running.choose_io(mut r: Running, row: u64, option: u64) {
+    r.click(gpm.app.choice_button(row, .Io))
+    r.click(gpm.app.menu_item(option))
+}
+
+fn Running.toggle_io_column(mut r: Running) needs { std.sys.Fs, gpm.win.Registry } {
+    r.click(gpm.app.settings_button())
+    r.click(gpm.app.settings_check("io"))
+    r.turn()
+    r.press(.Escape)
+}
+
+test "the I/O column is hidden until the settings show it, which is saved and survives a restart" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(["a"])?
+        assert !r.has_io_head() && r.io(0) == .None
+        r.toggle_io_column()
+        assert r.has_io_head() && r.io(0) == .Some("Default") && saved()?.show_io_column
+
+        let again = open()
+        assert again.has_io_head() && again.io(0) == .Some("Default")
+        again.toggle_io_column()
+        assert !again.has_io_head() && again.io(0) == .None && !saved()?.show_io_column
+    }
+}
+
+test "picking a theme keeps the I/O column" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start_with_io(["a"])?
+        r.click(gpm.app.settings_button())
+        r.click(gpm.app.theme_choice("light"))
+        r.turn()
+        assert saved()?.theme == "light" && saved()?.show_io_column && r.has_io_head()
+    }
+}
+
+test "each row shows the I/O priority Windows has now" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        for (exe, value) in [("b", 0u32), ("c", 1), ("d", 2), ("e", 3)] {
+            gpm.priority.write(gpm.priority.ifeo(), "$exe.exe", .None, .Some(value))?
+        }
+        gpm.win.Registry.set_dword(gpm.priority.ifeo(), "f.exe\\PerfOptions", "IoPriority", 7)?
+        let r = start_with_io(["a", "b", "c", "d", "e", "f"])?
+        let shown: Vec<str> = []
+        for i in 0..6 { shown.push(r.io(i) ?? "?") }
+        // GPM does not offer 7, so it shows as no selection.
+        assert shown == ["Default", "Very Low", "Low", "Normal", "High", ""]
+        assert r.cpu(4) == .Some("Default") && r.count() == "0 pending"
+    }
+}
+
+test "a row without an exe has no I/O priority to choose" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        gpm.library.Config { manual_games: [manual("lost", .None)], show_io_column: true }.save("C:\\GPM\\games.json")?
+        let r = open()
+        assert r.has_io_head() && r.rows() == ["lost/Manual/"] && r.io(0) == .None
+    }
+}
+
+test "each I/O option writes its value" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start_with_io(["a"])?
+        for (option, value) in [(4u64, 3u32), (3, 2), (2, 1), (1, 0)] {
+            r.choose_io(0, option)
+            r.apply()
+            assert gpm.priority.read(gpm.priority.ifeo(), "a.exe")? == gpm.priority.Override { exe: "a.exe", io: .Some(value) }
+        }
+        r.choose_io(0, 0)
+        r.apply()
+        assert gpm.win.MemoryRegistry.dump().is_empty() && r.count() == "0 pending"
+    }
+}
+
+test "CPU and I/O changes to one exe are one Pending Change, and Discard restores both" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        gpm.priority.write(gpm.priority.ifeo(), "a.exe", .Some(5), .Some(1))?
+        let before = gpm.win.MemoryRegistry.dump()
+        let r = start_with_io(["a", "b"])?
+        r.choose_io(0, 0)
+        assert r.has_dot(0) && !r.has_dot(1) && r.count() == "1 pending"
+        r.choose(0, 5)
+        assert r.count() == "1 pending"
+        // Back to what Windows has in one of them only.
+        r.choose(0, 2)
+        assert r.has_dot(0) && r.count() == "1 pending"
+        r.choose(0, 5)
+        r.click(root().child("bar").child("discard"))
+        assert r.cpu(0) == .Some("Below Normal") && r.io(0) == .Some("Low")
+        assert !r.has_dot(0) && r.count() == "0 pending" && gpm.win.MemoryRegistry.dump() == before
+    }
+}
+
+test "Linked Rows share the I/O priority" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let games: Vec<gpm.library.Game> = [manual("one", .Some("C:\\1\\cs2.exe")), manual("two", .Some("D:\\2\\CS2.exe"))]
+        gpm.library.Config { manual_games: move games, show_io_column: true }.save("C:\\GPM\\games.json")?
+        let r = open()
+        r.choose_io(1, 4)
+        assert r.io(0) == .Some("High") && r.io(1) == .Some("High")
+        assert r.has_dot(0) && r.has_dot(1) && r.count() == "1 pending"
+    }
+}
+
+test "Apply writes CPU and I/O together behind one prompt and nothing stays pending" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start_with_io(["eldenring"])?
+        r.choose(0, 5)
+        r.choose_io(0, 3)
+        r.apply()
+        assert gpm.win.WorkerControl.prompts() == 1
+        assert gpm.priority.read(gpm.priority.ifeo(), "eldenring.exe")? == gpm.priority.Override { exe: "eldenring.exe", cpu: .Some(3), io: .Some(2) }
+        assert !r.has_dot(0) && r.count() == "0 pending" && managed()? == ["eldenring.exe"]
+    }
+}
+
+test "when only the CPU priority lands, the row stays pending and the exe is managed" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start_with_io(["cs2"])?
+        r.choose(0, 5)
+        r.choose_io(0, 1)
+        gpm.win.MemoryRegistry.deny("cs2.exe", "IoPriority")
+        r.apply()
+        assert gpm.priority.read(gpm.priority.ifeo(), "cs2.exe")? == gpm.priority.Override { exe: "cs2.exe", cpu: .Some(3) }
+        assert r.has_dot(0) && r.count() == "1 pending" && r.io(0) == .Some("Very Low")
+        assert r.row_error(0) == .Some("access denied") && managed()? == ["cs2.exe"]
+    }
+}
+
+test "a pending I/O change is counted and applied while the column is hidden" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start_with_io(["a"])?
+        r.choose_io(0, 2)
+        r.toggle_io_column()
+        assert r.io(0) == .None && r.has_dot(0) && r.count() == "1 pending"
+        r.apply()
+        assert gpm.priority.read(gpm.priority.ifeo(), "a.exe")? == gpm.priority.Override { exe: "a.exe", io: .Some(1) }
+        assert !r.has_dot(0) && r.count() == "0 pending"
+    }
+}
+
+test "the I/O column works by keyboard alone, and Up and Down stay in it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start_with_io(["a", "b"])?
+        r.input(.Focus { id: gpm.app.cpu_button(0) })
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.choice_button(0, .Io)
+        r.press(.Enter)
+        assert r.scene.focused() == gpm.app.menu_item(0)
+        for _ in 0..9 { r.press(.Down) }
+        assert r.scene.focused() == gpm.app.menu_item(4)
+        r.press(.Enter)
+        assert r.io(0) == .Some("High") && r.cpu(0) == .Some("Default")
+        assert r.state.menu.is_none() && r.scene.focused() == gpm.app.choice_button(0, .Io)
+        r.step(.Down)
+        assert r.scene.focused() == gpm.app.choice_button(1, .Io)
+        r.step(.Up)
+        assert r.scene.focused() == gpm.app.choice_button(0, .Io)
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.remove_button(1)
+    }
+}
