@@ -49,8 +49,17 @@ jobs:
       - name: Build
         run: ./scripts/build-blood.ps1
 
+      - name: Test and build the probe
+        working-directory: blood-probe
+        env:
+          BLOOD_CPU: x86-64
+        run: |
+          blood test --frozen
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ../scripts/build-blood.ps1 -Probe
+
       - uses: actions/upload-artifact@v7
         with:
           name: gpm-blood
-          path: publish/blood/gpm.exe
+          path: publish/blood/*.exe
           if-no-files-found: error
