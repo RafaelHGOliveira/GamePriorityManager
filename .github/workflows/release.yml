@@ -1,29 +1,37 @@
 name: release
 
-# Builds the portable, self-contained single-file exe on a Windows runner and
-# publishes it as a GitHub Release. Free on GitHub-hosted runners for public repos.
-# Triggered by pushing a v* tag, or manually via the Actions "Run workflow" button.
+# Builds the portable exe on a Windows runner and publishes it as a GitHub Release.
+# Free on GitHub-hosted runners for public repos.
+#   vX.Y.Z                    the C# app, as a release
+#   vX.Y.Z-beta[.N]           the Blood app (ADR 0005), as a pre-release
+# Triggered by pushing a v* tag. The Actions "Run workflow" button only rehearses, unless
+# `rehearsal` is unticked: it does the same and keeps what it would publish as an artifact.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version tag to release (e.g. v1.0.0)'
+        description: 'Version tag (e.g. v1.0.0 or v2.0.0-beta)'
         required: true
+      rehearsal:
+        description: 'Rehearsal: build everything, publish nothing'
+        type: boolean
+        default: true
 
 permissions:
-  contents: write   # needed to create the release and upload the exe
+  contents: read
 
 jobs:
-  release:
+  build:
     runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      beta: ${{ steps.ver.outputs.beta }}
+      publish: ${{ steps.ver.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
-
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 10.0.x
 
       # Untrusted inputs (workflow_dispatch input, ref name) are bound to env vars
       # instead of interpolated into the script, so the shell treats them as data,
@@ -34,28 +42,53 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_VERSION: ${{ github.event.inputs.version }}
+          INPUT_REHEARSAL: ${{ github.event.inputs.rehearsal }}
+          REF: ${{ github.ref }}
           REF_NAME: ${{ github.ref_name }}
         run: |
+          # Anything but a pushed tag or an explicit "false" is a rehearsal.
+          PUBLISH=false
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             VERSION="$INPUT_VERSION"
+            if [ "$INPUT_REHEARSAL" = "false" ]; then PUBLISH=true; fi
           else
             VERSION="$REF_NAME"
+            if [ "$EVENT_NAME" = "push" ]; then PUBLISH=true; fi
           fi
-          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Invalid version '$VERSION' (expected vMAJOR.MINOR.PATCH)"
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta(\.[0-9]+)?)?$ ]]; then
+            echo "::error::Invalid version '$VERSION' (expected vMAJOR.MINOR.PATCH, optionally with -beta or -beta.N)"
+            exit 1
+          fi
+          BETA=false
+          if [[ "$VERSION" == *-beta* ]]; then BETA=true; fi
+          # Without its tag, GitHub would create it on the default branch, which is not what was built.
+          if [ "$PUBLISH$BETA" = "truetrue" ] && [ "$REF" != "refs/tags/$VERSION" ]; then
+            echo "::error::A beta is published from its own tag: push $VERSION"
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "beta=$BETA" >> "$GITHUB_OUTPUT"
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+          echo "$VERSION, beta: $BETA, publish: $PUBLISH"
 
-      - name: Build
+      # --- The C# app ---
+      - uses: actions/setup-dotnet@v6
+        if: steps.ver.outputs.beta == 'false'
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build (C#)
+        if: steps.ver.outputs.beta == 'false'
         run: dotnet build GamePriorityManager.sln -c Release
 
-      - name: Test
+      - name: Test (C#)
+        if: steps.ver.outputs.beta == 'false'
         run: dotnet test tests/GPM.Core.Tests -c Release --no-build
 
-      # Matches docs/release.md exactly: self-contained WPF, single-file, native
-      # libs bundled for self-extract (no trimming/AOT support for WPF).
-      - name: Publish portable exe
+      # Self-contained WPF, single-file, native libs bundled for self-extract
+      # (no trimming/AOT support for WPF).
+      - name: Publish portable exe (C#)
+        if: steps.ver.outputs.beta == 'false'
         run: >
           dotnet publish src/GPM.App -c Release -r win-x64
           --self-contained true
@@ -63,33 +96,70 @@ jobs:
           -p:IncludeNativeLibrariesForSelfExtract=true
           -o out/release
 
-      - name: Package and hash
-        id: pkg
-        shell: bash
+      - name: Package (C#)
+        if: steps.ver.outputs.beta == 'false'
         env:
           VERSION: ${{ steps.ver.outputs.version }}
-        run: |
-          mv out/release/GPM.App.exe "out/release/GPM-$VERSION.exe"
-          SHA=$(sha256sum "out/release/GPM-$VERSION.exe" | cut -d' ' -f1)
-          SIZE=$(( $(stat -c%s "out/release/GPM-$VERSION.exe") / 1024 / 1024 ))
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "size=${SIZE} MB" >> "$GITHUB_OUTPUT"
+        run: >
+          ./scripts/package-release.ps1 -Version $env:VERSION -Repository $env:GITHUB_REPOSITORY
+          -Exe out/release/GPM.App.exe -Notes .github/release-notes/csharp.md -Out out/package
+
+      # --- The Blood app, with the same steps as ci.yml ---
+      - name: Set up Blood
+        if: steps.ver.outputs.beta == 'true'
+        run: ./scripts/setup-blood.ps1 -Dir "$env:RUNNER_TEMP\blood-toolchain"
+
+      - name: Fetch packages (Blood)
+        if: steps.ver.outputs.beta == 'true'
+        working-directory: blood
+        run: blood pkg fetch
+
+      # --frozen: exactly the packages in package.lock.
+      - name: Test (Blood)
+        if: steps.ver.outputs.beta == 'true'
+        working-directory: blood
+        env:
+          BLOOD_CPU: x86-64
+        run: blood test --frozen
+
+      - name: Build (Blood)
+        if: steps.ver.outputs.beta == 'true'
+        run: ./scripts/build-blood.ps1
+
+      - name: Package (Blood)
+        if: steps.ver.outputs.beta == 'true'
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: >
+          ./scripts/package-release.ps1 -Version $env:VERSION -Repository $env:GITHUB_REPOSITORY
+          -Exe publish/blood/gpm.exe -Notes .github/release-notes/blood.md -Out out/package
+
+      # What the next job publishes; in a rehearsal, what it would have.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ steps.ver.outputs.version }}
+          path: out/package/*
+          if-no-files-found: error
+
+  # The only job that may write to the repository. A rehearsal skips it.
+  publish:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # needed to create the release and upload the exe
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-${{ needs.build.outputs.version }}
+          path: package
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
-          tag_name: ${{ steps.ver.outputs.version }}
-          name: GPM ${{ steps.ver.outputs.version }}
-          files: out/release/GPM-${{ steps.ver.outputs.version }}.exe
-          body: |
-            **GPM — Game Priority Manager** ${{ steps.ver.outputs.version }}
-
-            Portable, self-contained Windows build. Download `GPM-${{ steps.ver.outputs.version }}.exe` and run it — no install, no .NET runtime required.
-
-            | | |
-            |---|---|
-            | Size | ${{ steps.pkg.outputs.size }} |
-            | SHA256 | `${{ steps.pkg.outputs.sha }}` |
-
-            **Note:** the exe is unsigned, so SmartScreen/antivirus may warn on first
-            run. Exactly what GPM writes to the registry: [Safety notes](https://github.com/${{ github.repository }}/blob/${{ steps.ver.outputs.version }}/README.md#safety-notes).
+          tag_name: ${{ needs.build.outputs.version }}
+          name: GPM ${{ needs.build.outputs.version }}
+          prerelease: ${{ needs.build.outputs.beta == 'true' }}
+          files: package/GPM-${{ needs.build.outputs.version }}.exe
+          fail_on_unmatched_files: true
+          body_path: package/release-notes.md
