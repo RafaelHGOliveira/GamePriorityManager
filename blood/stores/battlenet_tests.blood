@@ -1,0 +1,152 @@
+/// Finding the Battle.net games, in the launcher's database and in the Windows list of installed programs.
+namespace gpm.stores.battlenet_tests
+
+/// Seen from `blood/`, where `blood test` runs. A real one, without the account's country and the install id.
+const FIXTURE: str = "fixtures/battlenet/product.db"
+
+const WOW: str = "C:\\Program Files (x86)\\World of Warcraft"
+const FOREVER: str = "Battle.net|World of Warcraft (Forever)|wowf|C:\\Program Files (x86)\\World of Warcraft\\_forever_"
+
+const UNINSTALL: str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+const UNINSTALL_32: str = "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+
+fn shown(games: Vec<gpm.library.Game>) -> Vec<str> {
+    let out: Vec<str> = []
+    for g in games { out.push("${g.store.name()}|${g.name}|${g.store_id ?? "-"}|${g.install_dir ?? "-"}") }
+    out
+}
+
+/// A field that holds text or other fields, shorter than 128 bytes.
+fn field(number: u8, body: str) -> str {
+    let head: Vec<u8> = [number * 8 + 2, body.len().to_u8()]
+    "${std.text.from_utf8_lossy(head.view_of())}$body"
+}
+
+/// One product of the database, with only the fields GPM reads.
+pub fn product(id: str, folder: str, edition: str) -> str {
+    field(1, "${field(1, id)}${field(2, id)}${field(3, "${field(1, folder)}${field(13, edition)}")}")
+}
+
+/// Puts the database where the launcher keeps it.
+pub fn put_database(text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("C:\\ProgramData\\Battle.net\\Agent")?
+    std.sys.write_text(gpm.stores.BATTLENET_DATABASE, text)?
+}
+
+fn set_installed(k: gpm.win.Key, id: str, name: str, folder: str, uninstall: str) needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    gpm.win.Registry.set_str(k, id, "DisplayName", name)?
+    gpm.win.Registry.set_str(k, id, "InstallLocation", folder)?
+    gpm.win.Registry.set_str(k, id, "UninstallString", uninstall)?
+}
+
+/// As Battle.net itself lists a program in Windows.
+fn set_blizzard(id: str, name: str, folder: str) needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    let command = "\"C:\\ProgramData\\Battle.net\\Agent\\Blizzard Uninstaller.exe\" --lang=enUS --uid=$id --displayname=\"$name\""
+    set_installed(gpm.win.Key.new(.LocalMachine, UNINSTALL_32), name, name, folder, command)?
+}
+
+test "the real database has one game: neither the client, its agent nor its tools" {
+    provide { std.sys.Host } {
+        assert shown(gpm.stores.battlenet_games(std.sys.Fs.read(FIXTURE)?)) == [FOREVER]
+    }
+}
+
+test "a database cut anywhere never fails, and has the game once all of it is there" {
+    provide { std.sys.Host } {
+        let whole = std.sys.Fs.read(FIXTURE)?
+        let had_it = false
+        for end in 0..whole.len() + 1 {
+            let games = shown(gpm.stores.battlenet_games(whole[0..end]))
+            assert games == [FOREVER] || (games.is_empty() && !had_it)
+            had_it = !games.is_empty()
+        }
+        assert had_it
+    }
+}
+
+test "bytes that are no database are no games" {
+    let endless = Vec.filled<u8>(64, 0xff)
+    assert gpm.stores.battlenet_games(endless.view_of()).is_empty()
+    // A product as long as a number can say.
+    let huge: Vec<u8> = [0x0a, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01, 0x00]
+    assert gpm.stores.battlenet_games(huge.view_of()).is_empty()
+    for text in ["", "{\"json\": true}", "\n", "SQLite format 3", field(1, ""), field(1, "not fields"), field(9, product("wow", WOW, ""))] {
+        assert gpm.stores.battlenet_games(text).is_empty()
+    }
+}
+
+test "fields GPM does not know are skipped, whatever their type" {
+    // A number, eight bytes and four bytes, before and inside the product.
+    let unknown = "\u{78}\u{7f}\u{79}12345678\u{7d}1234"
+    let inside = "$unknown${field(1, "wowf")}${field(3, "$unknown${field(1, WOW)}${field(13, "_forever_")}")}"
+    assert shown(gpm.stores.battlenet_games("$unknown${field(1, inside)}")) == [FOREVER]
+}
+
+test "each edition is a game of its own, named after its folder" {
+    let editions = ["_retail_", "_classic_", "_classic_era_", "", "x64"]
+    let database = ""
+    for i in 0..editions.len() { database.push(product("id$i", "D:/Games/World of Warcraft/", editions[i])) }
+    assert shown(gpm.stores.battlenet_games(database)) == [
+        "Battle.net|World of Warcraft|id0|D:\\Games\\World of Warcraft\\_retail_"
+        "Battle.net|World of Warcraft (Classic)|id1|D:\\Games\\World of Warcraft\\_classic_"
+        "Battle.net|World of Warcraft (Classic Era)|id2|D:\\Games\\World of Warcraft\\_classic_era_"
+        "Battle.net|World of Warcraft|id3|D:\\Games\\World of Warcraft"
+        "Battle.net|World of Warcraft|id4|D:\\Games\\World of Warcraft\\x64"
+    ]
+}
+
+test "a product without a folder, or with one that leads elsewhere, is left out" {
+    let bad = [
+        product("a", "", ""), product("b", "D:/", ""), product("c", "D:", ""), product("d", "Games/WoW", ""), product("e", "D:/Games/../..", "")
+        product("f", "//server/share/WoW", ""), product("g", "D:/WoW", "../Other"), product("h", "D:/WoW", ".."), product("i", "D:/WoW", "C:"), product("", "D:/WoW", "")
+    ]
+    for b in bad { assert gpm.stores.battlenet_games(b).is_empty() }
+    assert shown(gpm.stores.battlenet_games("${bad[0]}${product("wowf", WOW, "_forever_")}")) == [FOREVER]
+}
+
+test "programs come from both views of the machine and from the user, each with its folder" {
+    provide { gpm.win.Registry.Memory } {
+        assert gpm.stores.installed_programs().is_empty()
+        set_installed(gpm.win.Key.new(.LocalMachine, UNINSTALL), "a", "A", "C:\\a\\", "a.exe")?
+        set_installed(gpm.win.Key.new(.LocalMachine, UNINSTALL_32), "b", "B", "\"C:\\b\"", "b.exe")?
+        set_installed(gpm.win.Key.new(.CurrentUser, UNINSTALL), "c", "C", "C:/c", "c.exe")?
+        // Most entries have no folder.
+        gpm.win.Registry.set_str(gpm.win.Key.new(.LocalMachine, UNINSTALL), "d", "DisplayName", "D")?
+        set_installed(gpm.win.Key.new(.LocalMachine, UNINSTALL), "e", "E", "", "e.exe")?
+        let seen: Vec<str> = []
+        for p in gpm.stores.installed_programs() { seen.push("${p.name}|${p.folder}|${p.uninstall}") }
+        assert seen == ["A|C:\\a|a.exe", "B|C:\\b|b.exe", "C|C:\\c|c.exe"]
+        // A list that Windows refuses to read leaves the others.
+        gpm.win.MemoryRegistry.lock("HKLM\\$UNINSTALL")
+        assert gpm.stores.installed_programs().len() == 2
+    }
+}
+
+test "a game in both sources is there once, and the client in neither" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        assert gpm.stores.scan_battlenet().is_empty()
+        set_blizzard("battle.net", "Battle.net", "C:\\Program Files (x86)\\Battle.net")?
+        set_blizzard("wowf", "World of Warcraft Forever", WOW)?
+        set_blizzard("fenris", "Diablo IV", "D:\\Diablo IV")?
+        set_installed(gpm.win.Key.new(.LocalMachine, UNINSTALL), "Other", "Another program", "C:\\Other", "C:\\Other\\unins000.exe")?
+        put_database("${product("battle.net", "C:/Program Files (x86)/Battle.net", "")}${product("wowf", WOW, "_forever_")}")?
+        assert shown(gpm.stores.scan_battlenet()) == [FOREVER, "Battle.net|Diablo IV|fenris|D:\\Diablo IV"]
+        // The same folder under another id is the same game.
+        set_blizzard("wow", "World of Warcraft", "c:/program files (x86)/world of warcraft/")?
+        assert gpm.stores.scan_battlenet().len() == 2
+    }
+}
+
+test "without a database that can be read the installed programs still count" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        set_blizzard("fenris", "Diablo IV", "D:\\Diablo IV")?
+        let games = ["Battle.net|Diablo IV|fenris|D:\\Diablo IV"]
+        assert shown(gpm.stores.scan_battlenet()) == games
+        put_database("garbage")?
+        assert shown(gpm.stores.scan_battlenet()) == games
+        // A folder cannot be read as a file.
+        std.sys.Fs.remove(gpm.stores.BATTLENET_DATABASE)?
+        std.sys.Fs.make_dir_all(gpm.stores.BATTLENET_DATABASE)?
+        assert shown(gpm.stores.scan_battlenet()) == games
+    }
+}

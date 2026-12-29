@@ -2,3 +2,4 @@
 * text=auto eol=crlf
 *.sh text eol=lf
 .githooks/* text eol=lf
+*.db binary

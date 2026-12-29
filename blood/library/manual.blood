@@ -32,6 +32,8 @@ pub fn Config.add(mut c: Config, g: Game, exe: str) {
 pub fn Config.listed_on(c: Config, exe: str) -> Option<str> needs { std.sys.Fs } {
     let games = c.detected_games.clone()
     games.append_move(c.manual_games.clone())
+    // After the Manual Games, which win over them.
+    games.append_move(c.new_store_games.clone())
     games.append_move(c.found_programs.clone() ?? [])
     for g in games {
         let is_listed = if c.exe_choices.lookup(g.choice_key()) is .Some(chosen) {
@@ -46,7 +48,7 @@ pub fn Config.listed_on(c: Config, exe: str) -> Option<str> needs { std.sys.Fs }
 /// Whether `resolve` leaves this Port or Emulator out, as most likely the same as another game, for as
 /// long as it has no exe choice.
 priv fn Config.hides(c: Config, g: Game) -> bool {
-    if g.store == .Emulator && is_in_store_game(c.detected_games, g.exe_path) { return true }
+    if g.store == .Emulator && is_in_store_game(c.store_games(), g.exe_path) { return true }
     if !g.store.is_program() || !g.needs_exe_confirmation { return false }
-    has_game_below(c.detected_games, g.install_dir) || has_game_below(c.manual_games, g.install_dir)
+    has_game_below(c.store_games(), g.install_dir) || has_game_below(c.manual_games, g.install_dir)
 }

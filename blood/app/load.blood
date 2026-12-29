@@ -18,7 +18,7 @@ fn State.start_find(mut s: State, rescan: bool) needs { std.sys.Fs } {
     try {
         let config = gpm.library.Config.load(s.config_path)?
         if !s.unsaved { s.settings = Settings.of(config) }
-        let scan = rescan || config.detected_games.is_empty() || config.found_programs.is_none()
+        let scan = rescan || config.store_games().is_empty() || config.found_programs.is_none()
         if scan {
             s.scans += 1
             s.status = ""
@@ -34,7 +34,7 @@ fn State.finish_find(mut s: State, load: u64, scanned: bool, found: gpm.library.
     if found.is_new {
         try {
             gpm.library.Config.update(s.config_path) { mut c =>
-                c.detected_games = found.detected.clone()
+                c.set_store_games(found.detected)
                 c.found_programs = .Some(found.programs.clone())
             }?
         } catch {

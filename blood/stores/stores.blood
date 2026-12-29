@@ -10,6 +10,8 @@ pub fn scan(beta: bool) -> Vec<gpm.library.Game> needs { std.sys.Fs, gpm.win.Reg
     }
     games.append_move(scan_epic() catch { std.sys.IoError { .. } => [] })
     games.append_move(scan_gog() catch { gpm.win.RegError { .. } => [] })
+    // To make it one of the Beta Sources, move this line into the block below.
+    games.append_move(scan_battlenet())
     if beta {
         games.append_move(scan_ea() catch { gpm.win.RegError { .. } => [] })
         games.append_move(scan_ubisoft() catch { gpm.win.RegError { .. } => [] })
