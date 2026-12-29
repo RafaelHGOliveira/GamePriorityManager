@@ -27,6 +27,9 @@ Always pass both `--ref` and `rehearsal=true`. Without `--ref`, GitHub runs the 
 default branch. If that one is still from before rehearsals existed, it **publishes**; with
 `rehearsal=true` it refuses the unknown input instead.
 
+The release is built again from the tag, and two builds of the same commit are not byte for byte
+equal: the published exe has another SHA-256 than the rehearsed one.
+
 The texts are in `.github/release-notes/`: `csharp.md` and `blood.md`.
 
 ## 2. Test by hand
