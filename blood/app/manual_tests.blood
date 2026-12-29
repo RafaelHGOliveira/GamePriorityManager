@@ -1,0 +1,161 @@
+/// Manual Games through the running app. A test answers the dialog when it wants to.
+namespace gpm.app.app_tests
+
+fn add_button() -> ui.Id { root().child("tools").child("add") }
+
+/// The user answers the open dialog.
+fn Running.answer(mut r: Running, picked: Option<str>) needs { std.sys.Fs } {
+    let .Some(folder) = r.state.take_pick() else { assert false; return }
+    r.state.finish(provide { gpm.win.ExePicker.Fixed(picked.clone()) } { gpm.app.pick(folder) })
+    r.scene.invalidate()
+    r.frame()
+}
+
+fn manual_exes() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for g in config()?.manual_games { out.push(g.exe_path.clone() ?? "none") }
+    out
+}
+
+test "an added game is named after its file, is saved and is there after a restart" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        let r = open()
+        r.click(add_button())
+        r.answer(.Some("C:\\Tools\\Voice.Meeter Pro.EXE"))
+        r.finish_load()
+        assert r.rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/", "Voice.Meeter Pro/Manual/voice.meeter pro.exe"]
+        assert config()?.manual_games == [gpm.library.Game {
+            name: "Voice.Meeter Pro", store: .Manual, install_dir: .Some("C:\\Tools"), exe_path: .Some("C:\\Tools\\Voice.Meeter Pro.EXE")
+        }]
+        let again = open()
+        assert again.rows() == r.rows() && again.status() == ""
+    }
+}
+
+test "cancelling the dialog changes nothing, and it can be opened again" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.choose(0, 5)
+        let before = std.sys.Fs.read_text(FILE)?
+        r.click(add_button())
+        // One dialog at a time, and the window goes on under it.
+        r.click(add_button())
+        r.answer(.None)
+        assert r.state.take_pick() is .None && r.state.take_job() is .None
+        assert r.rows() == ["a/Manual/a.exe"] && r.count() == "1 pending" && r.status() == ""
+        assert std.sys.Fs.read_text(FILE)? == before
+        r.click(add_button())
+        r.answer(.Some("C:\\b.exe"))
+        r.finish_load()
+        assert r.rows() == ["a/Manual/a.exe", "b/Manual/b.exe"] && r.count() == "0 pending"
+    }
+}
+
+test "a dialog that cannot open is explained" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(["a"])?
+        r.click(add_button())
+        assert r.state.take_pick() == .Some("")
+        r.state.finish(.PickFailed(5))
+        r.scene.invalidate()
+        r.frame()
+        assert r.text(root().child("bar").child("status")) == .Some("Could not open the file dialog: error 5")
+        r.click(add_button())
+        assert r.state.take_pick() == .Some("")
+    }
+}
+
+test "a game that cannot be saved is explained and leaves the list" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        std.sys.Fs.remove(FILE)?
+        std.sys.Fs.make_dir_all(FILE)?
+        r.click(add_button())
+        r.answer(.Some("C:\\b.exe"))
+        assert r.status().starts_with("Could not add the game: C:\\GPM\\games.json: ") && r.state.take_job() is .None
+        r.click(gpm.app.remove_button(0))
+        assert r.state.take_job() is .None
+        r.frame()
+        assert r.status().starts_with("Could not remove the game: ") && r.rows() == ["a/Manual/a.exe"]
+    }
+}
+
+test "removing takes out every Manual Game with that exe path and no other" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        gpm.library.Config { manual_games: [
+            manual("one", .Some("C:\\x\\cs2.exe")), manual("other", .Some("D:\\x\\cs2.exe")), manual("two", .Some("C:\\x\\cs2.exe"))
+        ] }.save(FILE)?
+        let r = open()
+        assert r.rows().len() == 5
+        // CS2 and Hades come from Steam.
+        for i in 0..2 { assert r.scene.rect_of(gpm.app.remove_button(i)).is_none() }
+        r.choose(0, 5)
+        r.click(gpm.app.remove_button(4))
+        r.finish_load()
+        assert r.rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/", "other/Manual/cs2.exe"]
+        assert manual_exes()? == ["D:\\x\\cs2.exe"] && cached()? == ["CS2", "Hades"]
+        assert r.count() == "0 pending" && gpm.win.WorkerControl.prompts() == 0
+    }
+}
+
+test "a Store game is never removed" {
+    let c = gpm.library.Config { manual_games: [manual("m", .Some("C:\\cs2.exe"))] }
+    c.remove_manual(gpm.library.Game { name: "CS2", store: .Steam, exe_path: .Some("C:\\cs2.exe") })
+    assert c.manual_games.len() == 1
+}
+
+test "a game on the root of a drive keeps the root as its folder" {
+    assert gpm.library.Game.manual("D:\\a.exe").install_dir == .Some("D:\\")
+    assert gpm.library.Game.manual("\\\\pc\\games\\a.exe").install_dir == .Some("\\\\pc\\games")
+}
+
+test "a game added during a scan shows without waiting for it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        let r = open()
+        r.click(rescan_button())
+        let scan = r.job()
+        r.click(add_button())
+        r.answer(.Some("C:\\b.exe"))
+        r.finish_load()
+        assert r.rows() == ["b/Manual/b.exe", "CS2/Steam/cs2.exe", "Hades/Steam/"]
+        r.end(scan)
+        r.finish_load()
+        assert r.rows().len() == 3 && r.status() == "" && !r.state.loading && manual_exes()? == ["C:\\b.exe"]
+    }
+}
+
+test "a game added during an Apply is read after it, and both are kept" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.choose(0, 5)
+        r.click_apply()
+        let apply = r.job()
+        r.click(add_button())
+        r.answer(.Some("C:\\b.exe"))
+        let find = r.job()
+        r.end(find)
+        // Both go to the same thread, which takes them in this order.
+        let read = r.job()
+        assert !apply.is_search() && !read.is_search()
+        r.end(apply)
+        r.end(read)
+        assert r.cpu(0) == .Some("High") && r.count() == "0 pending" && r.rows().len() == 2
+        assert managed()? == ["a.exe"] && manual_exes()?.len() == 2
+    }
+}
+
+test "a game is removed by keyboard" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start(["a", "b"])?
+        for _ in 0..3 { r.press(.Tab) }
+        assert r.scene.focused() == add_button()
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.remove_button(0)
+        r.press(.Enter)
+        r.finish_load()
+        assert r.rows() == ["b/Manual/b.exe"]
+    }
+}

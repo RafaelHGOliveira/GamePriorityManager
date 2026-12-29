@@ -40,9 +40,9 @@ pub layer ElevatedWorker.Live: ElevatedWorker needs { Shell } {
     }
 }
 
-/// The dialog that asks for an exe. Its Win32 layer comes with the first screen that opens it:
-/// `ui.desktop` has one, but its C code does not link on Windows in Blood 0.0.26.
-pub service ExePicker {
-    /// Opens in `folder`; `.None` when the user cancels.
-    fn pick(folder: str) -> Option<str>
+/// The dialog that asks for an exe.
+pub shareable service ExePicker {
+    /// Opens in `folder`, or where Windows chooses if that is "" or gone; `.None` when the user
+    /// cancels. Blocks until the user answers: never call it on the UI loop.
+    fn pick(folder: str) -> Option<str> fails { PickError }
 }

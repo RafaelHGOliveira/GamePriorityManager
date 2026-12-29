@@ -329,6 +329,10 @@ test "the dropdown and Discard work by keyboard alone" {
         r.press(.Tab)
         assert r.scene.focused() == root().child("tools").child("rescan")
         r.press(.Tab)
+        assert r.scene.focused() == root().child("tools").child("add")
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.remove_button(0)
+        r.press(.Tab)
         assert r.scene.focused() == gpm.app.cpu_button(0)
         r.press(.Enter)
         assert r.scene.focused() == gpm.app.menu_item(0)
@@ -348,6 +352,8 @@ test "the dropdown and Discard work by keyboard alone" {
         r.press(.Escape)
         assert r.cpu(0) == .Some("Above Normal") && r.scene.focused() == gpm.app.cpu_button(0)
 
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.remove_button(1)
         r.press(.Tab)
         assert r.scene.focused() == gpm.app.cpu_button(1)
         r.press(.Tab)
@@ -372,7 +378,7 @@ fn Running.is_in_view(r: Running, i: u64) -> bool {
 test "Up and Down go through the whole list, scrolling as they go" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let r = start(many())?
-        for _ in 0..3 { r.press(.Tab) }
+        for _ in 0..5 { r.press(.Tab) }
         for (key, steps, end) in [(ui.KeyIn.Down, 70u64, 59u64), (ui.KeyIn.Up, 30, 29), (ui.KeyIn.Up, 40, 0)] {
             for _ in 0..steps { r.step(key) }
             assert r.scene.focused() == gpm.app.cpu_button(end)
@@ -386,8 +392,7 @@ test "Up and Down skip what the search hides and rows without an exe" {
         let r = start_with([manual("ab", .Some("C:\\1.exe")), manual("ac", .None), manual("b", .Some("C:\\2.exe")), manual("da", .Some("C:\\3.exe"))])?
         r.input(.Focus { id: search_field() })
         r.input(.Commit { text: "a" })
-        r.press(.Tab)
-        r.press(.Tab)
+        for _ in 0..4 { r.press(.Tab) }
         assert r.scene.focused() == gpm.app.cpu_button(0)
         r.step(.Down)
         assert r.scene.focused() == gpm.app.cpu_button(3)
