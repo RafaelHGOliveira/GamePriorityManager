@@ -132,6 +132,10 @@ pub enum Launch {
     Fail
     /// It writes, then dies before its report.
     Die
+    /// It writes, and Windows does not let the app read its report.
+    HideReport
+    /// It writes, and its report is cut short.
+    CutReport
 }
 
 priv struct Launches { next: Launch, count: u64 }
@@ -161,6 +165,19 @@ pub layer ElevatedWorker.InProcess: ElevatedWorker, WorkerControl needs { std.sy
                 let _ = gpm.worker.run(ops_file, gpm.priority.ifeo())
                 let _ = try { std.sys.Fs.remove(gpm.worker.report_path(ops_file))?; true } catch { std.sys.IoError { .. } => false }
                 .Some(4)
+            }
+            .HideReport | .CutReport => {
+                let code = gpm.worker.run(ops_file, gpm.priority.ifeo())
+                let report = gpm.worker.report_path(ops_file)
+                let _ = try {
+                    if launch == .CutReport { std.sys.write_text(report, "{\"batchRejected\":fal")? } else {
+                        // A folder in its place is there and cannot be read.
+                        std.sys.Fs.remove(report)?
+                        std.sys.Fs.make_dir_all(report)?
+                    }
+                    true
+                } catch { std.sys.IoError { .. } => false }
+                .Some(code.to_u32())
             }
         }
     }

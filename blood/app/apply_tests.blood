@@ -240,3 +240,37 @@ test "Apply works by keyboard and keeps the focus" {
         assert r.scene.focused() == root().child("bar").child("apply")
     }
 }
+
+test "a games.json that cannot be saved does not hide why the Apply failed" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        std.sys.Fs.remove("C:\\GPM\\games.json")?
+        std.sys.Fs.make_dir_all("C:\\GPM\\games.json")?
+        r.choose(0, 5)
+        gpm.win.WorkerControl.next(.Die)
+        r.apply()
+        let failed = "Apply failed: worker exited with code 4 without a report. Rows still marked pending were not written."
+        assert r.status().starts_with("$failed games.json could not be saved: C:\\GPM\\games.json: ")
+        gpm.win.WorkerControl.next(.Accept)
+        r.choose(0, 1)
+        r.apply()
+        assert r.status().starts_with("Applied, but games.json could not be saved: C:\\GPM\\games.json: ")
+    }
+}
+
+test "a worker report that cannot be read, or is damaged, is explained, and the registry says what landed" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        let r = start(["a"])?
+        r.choose(0, 5)
+        gpm.win.WorkerControl.next(.HideReport)
+        r.apply()
+        assert r.status().starts_with("Apply failed: C:\\Temp\\gpm-ops-1.result.json: ")
+        assert r.status().ends_with(". Rows still marked pending were not written.")
+        assert r.count() == "0 pending" && r.cpu(0) == .Some("High") && managed()? == ["a.exe"] && !r.state.applying
+        r.choose(0, 1)
+        gpm.win.WorkerControl.next(.CutReport)
+        r.apply()
+        assert r.status() == "Apply failed: the worker's report is damaged. Rows still marked pending were not written."
+        assert r.count() == "0 pending" && r.cpu(0) == .Some("Idle")
+    }
+}

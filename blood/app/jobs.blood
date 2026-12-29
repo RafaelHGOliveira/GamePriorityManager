@@ -128,5 +128,11 @@ priv fn State.record_managed(mut s: State, exes: Vec<str>) needs { std.sys.Fs } 
             if !known { config.managed_exes.push(exe.clone()) }
         }
         config.save(s.config_path)?
-    } catch { std.sys.IoError { path, kind } => s.status = "Applied, but games.json could not be saved: $path: $kind" }
+    } catch {
+        std.sys.IoError { path, kind } => {
+            let unsaved = "games.json could not be saved: $path: $kind"
+            // After a batch that failed, both are said.
+            s.status = if s.status.is_empty() { "Applied, but $unsaved" } else { "${s.status} $unsaved" }
+        }
+    }
 }
