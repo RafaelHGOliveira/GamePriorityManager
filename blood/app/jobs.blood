@@ -52,6 +52,7 @@ pub fn State.take_job(mut s: State) -> Option<Job> needs { std.sys.Fs } {
         s.add_game(a.game.clone(), a.exe.clone())
         s.wanted_addition = .None
     }
+    for a in std.mem.take(mut s.wanted_answers) { s.answer_suggested(a) }
     if s.wanted_load is .Some(rescan) {
         s.wanted_load = .None
         s.start_find(rescan)
@@ -90,12 +91,15 @@ pub fn Job.run(j: Job) -> Done needs { std.sys.Fs, gpm.win.Registry, gpm.win.Ele
         .WriteGraphics { writes, is_last } => .GraphicsWritten { results: gpm.changes.write_graphics(gpm.graphics.key(), writes), is_last }
         .Apply { ops, ops_path } => .Applied(gpm.changes.apply(ops, ops_path))
         .Find { load, config, scan } => {
+            let known = config.clone()
             let scanned: Option<Vec<gpm.library.Game>> = if scan {
                 let games = gpm.stores.scan(config.beta_sources_enabled)
                 games.append_move(gpm.programs.scan())
+                // When Windows cannot be asked, what it said before stands.
+                known.unidentified_exes = gpm.programs.unidentified_games() catch { gpm.win.RegError { .. } => config.unidentified_exes.clone() }
                 .Some(move games)
             } else { .None }
-            .Found { load, scanned: scan, found: gpm.library.resolve(config, scanned) }
+            .Found { load, scanned: scan, found: gpm.library.resolve(known, scanned) }
         }
         .Recognise { path, found } => .Recognised { path: path.clone(), game: gpm.programs.recognise(path, found) }
         .Locate { exe, path } => try {

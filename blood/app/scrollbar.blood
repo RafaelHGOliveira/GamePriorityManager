@@ -1,12 +1,12 @@
-/// The scroll bars of the two lists; `ui` has none. The thumb is inside a scroll of its own, the rail,
+/// The scroll bars of the lists; `ui` has none. The thumb is inside a scroll of its own, the rail,
 /// with as much empty space on each side as it can travel. Scrolling the rail moves it, and like any
 /// scroll that draws nothing again: a turn of the wheel stays as cheap as without a bar.
 namespace gpm.app
 
 @derive(Copy, Eq)
-pub enum List { Games, Others }
+pub enum List { Games, Others, Suggested }
 
-priv const LISTS: [List; 2] = [.Games, .Others]
+priv const LISTS: [List; 3] = [.Games, .Others, .Suggested]
 
 /// Over the empty space at the right end of the rows.
 priv const BAR_W: f32 = 8.0
@@ -16,7 +16,7 @@ priv const THUMB_MIN_H: f32 = 28.0
 @derive(Copy)
 pub struct ScrollBars {
     /// The height of each list in the last frame, in the order of `LISTS`.
-    heights: [f32; 2] = [0.0, 0.0]
+    heights: [f32; 3] = [0.0, 0.0, 0.0]
     drag: Option<BarDrag> = .None
     /// A turn of the wheel over a bar.
     wheel: Option<BarWheel> = .None
@@ -44,6 +44,7 @@ priv fn List.frame(l: List) -> ui.Id {
     match l {
         .Games => ui.key("window").child("root").child("card").child("list")
         .Others => section().child("list")
+        .Suggested => suggested_section().child("list")
     }
 }
 
@@ -52,12 +53,22 @@ pub fn List.id(l: List) -> ui.Id { l.frame().child("rows") }
 
 fn List.rail(l: List) -> ui.Id { l.frame().child("bar").child("track").child("rail") }
 
-priv fn List.index(l: List) -> u64 { if l == .Games { 0 } else { 1 } }
+priv fn List.index(l: List) -> u64 {
+    match l {
+        .Games => 0
+        .Others => 1
+        .Suggested => 2
+    }
+}
 
 /// `.None` when all the rows fit.
 priv fn State.bar(s: State, l: List) -> Option<Bar> {
     let height = s.bars.heights[l.index()]
-    let rows = if l == .Games { s.listed().len() } else { s.others.len() }
+    let rows = match l {
+        .Games => s.listed().len()
+        .Others => s.others.len()
+        .Suggested => s.suggested.len()
+    }
     let most = row_top(rows) - ROW_GAP - height
     if height <= 0.0 || most <= 0.5 { return .None }
     let thumb = std.num.min(std.num.max(height * height / (height + most), THUMB_MIN_H), height)
