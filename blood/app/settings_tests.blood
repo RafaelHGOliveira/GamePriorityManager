@@ -1,0 +1,184 @@
+/// The settings panel, by mouse and by keyboard, and what it leaves in `games.json`.
+namespace gpm.app.app_tests
+
+fn saved() -> gpm.library.Config needs { std.sys.Fs } fails { std.sys.IoError } { gpm.library.Config.load("C:\\GPM\\games.json")? }
+
+test "a theme picked in the panel shows at once, is saved and survives a restart" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        set_windows_light(1)?
+        let r = start_themed("auto")?
+        r.click(gpm.app.settings_button())
+        r.click(gpm.app.theme_choice("dark"))
+        r.turn()
+        assert !r.state.is_light() && r.background() == .Some(ui.Theme.dark().bg)
+        assert saved()?.theme == "dark"
+        // Fixed: Windows no longer matters.
+        set_windows_light(0)?
+        r.turn()
+        r.click(gpm.app.theme_choice("light"))
+        r.turn()
+        assert r.state.is_light() && saved()?.theme == "light"
+
+        let again = open()
+        again.turn()
+        assert again.state.settings.theme == "light" && again.background() == .Some(ui.Theme.light().bg)
+        again.click(gpm.app.settings_button())
+        again.click(gpm.app.theme_choice("auto"))
+        again.turn()
+        assert !again.state.is_light() && saved()?.theme == "auto"
+    }
+}
+
+test "saving a setting leaves the rest of games.json alone" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start_themed("dark")?
+        // Written after the app opened, as a scan and an Apply do.
+        let full = gpm.library.Config {
+            manual_games: [manual("a", .Some("C:\\g\\a.exe"))]
+            detected_games: [gpm.library.Game { name: "Doom", store: .Steam, install_dir: .Some("C:\\d"), exe_path: .None }]
+            managed_exes: ["a.exe"]
+            show_io_column: true
+            show_windowed_column: true
+            beta_sources_enabled: true
+            theme: "dark"
+        }
+        full.exe_choices.insert("Steam:1", "C:\\d\\doom.exe")
+        full.save("C:\\GPM\\games.json")?
+        r.click(gpm.app.settings_button())
+        r.click(gpm.app.theme_choice("light"))
+        r.turn()
+        full.theme = "light"
+        assert saved()? == full
+    }
+}
+
+test "a load takes the settings the file has by then" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start_themed("dark")?
+        gpm.library.Config { theme: "light" }.save("C:\\GPM\\games.json")?
+        r.state.load(false)
+        r.finish_load()
+        assert r.state.is_light() && r.background() == .Some(ui.Theme.light().bg)
+    }
+}
+
+test "looking at the panel, or picking what is already set, writes nothing" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start_themed("dark")?
+        std.sys.Fs.remove("C:\\GPM\\games.json")?
+        r.click(gpm.app.settings_button())
+        r.click(gpm.app.theme_choice("dark"))
+        r.turn()
+        assert !std.sys.Fs.exists("C:\\GPM\\games.json")?
+    }
+}
+
+test "settings that cannot be saved are explained in the status bar" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start_themed("dark")?
+        std.sys.Fs.remove("C:\\GPM\\games.json")?
+        std.sys.Fs.make_dir_all("C:\\GPM\\games.json")?
+        r.click(gpm.app.settings_button())
+        r.click(gpm.app.theme_choice("light"))
+        r.turn()
+        assert r.state.is_light()
+        assert (r.text(root().child("bar").child("status")) ?? "").starts_with("Could not save the settings: ")
+    }
+}
+
+test "the panel shows where games.json is, whole and inside the window" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let folder = "C:\\Users\\someone\\a folder with a rather long name\\and_another_without_any_space_in_it_at_all\\one more\\GPM"
+        std.sys.Fs.make_dir_all(folder)?
+        let r = just_opened_at("$folder\\gpm.exe")
+        r.finish_load()
+        r.click(gpm.app.settings_button())
+        let path = gpm.app.settings_panel().child("path")
+        assert r.text(path) == .Some("$folder\\games.json")
+        let .Some(at) = r.scene.rect_of(path) else { assert false; return }
+        let .Some(panel) = r.scene.rect_of(gpm.app.settings_panel()) else { assert false; return }
+        assert at.x >= panel.x && at.x + at.w <= panel.x + panel.w && at.y + at.h <= panel.y + panel.h
+        assert panel.x >= 0.0 && panel.x + panel.w <= gpm.app.WIDTH
+    }
+}
+
+test "the settings work by keyboard alone, and Escape closes the panel" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start_themed("dark")?
+        r.press(.Tab)
+        assert r.scene.focused() == search_field()
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.settings_button()
+        r.press(.Enter)
+        // On the current choice, and Tab stays in the panel.
+        assert r.scene.focused() == gpm.app.theme_choice("dark")
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.theme_choice("light")
+        r.press(.Enter)
+        r.turn()
+        assert saved()?.theme == "light" && r.scene.focused() == gpm.app.theme_choice("light")
+        r.press(.Tab)
+        assert r.scene.focused() == gpm.app.theme_choice("auto")
+        r.press(.Escape)
+        assert r.text(gpm.app.theme_choice("auto")) == .None
+        assert r.scene.focused() == gpm.app.settings_button() && r.state.settings.theme == "light"
+        r.press(.Tab)
+        assert r.scene.focused() == root().child("tools").child("rescan")
+    }
+}
+
+fn Running.tab(mut r: Running, back: bool) { r.input(.Key { key: .Tab, mods: ui.Mods { shift: back } }) }
+
+test "Tab stops only at what can be used, in both directions" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        // The marks of `a` listen to the mouse, and are two in a row.
+        gpm.win.Registry.set_str(gpm.priority.ifeo(), "game.exe", "Debugger", "C:\\x.exe")?
+        let r = start_with([manual("a", .Some("C:\\1\\game.exe")), manual("b", .Some("C:\\2\\b.exe"))])?
+        assert has_mark(r, 0, "generic") && has_mark(r, 0, "debugger")
+        let tools = root().child("tools")
+        let bar = root().child("bar")
+        let stops = [search_field(), tools.child("settings"), tools.child("rescan"), gpm.app.cpu_button(0), gpm.app.cpu_button(1), bar.child("discard"), bar.child("apply")]
+        for round in 0..2 {
+            for i in 0..stops.len() {
+                r.tab(false)
+                assert r.scene.focused() == stops[i] && r.scene.focus_visible()
+            }
+        }
+        for i in 0..stops.len() - 1 {
+            r.tab(true)
+            assert r.scene.focused() == stops[stops.len() - 2 - i]
+        }
+        r.input(.Focus { id: gpm.app.settings_button() })
+        r.press(.Enter)
+        assert r.scene.focused() == gpm.app.theme_choice("auto")
+        for name in ["light", "dark", "auto", "light"] {
+            r.tab(true)
+            assert r.scene.focused() == gpm.app.theme_choice(name) && r.scene.focus_visible()
+        }
+    }
+}
+
+test "a theme GPM does not know follows Windows and can be changed by keyboard" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        set_windows_light(1)?
+        let r = start_themed("sepia")?
+        assert r.state.is_light()
+        r.click(gpm.app.settings_button())
+        assert r.scene.focused() == gpm.app.theme_choice("auto") && saved()?.theme == "sepia"
+        r.press(.Enter)
+        r.turn()
+        assert saved()?.theme == "auto"
+    }
+}
+
+test "clicking outside the panel closes it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start_themed("dark")?
+        r.click(gpm.app.settings_button())
+        assert r.text(gpm.app.theme_choice("auto")) == .Some("auto")
+        r.input(.Move { x: 60.0, y: 500.0 })
+        r.input(.Down { x: 60.0, y: 500.0 })
+        r.input(.Up { x: 60.0, y: 500.0 })
+        assert r.text(gpm.app.theme_choice("auto")) == .None && r.state.settings.theme == "dark"
+    }
+}

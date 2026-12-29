@@ -1,0 +1,67 @@
+/// Dark and light: which one the window shows, and that both can be read.
+namespace gpm.app.app_tests
+
+/// What Windows keeps for "Choose your mode" of apps; 1 is light.
+fn set_windows_light(value: u32) needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    let personalize = gpm.win.Key.new(.CurrentUser, "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize")
+    gpm.win.Registry.set_dword(personalize, "", "AppsUseLightTheme", value)?
+}
+
+/// One turn of the UI loop.
+fn Running.turn(mut r: Running) needs { std.sys.Fs, gpm.win.Registry } {
+    r.state.save_settings()
+    r.state.follow_windows()
+    r.frame()
+}
+
+/// The colour drawn behind everything.
+fn Running.background(r: Running) -> Option<ui.Color> {
+    let d = r.scene.slab.v.decl
+    let .Some(i) = d.find(root()) else { return .None }
+    d.styles[d.style[i.to_u64()].to_u64()].bg
+}
+
+fn start_themed(theme: str) -> Running needs { std.sys.Fs, gpm.win.Registry } fails { std.sys.IoError } {
+    gpm.library.Config { theme: theme.clone(), manual_games: [manual("a", .Some("C:\\g\\a.exe"))] }.save("C:\\GPM\\games.json")?
+    let r = open()
+    r.turn()
+    r
+}
+
+/// How far apart two colours are, from 1 to 21, as WCAG 2.1 defines it.
+fn contrast(a: ui.Color, b: ui.Color) -> f32 {
+    let la = 0.2126 * a.r + 0.7152 * a.g + 0.0722 * a.b
+    let lb = 0.2126 * b.r + 0.7152 * b.g + 0.0722 * b.b
+    (std.num.max(la, lb) + 0.05) / (std.num.min(la, lb) + 0.05)
+}
+
+/// WCAG AA: 4.5 for text, 3 for symbols and the borders of controls.
+test "text, symbols and borders stand out in both themes" {
+    for light in [false, true] {
+        let p = gpm.app.Palette.of(light)
+        let t = p.base
+        // The window, the list, and a row or a button under the mouse.
+        for ground in [t.bg, t.surface, t.border] {
+            assert contrast(t.text, ground) >= 4.5 && contrast(t.muted, ground) >= 4.5
+            assert contrast(p.pending, ground) >= 3.0 && contrast(p.warning, ground) >= 3.0 && contrast(p.foreign, ground) >= 3.0
+        }
+        assert contrast(p.warning, t.bg) >= 4.5
+        assert contrast(t.text, p.highlight) >= 4.5
+        assert contrast(t.bg, p.pending) >= 4.5
+        assert contrast(p.edge, t.bg) >= 3.0 && contrast(p.edge, t.surface) >= 3.0
+    }
+}
+
+test "auto follows Windows at startup and while the app is open" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        set_windows_light(1)?
+        let r = start_themed("auto")?
+        assert r.state.is_light() && r.background() == .Some(ui.Theme.light().bg)
+        set_windows_light(0)?
+        r.turn()
+        assert !r.state.is_light() && r.background() == .Some(ui.Theme.dark().bg)
+        set_windows_light(1)?
+        r.turn()
+        assert r.background() == .Some(ui.Theme.light().bg)
+    }
+}

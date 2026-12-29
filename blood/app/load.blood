@@ -15,7 +15,8 @@ fn State.start_find(mut s: State, rescan: bool) needs { std.sys.Fs } {
     s.stale = true
     try {
         let config = gpm.library.Config.load(s.config_path)?
-        let scan = rescan || config.detected_games.is_empty()
+        if !s.unsaved { s.settings = Settings.of(config) }
+        let scan =rescan || config.detected_games.is_empty()
         if scan {
             s.scans += 1
             s.status = ""
