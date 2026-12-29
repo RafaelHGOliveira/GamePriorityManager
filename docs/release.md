@@ -5,19 +5,21 @@ GitHub Release with `GPM-<tag>.exe`, its size and its SHA-256.
 
 | Tag | App | Published as |
 |---|---|---|
-| `vX.Y.Z` | C# (`src/`), self-contained single file, about 140 MB | release |
-| `vX.Y.Z-beta`, `vX.Y.Z-beta.N` | Blood (`blood/`), pinned Blood, no AVX2, about 2.6 MB | pre-release |
+| `v2.0.0` and later | Blood (`blood/`), pinned Blood, no AVX2, about 2.6 MB | release |
+| `v0.*`, `v1.*` | C# (`src/`), self-contained single file, about 140 MB | release |
+| either, with `-beta` or `-beta.N` | the same app | pre-release |
 
-Do not push `v2.0.0` while the C# code is here: a tag without `-beta` publishes the C# app.
+A `v1` release made after `v2.0.0` may take the "Latest" mark from it: check, and give it back with
+`gh release edit <v2 tag> --latest`.
 
 ## 1. Rehearse
 
 A manual run does everything except creating the release, and cannot write to the repository:
 
 ```powershell
-gh workflow run release.yml --ref <branch> -f version=v2.0.0-beta -f rehearsal=true
+gh workflow run release.yml --ref <branch> -f version=<tag> -f rehearsal=true
 gh run watch
-gh run download <run id> -n release-v2.0.0-beta -D rehearsal
+gh run download <run id> -n release-<tag> -D rehearsal
 ```
 
 The download has the exe and `release-notes.md`, the text of the release. Read it, and compare the
@@ -35,21 +37,23 @@ The texts are in `.github/release-notes/`: `csharp.md` and `blood.md`.
 ## 2. Test by hand
 
 `docs/manual-smoke-test.md` needs a person with admin rights and a real UAC prompt; no agent can
-run it. For a beta, run it on the rehearsed exe, and commit the filled-in checklist.
+run it. Run it on the rehearsed exe, and commit the filled-in checklist.
+
+v2.0.0 was released on the maintainer's order before this test was done: they had used the app, on a
+PC that elevates without a prompt. The release text says what was not tested.
 
 ## 3. Publish
 
 Only when the maintainer orders the tag. Find the last one with `git tag --sort=-v:refname`.
 
-1. For a beta, `version` in `blood/package.blood` must be the tag's `X.Y.Z`: Windows shows it in the
+1. For the Blood app, `version` in `blood/package.blood` must be the tag's `X.Y.Z`: Windows shows it in the
    exe's properties.
 2. Tag the commit that was tested: `git tag <tag> <commit>`, then `git push origin <tag>`.
    Both apps are tagged on `main`.
 3. Follow it with `gh run watch`, then check with `gh release view <tag>` that the exe is there and
    that a beta says it is a pre-release.
 
-A manual run with `rehearsal=false` publishes too. A beta only accepts it from its own tag
-(`--ref <tag>`), for when the run of the push failed. For a C# version whose tag does not exist,
-GitHub creates it on the default branch, whatever `--ref` was built: push the tag instead.
+A manual run with `rehearsal=false` publishes too, but only from the tag itself (`--ref <tag>`), for
+when the run of the push failed.
 
 Antivirus vendors may flag new unsigned exes. The release text says so and links to what GPM writes.
