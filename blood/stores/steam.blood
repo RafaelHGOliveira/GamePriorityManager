@@ -36,6 +36,8 @@ pub fn known_steam_exe(id: str) -> Option<str> {
         "570" => .Some("game\\bin\\win64\\dota2.exe")
         "1144200" => .Some("ReadyOrNot\\Binaries\\Win64\\ReadyOrNotSteam-Win64-Shipping.exe")
         "1371980" => .Some("NoRestForTheWicked.exe")
+        "1174180" => .Some("RDR2.exe")
+        "881100" => .Some("noita.exe")
         _ => .None
     }
 }

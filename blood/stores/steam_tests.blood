@@ -70,6 +70,9 @@ test "tools are told from games by name" {
 test "the curated list" {
     assert gpm.stores.known_steam_exe("1245620") == .Some("Game\\eldenring.exe")
     assert gpm.stores.known_steam_exe("730") == .Some("game\\bin\\win64\\cs2.exe")
+    // Not in v1.2.0, whose heuristic picks Rockstar's launcher and Noita's developer build.
+    assert gpm.stores.known_steam_exe("1174180") == .Some("RDR2.exe")
+    assert gpm.stores.known_steam_exe("881100") == .Some("noita.exe")
     assert gpm.stores.known_steam_exe("999999999") == .None
 }
 
