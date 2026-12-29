@@ -10,6 +10,8 @@ pub struct Settings {
     pub theme: str = "auto"
     pub io_column: bool = false
     pub windowed_column: bool = false
+    /// EA and Ubisoft are scanned too, from the next scan on.
+    pub beta_sources: bool = false
 }
 
 fn Settings.of(c: gpm.library.Config) -> Settings {
@@ -17,6 +19,7 @@ fn Settings.of(c: gpm.library.Config) -> Settings {
         theme: c.theme.clone()
         io_column: c.show_io_column
         windowed_column: c.show_windowed_column
+        beta_sources: c.beta_sources_enabled
     }
 }
 
@@ -24,6 +27,7 @@ fn Settings.put(s: Settings, mut c: gpm.library.Config) {
     c.theme = s.theme.clone()
     c.show_io_column = s.io_column
     c.show_windowed_column = s.windowed_column
+    c.beta_sources_enabled = s.beta_sources
 }
 
 /// What the file has, or the defaults: the load that follows says when it cannot be read.
@@ -98,6 +102,7 @@ fn draw_settings(s: State, p: Palette, mut v: ui.View<Msg>) {
                 }
                 draw_check("io", "Show I/O column", s.settings.io_column, .Set(Settings { io_column: !s.settings.io_column, ..s.settings.clone() }), p, mut v)
                 draw_check("windowed", "Show windowed optimizations column", s.settings.windowed_column, .Set(Settings { windowed_column: !s.settings.windowed_column, ..s.settings.clone() }), p, mut v)
+                draw_check("beta", "Beta sources (EA, Ubisoft)", s.settings.beta_sources, .Set(Settings { beta_sources: !s.settings.beta_sources, ..s.settings.clone() }), p, mut v)
                 v.text_box("path", s.config_path, .Fill, .Hug, path)
             }
         }

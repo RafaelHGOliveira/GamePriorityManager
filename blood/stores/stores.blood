@@ -1,11 +1,23 @@
 /// The Stores GPM finds games in.
 namespace gpm.stores
 
-/// The installed games of every Store. One that fails has none, and the others still count.
-/// Reads many files: never call it on the UI loop.
-pub fn scan() -> Vec<gpm.library.Game> needs { std.sys.Fs, gpm.win.Registry } {
-    try { scan_steam()? } catch {
+/// The installed games of every Store, the Beta Sources (EA and Ubisoft) only with `beta`. One that
+/// fails has none, and the others still count. Reads many files: never call it on the UI loop.
+pub fn scan(beta: bool) -> Vec<gpm.library.Game> needs { std.sys.Fs, gpm.win.Registry } {
+    let games = try { scan_steam()? } catch {
         std.sys.IoError { .. } => []
         gpm.win.RegError { .. } => []
     }
+    games.append_move(scan_epic() catch { std.sys.IoError { .. } => [] })
+    games.append_move(scan_gog() catch { gpm.win.RegError { .. } => [] })
+    if beta {
+        games.append_move(scan_ea() catch { gpm.win.RegError { .. } => [] })
+        games.append_move(scan_ubisoft() catch { gpm.win.RegError { .. } => [] })
+    }
+    games
+}
+
+/// A Store that leaves the exe empty does not say which one it is.
+priv fn given(exe: Option<str>) -> Option<str> {
+    if exe is .Some(e) && !e.is_empty() { .Some(e.clone()) } else { .None }
 }

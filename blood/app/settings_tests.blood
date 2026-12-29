@@ -37,7 +37,6 @@ test "saving a setting leaves the rest of games.json alone" {
             manual_games: [manual("a", .Some("C:\\g\\a.exe"))]
             detected_games: [gpm.library.Game { name: "Doom", store: .Steam, install_dir: .Some("C:\\d"), exe_path: .None }]
             managed_exes: ["a.exe"]
-            beta_sources_enabled: true
             theme: "dark"
         }
         full.exe_choices.insert("Steam:1", "C:\\d\\doom.exe")
@@ -126,6 +125,11 @@ test "the settings work by keyboard alone, and Escape closes the panel" {
         r.turn()
         assert saved()?.show_windowed_column && r.scene.focused() == gpm.app.settings_check("windowed")
         r.press(.Tab)
+        assert r.scene.focused() == gpm.app.settings_check("beta")
+        r.press(.Space)
+        r.turn()
+        assert saved()?.beta_sources_enabled && r.scene.focused() == gpm.app.settings_check("beta")
+        r.press(.Tab)
         assert r.scene.focused() == gpm.app.theme_choice("auto")
         r.press(.Escape)
         assert r.text(gpm.app.theme_choice("auto")) == .None
@@ -165,7 +169,7 @@ test "Tab stops only at what can be used, in both directions" {
         r.press(.Enter)
         assert r.scene.focused() == gpm.app.theme_choice("auto")
         let panel = [
-            gpm.app.settings_check("windowed"), gpm.app.settings_check("io")
+            gpm.app.settings_check("beta"), gpm.app.settings_check("windowed"), gpm.app.settings_check("io")
             gpm.app.theme_choice("light"), gpm.app.theme_choice("dark"), gpm.app.theme_choice("auto")
         ]
         for i in 0..panel.len() + 1 {

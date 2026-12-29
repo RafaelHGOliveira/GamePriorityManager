@@ -98,6 +98,22 @@ test "text values keep paths, accents and length" {
     }
 }
 
+test "text with variables comes expanded, and ends where it ends" {
+    provide { gpm.win.Advapi, Clock } {
+        let id = scratch("expand")
+        let k = root(id)
+        let plain = std.sys.utf8_to_utf16_nul("C:\\none\\")
+        let variable = std.sys.utf8_to_utf16_nul("%SystemDrive%\\none\\")
+        // REG_EXPAND_SZ
+        k.set("", "plain", 2, plain.view_of())?
+        k.set("", "variable", 2, variable.view_of())?
+        assert k.get_str("", "plain")? == .Some("C:\\none\\")
+        let .Some(expanded) = k.get_str("", "variable")? else { assert false; return }
+        assert expanded.ends_with(":\\none\\") && expanded.len() == 8
+        clean(id, [])?
+    }
+}
+
 test "a value of another type is not read" {
     provide { gpm.win.Advapi, Clock } {
         let id = scratch("type")

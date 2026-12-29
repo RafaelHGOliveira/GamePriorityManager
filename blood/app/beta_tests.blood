@@ -1,0 +1,36 @@
+/// Beta Sources: the setting, and what it changes in the list.
+namespace gpm.app.app_tests
+
+fn Running.toggle_beta(mut r: Running) needs { std.sys.Fs, gpm.win.Registry } {
+    r.click(gpm.app.settings_button())
+    r.click(gpm.app.settings_check("beta"))
+    r.turn()
+    r.press(.Escape)
+}
+
+test "Beta Sources are off until turned on, count from the next scan, and then stay" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        gpm.win.Registry.set_str(gpm.win.Key.new(.LocalMachine, "SOFTWARE\\WOW6432Node\\Electronic Arts"), "Anthem", "Install Dir", "C:\\EA\\Anthem")?
+        let steam = ["CS2/Steam/cs2.exe", "Hades/Steam/"]
+        let all = ["Anthem/Ea/", "CS2/Steam/cs2.exe", "Hades/Steam/"]
+        let r = open()
+        assert !r.state.settings.beta_sources && r.rows() == steam
+        r.toggle_beta()
+        // Saved, and nothing else happens.
+        assert config()?.beta_sources_enabled && r.state.take_job() is .None && r.rows() == steam
+        r.click(rescan_button())
+        r.finish_load()
+        assert r.rows() == all && config()?.beta_sources_enabled
+
+        // Turned off, the game stays until a scan does without it, also after a restart.
+        let again = open()
+        assert again.state.settings.beta_sources
+        again.toggle_beta()
+        assert !config()?.beta_sources_enabled && again.state.take_job() is .None && again.rows() == all
+        assert open().rows() == all
+        again.click(rescan_button())
+        again.finish_load()
+        assert again.rows() == steam && cached()? == ["CS2", "Hades"]
+    }
+}

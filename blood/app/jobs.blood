@@ -51,7 +51,7 @@ pub fn Job.run(j: Job) -> Done needs { std.sys.Fs, gpm.win.Registry, gpm.win.Ele
         .WriteGraphics { writes, is_last } => .GraphicsWritten { results: gpm.changes.write_graphics(gpm.graphics.key(), writes), is_last }
         .Apply { ops, ops_path } => .Applied(gpm.changes.apply(ops, ops_path))
         .Find { load, config, scan } => {
-            let scanned: Option<Vec<gpm.library.Game>> = if scan { .Some(gpm.stores.scan()) } else { .None }
+            let scanned: Option<Vec<gpm.library.Game>> = if scan { .Some(gpm.stores.scan(config.beta_sources_enabled)) } else { .None }
             .Found { load, scanned: scan, found: gpm.library.resolve(config, scanned) }
         }
         .Read { load, games } => {

@@ -179,8 +179,11 @@ pub fn Key.get_str(k: Key, sub: str, name: str) -> Option<str> needs { Advapi } 
         }
         if is_missing(code) || code == ERROR_UNSUPPORTED_TYPE { return .None }
         check(code)?
-        // `size` counts the NUL that RegGetValueW guarantees.
-        return .Some(std.utf16.utf16_to_utf8_lossy(data.view_of()[0..size.to_u64() / 2 - 1]))
+        // Up to the NUL that RegGetValueW guarantees. For expanded text `size` goes past it, over
+        // what is left of the text before it was expanded.
+        let len: u64 = 0
+        while len < size.to_u64() / 2 && data[len] != 0 { len += 1 }
+        return .Some(std.utf16.utf16_to_utf8_lossy(data.view_of()[0..len]))
     }
     .None
 }
@@ -197,7 +200,7 @@ pub fn Key.set_str(k: Key, sub: str, name: str, value: str) needs { Advapi } fai
     k.set(sub, name, REG_SZ, data.view_of())?
 }
 
-priv fn Key.set(k: Key, sub: str, name: str, kind: u32, data: [u16]) needs { Advapi } fails { RegError } {
+fn Key.set(k: Key, sub: str, name: str, kind: u32, data: [u16]) needs { Advapi } fails { RegError } {
     let path = k.full(sub)
     let wide = std.sys.utf8_to_utf16_nul(name)
     let h: u64 = 0
