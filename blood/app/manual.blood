@@ -59,9 +59,9 @@ priv const REMOVE_W: f32 = 24.0
 
 pub fn remove_button(i: u64) -> ui.Id { row_id(i).child("line").child("remove").child("button") }
 
-priv fn draw_remove(i: u64, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let button = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.subtle), pressed_border: .Some(t.text), border_w: 1.0, border: .Some(ui.Color.clear()), radius: 4.0 })
+priv fn draw_remove(i: u64, p: Palette, mut v: ui.View<Msg>) {
+    let t = p.base
+    let button = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(p.highlight), pressed_border: .Some(t.text), border_w: 1.0, border: .Some(ui.Color.clear()), radius: 4.0 })
     v.stack("remove", ui.Box { w: .Fixed(REMOVE_W), h: .Fixed(REMOVE_W) }) { mut v =>
         v.button_box("button", "", .Fill, .Fill, button, .Remove(i))
         v.describe_click_label("Remove")

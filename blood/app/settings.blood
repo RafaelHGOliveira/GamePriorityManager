@@ -1,0 +1,91 @@
+/// The settings: saved in `games.json` as they change, and the panel that shows them.
+///
+/// A new one is a field here, a line in `Settings.of` and in `Settings.put`, and a control in
+/// `draw_settings` that sends `.Set(Settings { <field>: <new value>, ..s.settings })`.
+namespace gpm.app
+
+@derive(Eq)
+pub struct Settings {
+    /// `auto`, `dark` or `light`.
+    pub theme: str = "auto"
+}
+
+fn Settings.of(c: gpm.library.Config) -> Settings { Settings { theme: c.theme.clone() } }
+
+fn Settings.put(s: Settings, mut c: gpm.library.Config) { c.theme = s.theme.clone() }
+
+/// What the file has, or the defaults: the load that follows says when it cannot be read.
+fn read_settings(config_path: str) -> Settings needs { std.sys.Fs } {
+    try { Settings.of(gpm.library.Config.load(config_path)?) } catch { std.sys.IoError { .. } => Settings {} }
+}
+
+/// Writes the settings when they changed. The UI loop calls it after every turn of input.
+pub fn State.save_settings(mut s: State) needs { std.sys.Fs } {
+    if !s.unsaved { return }
+    s.unsaved = false
+    try {
+        // Only this part: the rest may have changed since the app opened.
+        let config = gpm.library.Config.load(s.config_path)?
+        s.settings.put(mut config)
+        config.save(s.config_path)?
+    } catch {
+        std.sys.IoError { path, kind } => {
+            s.status = "Could not save the settings: $path: $kind"
+            s.stale = true
+        }
+    }
+}
+
+/// The names v1.2.0 shows are also what it saves.
+priv const THEMES: [str; 3] = ["auto", "dark", "light"]
+
+priv const PANEL_W: f32 = 380.0
+/// Below the search and the buttons.
+priv const PANEL_TOP: f32 = 52.0
+
+pub fn settings_button() -> ui.Id { ui.key("window").child("root").child("tools").child("settings") }
+
+pub fn settings_panel() -> ui.Id { ui.key("window").child("settings").child("place").child("panel") }
+
+pub fn theme_choice(name: str) -> ui.Id { settings_panel().child("theme").child("choice").child("items").child(name) }
+
+/// `.None` for a name GPM does not know: then none of them shows as selected.
+priv fn Settings.theme_index(s: Settings) -> Option<u64> {
+    for i in 0..THEMES.len() { if THEMES[i] == s.theme { return .Some(i) } }
+    .None
+}
+
+/// The keyboard starts on the current choice.
+fn State.open_settings(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.settings_open = true
+    cmds.focus(theme_choice(THEMES[s.settings.theme_index() ?? 0]))
+}
+
+/// A layer over the window, like the menus. A click outside or Escape closes it.
+fn draw_settings(s: State, p: Palette, mut v: ui.View<Msg>) {
+    let t = p.base
+    let layer = v.style(ui.Style { overlay: true })
+    let place = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: PANEL_TOP, right: 12.0, bottom: 0.0 } })
+    let panel = v.style(ui.Style {
+        bg: .Some(t.surface), border_w: 1.0, border: .Some(t.subtle), radius: 8.0, pad: ui.Insets.all(12.0)
+        shadow_blur: 10.0, shadow_dy: 4.0, shadow_alpha: 0.22
+    })
+    let label = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let path = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
+    v.stack("settings", ui.Box { h: .Fill, style: layer }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .CloseSettings)
+        draw_outside(.CloseSettings, mut v)
+        v.row("place", ui.Box { justify: .End, style: place }) { mut v =>
+            v.col("panel", ui.Box { w: .Fixed(PANEL_W), gap: 12.0, style: panel }) { mut v =>
+                v.row("theme", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.text("label", "Theme", label)
+                    v.space()
+                    ui.kit.segments(mut v, "choice", THEMES, s.settings.theme_index() ?? THEMES.len(), 220.0, p.kind) { i =>
+                        .Set(Settings { theme: THEMES[i].clone(), ..s.settings })
+                    }
+                }
+                v.text_box("path", s.config_path, .Fill, .Hug, path)
+            }
+        }
+    }
+}

@@ -41,6 +41,10 @@ pub enum Msg {
     Remove(u64)
     /// Asks which exe the game in this row runs.
     Verify(u64)
+    OpenSettings
+    CloseSettings
+    /// All of them, with the one that changes.
+    Set(Settings)
 }
 
 pub struct Row {
@@ -49,6 +53,8 @@ pub struct Row {
     pub edit: Option<u64>
     /// Another row has the same exe filename.
     pub linked: bool
+    /// Its exe in `State.icons`; `.None` without an exe.
+    pub icon: Option<u64> = .None
 }
 
 pub struct State {
@@ -56,10 +62,17 @@ pub struct State {
     /// Sorted by name.
     pub rows: Vec<Row> = []
     pub changes: gpm.changes.PendingChanges = gpm.changes.PendingChanges {}
+    icons: Icons = Icons {}
     pub search: str = ""
     pub status: str = ""
     pub menu: Option<Menu> = .None
     pub hint: Option<Hint> = .None
+    pub settings_open: bool = false
+    pub settings: Settings = Settings {}
+    /// They changed and `games.json` does not have it yet.
+    unsaved: bool = false
+    /// What Windows is set to, for the theme `auto`.
+    windows_light: bool = false
     /// A row to scroll into view before the next frame.
     reveal: Option<u64> = .None
     /// An Apply is running: the button does nothing until it ends.
@@ -92,7 +105,10 @@ pub struct State {
 
 /// Empty until its first load ends.
 pub fn State.open(exe_path: str, appdata: str, ops_prefix: str) -> State needs { std.sys.Fs } {
-    let s = State { config_path: gpm.library.config_path(exe_path, appdata), ops_prefix: ops_prefix.clone() }
+    let config_path = gpm.library.config_path(exe_path, appdata)
+    // Now and not with the load, because the window opens in this theme.
+    let settings = read_settings(config_path)
+    let s = State { config_path: move config_path, settings: move settings, ops_prefix: ops_prefix.clone() }
     s.load(false)
     s
 }
@@ -103,7 +119,7 @@ priv fn State.status_text(s: State) -> str {
 }
 
 /// The games whose name contains the search text, ignoring case.
-priv fn State.matches(s: State, i: u64) -> bool {
+fn State.matches(s: State, i: u64) -> bool {
     s.search.trim().is_empty() || std.text.lower(s.rows[i].game.name).contains(std.text.lower(s.search))
 }
 
@@ -154,6 +170,15 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Add => s.ask_manual()
         .Remove(row) => s.wanted_removal = .Some(s.rows[row].game.clone())
         .Verify(row) => s.ask_exe(row)
+        .OpenSettings => s.open_settings(mut cmds)
+        .CloseSettings => {
+            s.settings_open = false
+            cmds.focus(settings_button())
+        }
+        .Set(settings) => if settings != s.settings {
+            s.settings = move settings
+            s.unsaved = true
+        }
     }
 }
 
@@ -174,6 +199,42 @@ priv fn State.step_row(mut s: State, row: u64, down: bool, mut cmds: ui.Cmds<Msg
     let .Some(i) = target else { return }
     s.reveal = .Some(i)
     cmds.after(std.time.millis(1), .FocusRow(i))
+}
+
+/// Whether `id` only listens to the mouse: there is nothing to press or type in.
+priv fn is_silent(w: ui.Scene<Msg>, id: ui.Id) -> bool {
+    let d = w.slab.v.decl
+    let .Some(i) = d.find(id) else { return false }
+    !(d.kind[i.to_u64()] is .Button) && d.msg[i.to_u64()].is_none()
+}
+
+/// `ui` makes a stop for Tab of all that listens to the mouse, such as the marks of a row and what
+/// is around an open menu, and has no way to leave one out. This goes on to the next real stop,
+/// in the direction the focus came from. Call it after each turn of input, with the focus before it.
+pub fn skip_silent_stop(mut w: ui.Scene<Msg>, from: ui.Id) {
+    let at = w.focused()
+    // Only the keyboard: a click may leave the focus anywhere, and shows none.
+    if !w.focus_visible() || !is_silent(w, at) { return }
+    let stops = w.routing.displayed.tabs
+    let n = stops.len()
+    for i in 0..n {
+        if stops[i].owner.key != at.bits { continue }
+        // Silent stops can follow one another, so the one before this one may be further back.
+        let back = i
+        for _ in 0..n {
+            back = (back + n - 1) % n
+            if !is_silent(w, ui.Id { bits: stops[back].owner.key }) { break }
+        }
+        let is_forward = from.is_none() || stops[back].owner.key == from.bits
+        let next = i
+        for _ in 0..n {
+            next = if is_forward { (next + 1) % n } else { (next + n - 1) % n }
+            let id = ui.Id { bits: stops[next].owner.key }
+            if is_silent(w, id) { continue }
+            if w.eph.focus_to(id) { w.invalidate() }
+            return
+        }
+    }
 }
 
 /// What depends on where the last frame put things. Call it before each frame.
@@ -207,46 +268,45 @@ priv const EXE_W: f32 = 230.0
 priv const CPU_W: f32 = 140.0
 priv const DOT_W: f32 = 24.0
 priv const LINE_H: f32 = 18.0
-priv const ROW_H: f32 = 40.0
-priv const ROW_GAP: f32 = 2.0
+const ROW_H: f32 = 40.0
+const ROW_GAP: f32 = 2.0
+priv const ICON_W: f32 = 28.0
+priv const ICON_SIDE: f32 = 20.0
 priv const BUTTON_H: f32 = 34.0
 priv const APPLY_W: f32 = 80.0
 priv const ADD_W: f32 = 104.0
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let p = s.palette()
+    let t = p.base
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(12.0) })
-    let field = v.style(ui.Style { bg: .Some(t.surface), radius: 6.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.xy(10.0, 8.0) })
+    let field = v.style(ui.Style { bg: .Some(t.surface), radius: 6.0, border_w: 1.0, border: .Some(p.edge), pad: ui.Insets.xy(10.0, 8.0) })
     let card = v.style(ui.Style { bg: .Some(t.surface), radius: 8.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(8.0) })
-    let head = v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD) })
+    let head = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD) })
     let head_row = v.style(ui.Style { pad: ui.Insets.xy(8.0, 2.0) })
     let rule = v.style(ui.Style { bg: .Some(t.border) })
     let count = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
-    let status = v.style(ui.Style { color: .Some(warning_color()), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let status = v.style(ui.Style { color: .Some(p.warning), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
     let apply = v.style(ui.Style {
-        bg: .Some(pending_color()), hover_bg: .Some(pending_color()), border_w: 1.0, border: .Some(pending_color()), pressed_border: .Some(t.text)
+        bg: .Some(p.pending), hover_bg: .Some(p.pending), border_w: 1.0, border: .Some(p.pending), pressed_border: .Some(t.text)
         color: .Some(t.bg), font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), pad: ui.Insets.xy(8.0, 8.0)
         radius: 6.0, opacity: if s.applying { 0.4 } else { 1.0 }
     })
-    let rescan = v.style(ui.Style {
-        bg: .Some(t.surface), hover_bg: .Some(t.border), border_w: 1.0, border: .Some(t.border), pressed_border: .Some(t.text)
-        font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center), pad: ui.Insets.xy(8.0, 8.0)
-        radius: 6.0, opacity: if s.loading { 0.4 } else { 1.0 }
-    })
-    let add = v.style(ui.Style {
-        bg: .Some(t.surface), hover_bg: .Some(t.border), border_w: 1.0, border: .Some(t.border), pressed_border: .Some(t.text)
-        font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center), pad: ui.Insets.xy(8.0, 8.0), radius: 6.0
-    })
+    let plain = v.style(plain_button(p, 1.0))
+    let rescan = v.style(plain_button(p, if s.loading { 0.4 } else { 1.0 }))
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         v.col("root", ui.Box { h: .Fill, gap: 8.0, style: root }) { mut v =>
             v.row("tools", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 v.field("search", "Search...", s.search, ui.FieldSpec { style: field }) { move text => .Search(move text) }
+                v.button_box("settings", "Settings", .Fixed(APPLY_W), .Fixed(BUTTON_H), plain, .OpenSettings)
+                v.describe(if s.settings_open { ui.EXPANDED } else { 0 }, "")
                 v.button_box("rescan", "Rescan", .Fixed(APPLY_W), .Fixed(BUTTON_H), rescan, .Rescan)
                 v.describe(0, if s.loading { "loading" } else { "" })
-                v.button_box("add", "+ Add game", .Fixed(ADD_W), .Fixed(BUTTON_H), add, .Add)
+                v.button_box("add", "+ Add game", .Fixed(ADD_W), .Fixed(BUTTON_H), plain, .Add)
             }
             v.col("card", ui.Box { h: .Fill, gap: 6.0, style: card }) { mut v =>
                 v.row("head", ui.Box { style: head_row }) { mut v =>
+                    v.spacer("icon", .Fixed(ICON_W), .Hug)
                     v.text_box("name", "GAME", .Fill, .Hug, head)
                     v.text_box("store", "SOURCE", .Fixed(STORE_W), .Hug, head)
                     v.text_box("exe", "EXECUTABLE", .Fixed(EXE_W), .Hug, head)
@@ -262,45 +322,57 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 v.text("count", "${s.changes.count()} pending", count)
                 v.text("status", s.status_text(), status)
                 v.space()
-                ui.kit.button(mut v, "discard", "Discard", ui.kit.ButtonStyle {}, .Dark, .Discard)
+                v.button_box("discard", "Discard", .Fixed(APPLY_W), .Fixed(BUTTON_H), plain, .Discard)
                 // Not `ui.DISABLED` while an Apply runs: that takes the keyboard focus away.
                 v.button_box("apply", "Apply", .Fixed(APPLY_W), .Fixed(BUTTON_H), apply, .Apply)
                 v.describe(0, if s.applying { "applying" } else { "" })
             }
         }
-        if s.hint is .Some(h) { draw_hint(h, s.mark_text(h.row, h.mark), mut v) }
-        if s.menu is .Some(m) { draw_menu(m, CPU_LABELS, s.chosen(m.row), mut v) }
+        if s.hint is .Some(h) { draw_hint(h, s.mark_text(h.row, h.mark), p, mut v) }
+        if s.menu is .Some(m) { draw_menu(m, CPU_LABELS, s.chosen(m.row), p, mut v) }
+        if s.settings_open { draw_settings(s, p, mut v) }
     }
 }
 
-priv fn warning_color() -> ui.Color { ui.Color.from_rgb(0xffa500, 1.0) }
-
-/// What is pending, and what applies it.
-priv fn pending_color() -> ui.Color { ui.Color.from_rgb(0x4cc2ff, 1.0) }
+priv fn plain_button(p: Palette, opacity: f32) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.base.surface), hover_bg: .Some(p.base.border), border_w: 1.0, border: .Some(p.edge), pressed_border: .Some(p.base.text)
+        font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center), pad: ui.Insets.xy(8.0, 8.0)
+        radius: 6.0, opacity
+    }
+}
 
 priv fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
     let row = s.rows[i]
-    let t = ui.Theme.dark()
+    let p = s.palette()
+    let t = p.base
     let line = v.style(ui.Style { radius: 6.0, hover_bg: .Some(t.border), pad: ui.Insets.xy(8.0, 3.0) })
     let cell = v.style(ui.Style { clip_children: true })
     let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
     let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
-    let dot = v.style(ui.Style { color: .Some(if s.error(i).is_some() { warning_color() } else { pending_color() }), font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center) })
+    let dot = v.style(ui.Style { color: .Some(if s.error(i).is_some() { p.warning } else { p.pending }), font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center) })
     v.stack_ix(i, ui.Box { h: .Fixed(ROW_H) }) { mut v =>
         v.row("line", ui.Box { h: .Fill, align: .Center, style: line }) { mut v =>
+            v.col("icon", ui.Box { w: .Fixed(ICON_W), h: .Fixed(ICON_SIDE) }) { mut v =>
+                let image = s.icons.image(row.icon)
+                if !image.is_none() {
+                    v.image("image", ui.Size { w: ICON_SIDE, h: ICON_SIDE }, image)
+                    v.decorative()
+                }
+            }
             // `ui` wraps text that does not fit; one line of height and a clip keep rows equal.
             v.col("name", ui.Box { h: .Fixed(LINE_H), style: cell }) { mut v => v.text("text", row.game.name, name) }
-            v.col("store", ui.Box { w: .Fixed(STORE_W) }) { mut v => ui.kit.badge(mut v, "text", row.game.store.name(), .Neutral, .Dark) }
+            v.col("store", ui.Box { w: .Fixed(STORE_W) }) { mut v => ui.kit.badge(mut v, "text", row.game.store.name(), .Neutral, p.kind) }
             // The buttons take their place from this column, so a long name cannot push them out.
             let is_manual = row.game.store == .Manual
             let is_unsure = row.game.needs_exe_confirmation
             let buttons_w = (if is_manual { REMOVE_W } else { 0.0 }) + (if is_unsure { VERIFY_W } else { 0.0 })
             v.row("exe", ui.Box { w: .Fixed(EXE_W - buttons_w), h: .Fixed(LINE_H), gap: 4.0, align: .Center, style: cell }) { mut v =>
                 v.text("text", row.game.exe_name() ?? "", muted)
-                for mark in s.marks(i) { draw_mark(i, mark, mut v) }
+                for mark in s.marks(i) { draw_mark(i, mark, p, mut v) }
             }
-            if is_unsure { draw_verify(i, mut v) }
-            if is_manual { draw_remove(i, mut v) }
+            if is_unsure { draw_verify(i, p, mut v) }
+            if is_manual { draw_remove(i, p, mut v) }
             v.col("cpu", ui.Box { w: .Fixed(CPU_W), h: .Fixed(BUTTON_H) }) { mut v =>
                 if row.edit is .Some(_) { draw_choice(s, i, mut v) }
             }
@@ -314,9 +386,10 @@ priv fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
 
 /// The button of a dropdown; `draw_menu` draws what it opens. Up and Down go to the next row.
 priv fn draw_choice(s: State, i: u64, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let p = s.palette()
+    let t = p.base
     let button = v.style(ui.Style {
-        bg: .Some(t.bg), hover_bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), pressed_border: .Some(t.text), radius: 6.0
+        bg: .Some(t.bg), hover_bg: .Some(t.surface), border_w: 1.0, border: .Some(p.edge), pressed_border: .Some(t.text), radius: 6.0
         font: ui.Font.sized(13.0, ui.FACE_REGULAR), pad: ui.Insets { left: 10.0, top: 8.0, right: 28.0, bottom: 8.0 }
     })
     let arrow = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: 8.0, bottom: 0.0 } })
@@ -361,11 +434,11 @@ pub fn State.mark_text(s: State, i: u64, mark: Mark) -> str {
     }
 }
 
-priv fn draw_mark(i: u64, mark: Mark, mut v: ui.View<Msg>) {
+priv fn draw_mark(i: u64, mark: Mark, p: Palette, mut v: ui.View<Msg>) {
     let (key, symbol, color) = match mark {
-        .Linked => ("linked", "link", ui.Theme.dark().muted)
-        .Generic => ("generic", "exclamationmark.triangle", warning_color())
-        .Debugger => ("debugger", "exclamationmark.triangle", ui.Color.from_rgb(0xff4500, 1.0))
+        .Linked => ("linked", "link", p.base.muted)
+        .Generic => ("generic", "exclamationmark.triangle", p.warning)
+        .Debugger => ("debugger", "exclamationmark.triangle", p.foreign)
         // Its mark is the pending dot itself.
         .Failed => return
     }

@@ -1,0 +1,17 @@
+/// `gpm-probe`: prints the priorities its own process got. A package of its own because link flags
+/// are per package: the app has no console, and this needs one.
+Package {
+    name: "probe"
+    version: "2.0.0"
+    src: "."
+    caps: [.Clock, .Env, .Fs, .Stdio]
+    entry: "probe.main"
+    windows: Windows {
+        product: "GPM"
+        description: "Game Priority Manager probe"
+    }
+    ffi: Ffi {
+        symbols: ["GetCurrentProcess", "GetPriorityClass", "GetModuleFileNameW", "NtQueryInformationProcess"]
+        windows: Link { libs: ["ntdll"] }
+    }
+}

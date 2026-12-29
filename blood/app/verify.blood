@@ -25,10 +25,9 @@ priv const VERIFY_GAP: f32 = 8.0
 pub fn verify_button(i: u64) -> ui.Id { row_id(i).child("line").child("verify") }
 
 /// Next to the exe cell and not in it, so a long filename cannot push it out.
-priv fn draw_verify(i: u64, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+priv fn draw_verify(i: u64, p: Palette, mut v: ui.View<Msg>) {
     let button = v.style(ui.Style {
-        bg: .Some(t.bg), hover_bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), pressed_border: .Some(t.text), radius: 4.0
+        bg: .Some(p.base.bg), hover_bg: .Some(p.base.surface), border_w: 1.0, border: .Some(p.edge), pressed_border: .Some(p.base.text), radius: 4.0
         font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), pad: ui.Insets.xy(4.0, 4.0)
     })
     v.button_box("verify", "Verify exe", .Fixed(VERIFY_W - VERIFY_GAP), .Fixed(REMOVE_W), button, .Verify(i))

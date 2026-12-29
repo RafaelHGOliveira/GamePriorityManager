@@ -15,7 +15,8 @@ fn State.start_find(mut s: State, rescan: bool) needs { std.sys.Fs } {
     s.stale = true
     try {
         let config = gpm.library.Config.load(s.config_path)?
-        let scan = rescan || config.detected_games.is_empty()
+        if !s.unsaved { s.settings = Settings.of(config) }
+        let scan =rescan || config.detected_games.is_empty()
         if scan {
             s.scans += 1
             s.status = ""
@@ -78,8 +79,10 @@ priv fn State.show(mut s: State, found: Vec<gpm.library.Game>, move changes: gpm
     s.menu = .None
     s.hint = .None
     s.reveal = .None
+    s.icons.retry_missing()
     for g in games {
         let row = Row { game: g.clone(), edit: .None, linked: false }
+        if g.exe_path is .Some(path) { row.icon = .Some(s.icons.entry(path)) }
         if g.exe_name() is .Some(exe) {
             row.edit = s.changes.find(exe)
             let same: u64 = 0

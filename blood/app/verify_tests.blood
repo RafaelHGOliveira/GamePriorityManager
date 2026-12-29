@@ -115,7 +115,7 @@ test "Verify exe works by keyboard, and stays whole next to a long exe name and 
         let .Some(remove) = r.scene.rect_of(gpm.app.remove_button(0)) else { assert false; return }
         let .Some(cpu) = r.scene.rect_of(gpm.app.cpu_button(0)) else { assert false; return }
         assert verify.w >= 60.0 && verify.x + verify.w + 6.0 <= remove.x && remove.x + remove.w <= cpu.x
-        for _ in 0..4 { r.press(.Tab) }
+        for _ in 0..5 { r.press(.Tab) }
         assert r.scene.focused() == gpm.app.verify_button(0)
         r.press(.Enter)
         assert r.state.wanted_pick == .Some("C:\\g\\m")
