@@ -22,7 +22,7 @@ pub fn resolve(c: Config, scanned: Option<Vec<Game>>) -> Resolved needs { std.sy
             continue
         }
         let game = g.clone()
-        if scanned.is_none() && game.exe_path is .Some(exe) && !is_there(exe) {
+        if scanned.is_none() && game.exe_path is .Some(exe) && !is_file(exe) {
             // The game was updated, moved or removed.
             game.exe_path = .None
             game.needs_exe_confirmation = false
@@ -59,7 +59,7 @@ pub fn Config.choose_exe(mut c: Config, g: Game, exe: str) { c.exe_choices.inser
 /// The game with the exe the user chose for it, while that file exists.
 priv fn Config.with_choice(c: Config, g: Game) -> Option<Game> needs { std.sys.Fs } {
     let .Some(chosen) = c.exe_choices.lookup(g.choice_key()) else { return .None }
-    if !is_there(chosen) { return .None }
+    if !is_file(chosen) { return .None }
     .Some(Game { exe_path: .Some(chosen.clone()), needs_exe_confirmation: false, exe_candidates: [], ..g.clone() })
 }
 
@@ -73,7 +73,7 @@ priv fn Game.find_exe(mut g: Game) needs { std.sys.Fs } {
     if folder.is_empty() { return }
     if g.store == .Steam && g.store_id is .Some(id) && gpm.stores.known_steam_exe(id) is .Some(relative) {
         let exe = join_path(folder, relative)
-        if is_there(exe) {
+        if is_file(exe) {
             g.exe_path = .Some(move exe)
             g.needs_exe_confirmation = false
             return
@@ -89,6 +89,6 @@ priv fn Game.find_exe(mut g: Game) needs { std.sys.Fs } {
 
 /// Only a file, or a link to one: a folder is no exe, and the Elevated Worker refuses a whole batch
 /// for one name that does not end in `.exe`.
-priv fn is_there(path: str) -> bool needs { std.sys.Fs } {
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind == .File } catch { std.sys.IoError { .. } => false }
 }

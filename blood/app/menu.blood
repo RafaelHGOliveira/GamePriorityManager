@@ -3,10 +3,10 @@
 /// Here each is a layer over the whole window, placed below its anchor, or above without room.
 namespace gpm.app
 
-/// The columns with a dropdown. A row number that comes with one of the last two counts the
+/// The columns with a dropdown. A row number that comes with one of the `Other` ones counts the
 /// Other Overrides, not the games.
 @derive(Copy, Eq)
-pub enum Column { Cpu, Io, Gpu, Windowed, OtherCpu, OtherIo }
+pub enum Column { Cpu, Io, Gpu, Windowed, OtherCpu, OtherIo, OtherGpu, OtherWindowed }
 
 @derive(Copy)
 pub struct Menu {

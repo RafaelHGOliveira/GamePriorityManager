@@ -1,6 +1,10 @@
 /// Other Overrides: the Priority Overrides in Windows that match no listed game, whoever made them,
 /// in a section below the list that starts collapsed. They are edited, counted and applied like
-/// those of the rows. They have no path, so no Graphics Preference and no icon.
+/// those of the rows.
+///
+/// Windows knows them by name only, and a Graphics Preference needs the whole path (ADR 0001). GPM
+/// takes the path from the Graphics Preferences there are, or else from the user. It is not saved: once
+/// the user picks something other than Default, Windows has it.
 namespace gpm.app
 
 @derive(Copy)
@@ -9,6 +13,60 @@ pub struct Other {
     pub edit: u64
     /// GPM made it, for a game that is no longer listed.
     pub orphaned: bool
+    /// Its entry in `State.changes.graphics`; `.None` while its path is not known.
+    pub graphics: Option<u64> = .None
+}
+
+/// Where the exes of the Other Overrides are, as far as the Graphics Preferences in Windows say: for
+/// each, the first path with a file.
+fn other_paths(changes: gpm.changes.PendingChanges) -> Vec<str> needs { std.sys.Fs, gpm.win.Registry } fails { gpm.win.RegError } {
+    let out: Vec<str> = []
+    let known = gpm.win.Registry.value_names(gpm.graphics.key(), "")?
+    for e in changes.others {
+        for path in known {
+            if std.text.lower(gpm.library.file_name(path)) != changes.overrides[e].now.exe || !gpm.library.is_file(path) { continue }
+            out.push(path.clone())
+            break
+        }
+    }
+    out
+}
+
+/// The entry of the exe with this name, wherever it is.
+priv fn State.graphics_named(s: State, exe: str) -> Option<u64> {
+    for i in 0..s.changes.graphics.len() { if std.text.lower(gpm.library.file_name(s.changes.graphics[i].path)) == exe { return .Some(i) } }
+    .None
+}
+
+fn State.ask_other(mut s: State, row: u64) {
+    if s.picking { return }
+    s.picking = true
+    s.pick_for = .Locate(s.changes.overrides[s.others[row].edit].now.exe.clone())
+    s.wanted_pick = .Some("")
+}
+
+/// The user showed `path` for the Other Override `exe`.
+fn State.locate_other(mut s: State, exe: str, path: str) {
+    if std.text.lower(gpm.library.file_name(path)) != exe {
+        s.status = "That is not $exe: ${gpm.library.file_name(path)}"
+        return
+    }
+    s.status = ""
+    for i in 0..s.others.len() {
+        if s.changes.overrides[s.others[i].edit].now.exe == exe { s.others[i].graphics = .Some(s.changes.add_graphics(path)) }
+    }
+}
+
+priv fn State.is_other_pending(s: State, i: u64) -> bool {
+    if s.changes.overrides[s.others[i].edit].is_pending() { return true }
+    if s.others[i].graphics is .Some(g) { s.changes.graphics[g].is_pending() } else { false }
+}
+
+/// Why the last Apply could not write something of this row.
+fn State.other_error(s: State, i: u64) -> Option<str> {
+    let e = s.others[i].edit
+    if s.changes.overrides[e].error.is_some() { return s.changes.overrides[e].error.clone() }
+    if s.others[i].graphics is .Some(g) { s.changes.graphics[g].error.clone() } else { .None }
 }
 
 /// `managed` is what `games.json` says now, not when the load began: an Apply may have ended since.
@@ -17,14 +75,18 @@ fn State.show_others(mut s: State, managed: Vec<str>) {
     for e in s.changes.others {
         let orphaned = false
         for m in managed { if std.text.lower(m) == s.changes.overrides[e].now.exe { orphaned = true } }
-        s.others.push(Other { edit: e, orphaned })
+        s.others.push(Other { edit: e, orphaned, graphics: s.graphics_named(s.changes.overrides[e].now.exe) })
     }
 }
 
-/// The keyboard goes to the next row of the section, scrolling as in the list.
+/// The keyboard goes to the next row of the section with this dropdown, scrolling as in the list.
 fn State.step_other(mut s: State, row: u64, column: Column, down: bool, mut cmds: ui.Cmds<Msg>) {
-    if if down { row + 1 >= s.others.len() } else { row == 0 } { return }
-    let i = if down { row + 1 } else { row - 1 }
+    let target: Option<u64> = .None
+    for i in 0..s.others.len() {
+        if s.edit_at(i, column).is_none() { continue }
+        if if down { i > row && target.is_none() } else { i < row } { target = .Some(i) }
+    }
+    let .Some(i) = target else { return }
     s.reveal = .Some(Reveal { list: others_list(), top: row_top(i) })
     cmds.after(std.time.millis(1), .FocusRow { row: i, column })
 }
@@ -75,7 +137,9 @@ priv fn draw_other(s: State, i: u64, p: Palette, mut v: ui.View<Msg>) {
     let line = v.style(ui.Style { radius: 6.0, hover_bg: .Some(p.base.border), pad: ui.Insets.xy(8.0, 3.0) })
     let cell = v.style(ui.Style { clip_children: true })
     let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
-    let dot = v.style(ui.Style { color: .Some(if edit.error.is_some() { p.warning } else { p.pending }), font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center) })
+    let is_pending = s.is_other_pending(i)
+    let has_failed = s.other_error(i).is_some()
+    let dot = v.style(ui.Style { color: .Some(if has_failed { p.warning } else { p.pending }), font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center) })
     v.stack_ix(i, ui.Box { h: .Fixed(ROW_H) }) { mut v =>
         v.row("line", ui.Box { h: .Fill, align: .Center, style: line }) { mut v =>
             v.row("exe", ui.Box { h: .Fixed(LINE_H), gap: 4.0, align: .Center, style: cell }) { mut v =>
@@ -87,12 +151,24 @@ priv fn draw_other(s: State, i: u64, p: Palette, mut v: ui.View<Msg>) {
                 v.spacer("io_gap", .Fixed(IO_GAP), .Hug)
                 v.col("io", ui.Box { w: .Fixed(IO_W), h: .Fixed(BUTTON_H) }) { mut v => draw_choice(s, i, .OtherIo, mut v) }
             }
-            // The place of the Graphics Preference columns.
-            v.spacer("no_graphics", .Fixed(GRAPHICS_GAP + GPU_W + (if s.settings.windowed_column { GRAPHICS_GAP + WINDOWED_W } else { 0.0 })), .Hug)
-            v.col("dot", ui.Box { w: .Fixed(DOT_W) }) { mut v =>
-                if edit.is_pending() { v.text_box("text", "●", .Fill, .Hug, dot) }
+            let has_path = other.graphics.is_some()
+            v.spacer("gpu_gap", .Fixed(GRAPHICS_GAP), .Hug)
+            v.col("gpu", ui.Box { w: .Fixed(GPU_W), h: .Fixed(BUTTON_H), justify: .Center }) { mut v =>
+                if has_path { draw_choice(s, i, .OtherGpu, mut v) } else { draw_small_button("locate", "Find exe...", .Locate(i), p, mut v) }
             }
-            if edit.is_pending() && edit.error.is_some() { explain(i, .OtherFailed, mut v) }
+            if s.settings.windowed_column {
+                v.spacer("windowed_gap", .Fixed(GRAPHICS_GAP), .Hug)
+                v.col("windowed", ui.Box { w: .Fixed(WINDOWED_W), h: .Fixed(BUTTON_H) }) { mut v =>
+                    if has_path { draw_choice(s, i, .OtherWindowed, mut v) }
+                }
+            }
+            v.col("dot", ui.Box { w: .Fixed(DOT_W) }) { mut v =>
+                if is_pending { v.text_box("text", "●", .Fill, .Hug, dot) }
+            }
+            if is_pending && has_failed { explain(i, .OtherFailed, mut v) }
         }
     }
 }
+
+/// Shown in the GPU column while the path of row `i` is not known.
+pub fn locate_button(i: u64) -> ui.Id { other_id(i).child("line").child("gpu").child("locate") }

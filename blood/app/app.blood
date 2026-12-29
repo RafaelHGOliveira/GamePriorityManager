@@ -57,6 +57,8 @@ pub enum Msg {
     Remove(u64)
     /// Asks which exe the game in this row runs.
     Verify(u64)
+    /// Asks where the exe of this Other Override is.
+    Locate(u64)
     OpenSettings
     CloseSettings
     /// All of them, with the one that changes.
@@ -124,8 +126,7 @@ pub struct State {
     /// The file dialog is open, or about to: `wanted_pick` is the folder for one not opened yet.
     picking: bool = false
     wanted_pick: Option<str> = .None
-    /// The game to verify; `.None` when the dialog is to add a Manual Game. Not its row, which can move.
-    pick_for: Option<gpm.library.Game> = .None
+    pick_for: PickFor = .NewGame
     /// A Manual Game to remove, which `take_job` does because it touches `games.json`.
     wanted_removal: Option<gpm.library.Game> = .None
     /// Something changed that no message to the window caused, so nobody asked for a frame.
@@ -147,11 +148,14 @@ priv fn State.status_text(s: State) -> str {
     if s.status.is_empty() && s.scans > 0 { "Scanning stores..." } else { s.status.clone() }
 }
 
-/// The entry in `State.changes.overrides` that `column` edits in row `i`.
-priv fn State.edit_at(s: State, i: u64, column: Column) -> Option<u64> {
+/// The entry that `column` edits in row `i`: in `State.changes.graphics` for the GPU and Windowed
+/// columns, in `State.changes.overrides` for the others.
+fn State.edit_at(s: State, i: u64, column: Column) -> Option<u64> {
     match column {
-        .Cpu | .Io | .Gpu | .Windowed => s.rows[i].edit
+        .Cpu | .Io => s.rows[i].edit
+        .Gpu | .Windowed => s.rows[i].graphics
         .OtherCpu | .OtherIo => .Some(s.others[i].edit)
+        .OtherGpu | .OtherWindowed => s.others[i].graphics
     }
 }
 
@@ -161,8 +165,8 @@ priv fn State.chosen(s: State, i: u64, column: Column) -> Option<u64> {
     match column {
         .Cpu | .OtherCpu => index_of(CPU_CHOICES, s.changes.overrides[e].cpu)
         .Io | .OtherIo => io_chosen(s.changes.overrides[e])
-        .Gpu => s.gpu_chosen(i)
-        .Windowed => s.windowed_chosen(i)
+        .Gpu | .OtherGpu => index_of(GPU_CHOICES, s.changes.graphics[e].picked.gpu)
+        .Windowed | .OtherWindowed => index_of(WINDOWED_CHOICES, s.changes.graphics[e].picked.windowed)
     }
 }
 
@@ -177,8 +181,8 @@ priv fn State.chosen_label(s: State, i: u64, column: Column) -> str {
     match column {
         .Cpu | .OtherCpu => CPU_LABELS[k].clone()
         .Io | .OtherIo => IO_LABELS[k].clone()
-        .Gpu => GPU_LABELS[k].clone()
-        .Windowed => WINDOWED_LABELS[k].clone()
+        .Gpu | .OtherGpu => GPU_LABELS[k].clone()
+        .Windowed | .OtherWindowed => WINDOWED_LABELS[k].clone()
     }
 }
 
@@ -188,8 +192,8 @@ priv fn Column.labels(c: Column) -> Vec<str> {
     match c {
         .Cpu | .OtherCpu => copied(CPU_LABELS)
         .Io | .OtherIo => copied(IO_LABELS)
-        .Gpu => copied(GPU_LABELS)
-        .Windowed => copied(WINDOWED_LABELS)
+        .Gpu | .OtherGpu => copied(GPU_LABELS)
+        .Windowed | .OtherWindowed => copied(WINDOWED_LABELS)
     }
 }
 
@@ -212,6 +216,8 @@ pub fn choice_button(i: u64, column: Column) -> ui.Id {
         .Windowed => row_id(i).child("line").child("windowed")
         .OtherCpu => other_id(i).child("line").child("cpu")
         .OtherIo => other_id(i).child("line").child("io")
+        .OtherGpu => other_id(i).child("line").child("gpu")
+        .OtherWindowed => other_id(i).child("line").child("windowed")
     }
     cell.child("choice").child("button")
 }
@@ -248,15 +254,15 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 match m.column {
                     .Cpu | .OtherCpu => s.changes.overrides[e].cpu = CPU_CHOICES[option]
                     .Io | .OtherIo => s.changes.overrides[e].io = IO_CHOICES[option]
-                    .Gpu => s.pick_gpu(m.row, option)
-                    .Windowed => s.pick_windowed(m.row, option)
+                    .Gpu | .OtherGpu => s.changes.graphics[e].picked.gpu = GPU_CHOICES[option]
+                    .Windowed | .OtherWindowed => s.changes.graphics[e].picked.windowed = WINDOWED_CHOICES[option]
                 }
             }
             s.close_menu(mut cmds)
         }
         .StepRow { row, column, down } => match column {
             .Cpu | .Io | .Gpu | .Windowed => s.step_row(row, column, down, mut cmds)
-            .OtherCpu | .OtherIo => s.step_other(row, column, down, mut cmds)
+            .OtherCpu | .OtherIo | .OtherGpu | .OtherWindowed => s.step_other(row, column, down, mut cmds)
         }
         .FocusRow { row, column } => cmds.focus(choice_button(row, column))
         .Hover { row, mark } => s.hint = if mark is .Some(m) { .Some(Hint { row, mark: m, anchor: nowhere() }) } else { .None }
@@ -275,6 +281,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Add => s.ask_manual()
         .Remove(row) => s.wanted_removal = .Some(s.rows[row].game.clone())
         .Verify(row) => s.ask_exe(row)
+        .Locate(row) => s.ask_other(row)
         .OpenSettings => s.open_settings(mut cmds)
         .CloseSettings => {
             s.settings_open = false
@@ -571,7 +578,7 @@ pub fn State.mark_text(s: State, i: u64, mark: Mark) -> str {
         .Debugger => "This exe has a Debugger value set in IFEO (not by GPM). GPM will not touch it."
         .Failed => s.error(i) ?? ""
         .Orphaned => "GPM created this override but the game is no longer detected. Safe to clean up."
-        .OtherFailed => s.changes.overrides[s.others[i].edit].error.clone() ?? ""
+        .OtherFailed => s.other_error(i) ?? ""
     }
 }
 

@@ -82,6 +82,7 @@ pub fn Job.run(j: Job) -> Done needs { std.sys.Fs, gpm.win.Registry, gpm.win.Ele
             let reading: Reading = try {
                 let changes = gpm.changes.PendingChanges.load(gpm.priority.ifeo(), exe_names(games))?
                 changes.load_graphics(gpm.graphics.key(), exe_paths(games))?
+                changes.load_graphics(gpm.graphics.key(), other_paths(changes)?)?
                 .Read { games: games.clone(), changes: move changes }
             } catch { gpm.win.RegError { code } => .Failed(code) }
             .Read { load, reading: move reading }

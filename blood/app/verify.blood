@@ -5,7 +5,7 @@ namespace gpm.app
 fn State.ask_exe(mut s: State, row: u64) {
     if s.picking { return }
     s.picking = true
-    s.pick_for = .Some(s.rows[row].game.clone())
+    s.pick_for = .Verify(s.rows[row].game.clone())
     s.wanted_pick = .Some(s.rows[row].game.install_dir.clone() ?? "")
 }
 
@@ -24,10 +24,15 @@ pub fn verify_button(i: u64) -> ui.Id { row_id(i).child("line").child("verify") 
 
 /// Next to the exe cell and not in it, so a long filename cannot push it out.
 priv fn draw_verify(i: u64, p: Palette, mut v: ui.View<Msg>) {
+    draw_small_button("verify", "Verify exe", .Verify(i), p, mut v)
+    v.spacer("verify_gap", .Fixed(VERIFY_GAP), .Hug)
+}
+
+/// A button inside a row that asks for an exe.
+fn draw_small_button(key: str, label: str, press: Msg, p: Palette, mut v: ui.View<Msg>) {
     let button = v.style(ui.Style {
         bg: .Some(p.base.bg), hover_bg: .Some(p.base.surface), border_w: 1.0, border: .Some(p.edge), pressed_border: .Some(p.base.text), radius: 4.0
         font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), pad: ui.Insets.xy(4.0, 4.0)
     })
-    v.button_box("verify", "Verify exe", .Fixed(VERIFY_W - VERIFY_GAP), .Fixed(REMOVE_W), button, .Verify(i))
-    v.spacer("verify_gap", .Fixed(VERIFY_GAP), .Hug)
+    v.button_box(key, label, .Fixed(VERIFY_W - VERIFY_GAP), .Fixed(REMOVE_W), button, press.clone())
 }

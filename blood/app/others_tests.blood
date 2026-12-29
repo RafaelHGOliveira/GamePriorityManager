@@ -169,6 +169,106 @@ test "the I/O choice follows the setting, and changing only it keeps the CPU val
     }
 }
 
+fn Running.other_gpu(r: Running, i: u64) -> Option<str> { r.text(gpm.app.choice_button(i, .OtherGpu)) }
+
+fn put_file(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(path[0..path.len() - gpm.library.file_name(path).len() - 1].clone())?
+    std.sys.write_text(path, "")?
+}
+
+test "an override whose path Windows knows has its GPU, changed without a prompt" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        set_others()?
+        // The game was moved: the first path has no file any more.
+        set_gpu_value("D:\\Old\\Uninstalled.exe", "GpuPreference=1;")?
+        set_gpu_value("C:\\New\\Uninstalled.exe", "GpuPreference=2;AutoHDREnable=1;")?
+        put_file("C:\\New\\Uninstalled.exe")?
+        let r = start(["a"])?
+        r.click(gpm.app.others_toggle())
+        assert r.other_gpu(0) == .None && r.text(gpm.app.locate_button(0)) == .Some("Find exe...")
+        assert r.other_gpu(1) == .Some("High performance") && r.text(gpm.app.locate_button(1)) == .None
+        r.choose_other(1, .OtherGpu, 1)
+        assert r.other_gpu(1) == .Some("Power saving") && r.count() == "1 pending" && r.has_other_dot(1)
+        r.click(root().child("bar").child("discard"))
+        assert r.other_gpu(1) == .Some("High performance") && r.count() == "0 pending"
+        r.toggle_windowed_column()
+        r.choose_other(1, .OtherGpu, 1)
+        r.choose_other(1, .OtherWindowed, 2)
+        assert r.text(gpm.app.choice_button(1, .OtherWindowed)) == .Some("Off") && r.count() == "1 pending"
+        r.apply_all()
+        assert gpu_value("C:\\New\\Uninstalled.exe")? == .Some("GpuPreference=1;AutoHDREnable=1;SwapEffectUpgradeEnable=0;")
+        assert gpu_value("D:\\Old\\Uninstalled.exe")? == .Some("GpuPreference=1;")
+        assert r.count() == "0 pending" && !r.has_other_dot(1) && gpm.win.WorkerControl.prompts() == 0
+    }
+}
+
+test "the user shows the exe of an override once, and from the next Apply on Windows knows it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        set_others()?
+        put_file("C:\\Tools\\VoiceMeeterPro.EXE")?
+        let r = start(["a"])?
+        r.click(gpm.app.others_toggle())
+        r.click(gpm.app.locate_button(0))
+        r.answer(.None)
+        assert r.other_gpu(0) == .None && r.status() == ""
+        r.click(gpm.app.locate_button(0))
+        r.answer(.Some("C:\\Tools\\other.exe"))
+        assert r.other_gpu(0) == .None && r.status() == "That is not voicemeeterpro.exe: other.exe"
+        r.click(gpm.app.locate_button(0))
+        r.answer(.Some("C:\\Tools\\VoiceMeeterPro.EXE"))
+        // Only the path is known now: no game was added and nothing is pending.
+        assert r.other_gpu(0) == .Some("Windows default") && r.count() == "0 pending" && r.status() == ""
+        assert r.rows() == ["a/Manual/a.exe"] && r.state.take_job() is .None && r.other_gpu(1) == .None
+        r.choose_other(0, .OtherGpu, 2)
+        r.choose_other(0, .OtherCpu, 5)
+        assert r.count() == "2 pending"
+        r.apply_all()
+        assert gpu_value("C:\\Tools\\VoiceMeeterPro.EXE")? == .Some("GpuPreference=2;") && cpu_of("voicemeeterpro.exe")? == .Some(3)
+        assert gpm.win.WorkerControl.prompts() == 1
+        let again = open()
+        again.click(gpm.app.others_toggle())
+        assert again.other_gpu(0) == .Some("High performance")
+    }
+}
+
+test "a GPU that could not be written keeps its override pending, with the reason" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        set_others()?
+        set_gpu_value("C:\\New\\Uninstalled.exe", "GpuPreference=2;")?
+        put_file("C:\\New\\Uninstalled.exe")?
+        let r = start(["a"])?
+        r.click(gpm.app.others_toggle())
+        r.choose_other(1, .OtherGpu, 1)
+        gpm.win.MemoryRegistry.deny("", "C:\\New\\Uninstalled.exe")
+        r.apply_all()
+        assert r.count() == "1 pending" && r.has_other_dot(1)
+        let .Some(at) = r.scene.rect_of(other_cell(1, "dot")) else { assert false; return }
+        r.input(.Move { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+        assert r.text(gpm.app.hint_box().child("text")) == .Some("access denied")
+    }
+}
+
+test "Down in the GPU column goes to the next override that has one" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        for i in 0..6 {
+            gpm.priority.write(gpm.priority.ifeo(), "tool$i.exe", .Some(5), .None)?
+            if i % 5 == 0 {
+                set_gpu_value("C:\\t\\tool$i.exe", "GpuPreference=2;")?
+                put_file("C:\\t\\tool$i.exe")?
+            }
+        }
+        let r = start(["a"])?
+        r.click(gpm.app.others_toggle())
+        r.input(.Focus { id: gpm.app.choice_button(0, .OtherGpu) })
+        r.step(.Down)
+        assert r.scene.focused() == gpm.app.choice_button(5, .OtherGpu)
+        r.step(.Down)
+        assert r.scene.focused() == gpm.app.choice_button(5, .OtherGpu)
+        r.step(.Up)
+        assert r.scene.focused() == gpm.app.choice_button(0, .OtherGpu)
+    }
+}
+
 test "a key the user may not read is left out without emptying the section" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         gpm.win.Registry.set_dword(gpm.priority.ifeo(), "locked.exe\\PerfOptions", "CpuPriorityClass", 3)?
