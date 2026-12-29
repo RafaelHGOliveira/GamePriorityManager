@@ -10,13 +10,14 @@ pub fn State.load(mut s: State, rescan: bool) {
     s.wanted_load = .Some(rescan)
 }
 
-/// The first step of the load asked for. Without a cache it scans, asked to or not.
+/// The first step of the load asked for. Without a cache it scans, asked to or not, and so it does with
+/// a `games.json` from a version that did not look for Ports.
 fn State.start_find(mut s: State, rescan: bool) needs { std.sys.Fs } {
     s.stale = true
     try {
         let config = gpm.library.Config.load(s.config_path)?
         if !s.unsaved { s.settings = Settings.of(config) }
-        let scan =rescan || config.detected_games.is_empty()
+        let scan = rescan || config.detected_games.is_empty() || config.found_programs.is_none()
         if scan {
             s.scans += 1
             s.status = ""
@@ -30,7 +31,12 @@ fn State.finish_find(mut s: State, load: u64, scanned: bool, found: gpm.library.
     if scanned { s.scans -= 1 }
     if load != s.last_load { return }
     if found.is_new {
-        try { gpm.library.Config.update(s.config_path) { mut c => c.detected_games = found.detected.clone() }? } catch {
+        try {
+            gpm.library.Config.update(s.config_path) { mut c =>
+                c.detected_games = found.detected.clone()
+                c.found_programs = .Some(found.programs.clone())
+            }?
+        } catch {
             std.sys.IoError { path, kind } => {
                 s.fail_load("$path: $kind")
                 return

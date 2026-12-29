@@ -4,18 +4,21 @@ namespace gpm.library
 pub struct Resolved {
     /// For `Config.detected_games`: without the user's choices, which are kept apart.
     pub detected: Vec<Game> = []
-    /// `detected` is not what `games.json` has.
+    /// For `Config.found_programs`, in the same way.
+    pub programs: Vec<Game> = []
+    /// `detected` or `programs` is not what `games.json` has.
     pub is_new: bool = false
-    /// The detected games, then the Manual Games, with the exes the user chose.
+    /// The detected games, the Manual Games, then the Ports, with the exes the user chose.
     pub games: Vec<Game> = []
 }
 
-/// `scanned` has the games of a fresh scan; `.None` uses the ones in `c`. Looks at many files:
-/// never call it on the UI loop.
+/// `scanned` has the games of a fresh scan, Ports included; `.None` uses the ones in `c`. Looks at
+/// many files: never call it on the UI loop.
 pub fn resolve(c: Config, scanned: Option<Vec<Game>>) -> Resolved needs { std.sys.Fs } {
     let out = Resolved { is_new: scanned.is_some() }
     let found = if scanned is .Some(s) { s.clone() } else { c.detected_games.clone() }
     for g in found {
+        if g.store.is_program() { continue }
         // A `games.json` from before they were left out still has them.
         if gpm.stores.is_steam_tool(g.name) {
             out.is_new = true
@@ -42,7 +45,26 @@ pub fn resolve(c: Config, scanned: Option<Vec<Game>>) -> Resolved needs { std.sy
         out.games.push(move game)
     }
     for g in c.manual_games { out.games.push(c.with_choice(g) ?? g.as_added()) }
+    // Last, because every other game wins over them.
+    out.add_programs(c, scanned)
     out
+}
+
+/// The Ports in `c` stay whether or not the scan found them again: a Trace can go before its Port.
+priv fn Resolved.add_programs(mut out: Resolved, c: Config, scanned: Option<Vec<Game>>) needs { std.sys.Fs } {
+    let known = c.found_programs.clone() ?? []
+    if scanned is .Some(s) {
+        for g in s { if g.store.is_program() && !has_exe(known, g.exe_path) { known.push(g.clone()) } }
+    }
+    for g in known {
+        let chosen = c.with_choice(g)
+        let is_there = chosen.is_some() || (g.exe_path is .Some(exe) && is_file(exe))
+        // Forgotten only by a scan: until then its drive may just be disconnected.
+        if is_there || scanned.is_none() { out.programs.push(g.clone()) }
+        if !is_there { continue }
+        let game = chosen ?? g.clone()
+        if !has_exe(out.games, game.exe_path) { out.games.push(move game) }
+    }
 }
 
 /// A Manual Game has the exe the user added it with, so there is nothing to verify.

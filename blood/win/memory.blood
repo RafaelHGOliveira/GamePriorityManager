@@ -13,8 +13,13 @@ pub service MemoryRegistry {
     /// From now on Windows refuses to write or delete `value` under this exe, or anywhere when that
     /// is ""; both "" allow everything.
     fn deny(exe: str, value: str)
-    /// From now on Windows refuses to read the key of this exe.
+    /// From now on Windows refuses to read the key of this exe, or this whole key, as in `HKCU\path`.
     fn lock(exe: str)
+}
+
+priv fn mem_read(denied: Shared<Mutex<Denial>>, key: str) fails { RegError } {
+    let hit = denied.with_mutex { mut d => same(d.locked, key) }
+    if hit { fail RegError { code: 5 } }
 }
 
 priv struct Denial { exe: str = "", value: str = "", locked: str = "" }
@@ -54,7 +59,8 @@ pub layer Registry.Memory: Registry, MemoryRegistry {
     }
     fn lock(exe: str) { denied.with_mutex { mut d => d.locked = exe.clone() } }
 
-    fn subkeys(k: Key, sub: str) -> Vec<str> {
+    fn subkeys(k: Key, sub: str) -> Vec<str> fails { RegError } {
+        mem_read(denied, mem_key(k, sub))?
         let base = "${std.text.lower(mem_key(k, sub))}\\"
         state.with_mutex { mut st =>
             let out: Vec<str> = []
@@ -71,6 +77,7 @@ pub layer Registry.Memory: Registry, MemoryRegistry {
         let is_locked = denied.with_mutex { mut d => !d.locked.is_empty() && same(d.locked, sub) }
         if is_locked { fail RegError { code: 5 } }
         let key = mem_key(k, sub)
+        mem_read(denied, key)?
         state.with_mutex { mut st =>
             let out: Vec<str> = []
             for e in st { if same(e.key, key) { out.push(e.name.clone()) } }
@@ -85,8 +92,9 @@ pub layer Registry.Memory: Registry, MemoryRegistry {
             out
         }
     }
-    fn get_str(k: Key, sub: str, name: str) -> Option<str> {
+    fn get_str(k: Key, sub: str, name: str) -> Option<str> fails { RegError } {
         let key = mem_key(k, sub)
+        mem_read(denied, key)?
         state.with_mutex { mut st =>
             let out: Option<str> = .None
             if mem_find(st, key, name) is .Some(i) { if st[i].value is .Text(t) { out = .Some(t.clone()) } }

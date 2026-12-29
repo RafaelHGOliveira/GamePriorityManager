@@ -1,0 +1,65 @@
+/// Which exes belong to which Known Program. What becomes of them in the list is in `app/ports_tests.blood`.
+namespace gpm.programs.programs_tests
+
+fn put(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(path[0..path.len() - gpm.library.file_name(path).len() - 1].clone())?
+    std.sys.write_text(path, "MZ")?
+}
+
+/// `name|folder|exe` of the program this exe belongs to.
+fn found(known: Vec<gpm.programs.KnownProgram>, path: str) -> str needs { std.sys.Fs } {
+    let .Some(g) = gpm.programs.identify(known, path) else { return "nothing" }
+    "${g.name}|${g.install_dir ?? "-"}|${g.exe_path ?? "-"}"
+}
+
+/// One whose exe is in a subfolder, and two that share the name `game.exe`.
+fn examples() -> Vec<gpm.programs.KnownProgram> {
+    [
+        gpm.programs.KnownProgram { name: "Deep", kind: .Port, exe: "bin\\deep.exe", launchers: ["open.exe"] }
+        gpm.programs.KnownProgram { name: "One", kind: .Port, exe: "game.exe", beside: ["one.dll"] }
+        gpm.programs.KnownProgram { name: "Two", kind: .Port, exe: "game.exe", beside: ["data\\two.dll"] }
+    ]
+}
+
+test "an exe leads to its program from any of its files, wherever the folder is" {
+    provide { std.sys.MemFs } {
+        for file in [
+            "C:\\d\\bin\\deep.exe", "C:\\d\\open.exe", "D:\\bin\\deep.exe", "C:\\1\\game.exe", "C:\\1\\one.dll", "C:\\2\\game.exe", "C:\\2\\data\\two.dll"
+            // Windows does not tell these two apart; the files of a test are told apart by case.
+            "C:\\c\\game.exe", "C:\\c\\GAME.EXE", "C:\\c\\one.dll"
+        ] { put(file)? }
+        for (path, program) in [
+            ("C:\\d\\bin\\deep.exe", "Deep|C:\\d|C:\\d\\bin\\deep.exe"), ("C:\\d\\open.exe", "Deep|C:\\d|C:\\d\\bin\\deep.exe")
+            ("C:/d/bin/deep.exe", "Deep|C:\\d|C:\\d\\bin\\deep.exe"), ("D:\\bin\\deep.exe", "Deep|D:\\|D:\\bin\\deep.exe")
+            ("C:\\1\\game.exe", "One|C:\\1|C:\\1\\game.exe"), ("C:\\2\\game.exe", "Two|C:\\2|C:\\2\\game.exe")
+            ("C:\\c\\GAME.EXE", "One|C:\\c|C:\\c\\game.exe")
+        ] { assert found(examples(), path) == program }
+    }
+}
+
+test "what is not a Known Program, or is not whole, leads nowhere" {
+    provide { std.sys.MemFs } {
+        for file in [
+            "C:\\other\\deep.exe", "C:\\bin\\notdeep.exe", "C:\\3\\game.exe", "C:\\setup\\open.exe", "C:\\gone\\bin\\deep.exe", "C:\\x\\bin\\deep.exe.bak"
+        ] { put(file)? }
+        std.sys.Fs.make_dir_all("C:\\folder\\bin\\deep.exe")?
+        for path in [
+            "C:\\other\\deep.exe", "C:\\bin\\notdeep.exe", "C:\\3\\game.exe", "C:\\x\\bin\\deep.exe.bak", "C:\\folder\\bin\\deep.exe"
+            // Its game exe is still to be made.
+            "C:\\setup\\open.exe"
+            // The launcher that the Trace points to is gone.
+            "C:\\gone\\open.exe"
+            "", "\\", "deep.exe", "bin\\deep.exe", "game.exe", "DirectXUserGlobalSettings", "C:\\", "\u{212a}\\bin\\deep.exe", "https://x/bin/deep.exe"
+        ] { assert found(examples(), path) == "nothing" }
+    }
+}
+
+test "the larp.exe that Vodka Continued keeps in its cache is not LarpMoreBetter" {
+    provide { std.sys.MemFs } {
+        for file in ["C:\\v\\vodka-continued.exe", "C:\\v\\cache\\native\\0f\\larp.exe", "C:\\l\\larp.exe", "C:\\l\\larp-launcher.exe"] { put(file)? }
+        let known = gpm.programs.known_programs()
+        assert found(known, "C:\\v\\cache\\native\\0f\\larp.exe") == "nothing"
+        assert found(known, "C:\\v\\vodka-continued.exe") == "GTA VI (Vodka Continued)|C:\\v|C:\\v\\vodka-continued.exe"
+        assert found(known, "C:\\l\\larp-launcher.exe") == "GTA VI (LarpMoreBetter)|C:\\l|C:\\l\\larp.exe"
+    }
+}

@@ -1,0 +1,22 @@
+/// The Traces: where Windows already says that there is an exe. Each is only read, and what it
+/// says may be long gone from the disk.
+namespace gpm.programs
+
+priv const RECOGNISED: str = "System\\GameConfigStore\\Children"
+
+/// The exes that Windows recognised as games.
+pub fn recognised_games() -> Vec<str> needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    let out: Vec<str> = []
+    let k = gpm.win.Key.new(.CurrentUser, RECOGNISED)
+    for id in gpm.win.Registry.subkeys(k, "")? {
+        // One that Windows refuses to read loses its own game only.
+        let path = gpm.win.Registry.get_str(k, id, "MatchedExeFullPath") catch { gpm.win.RegError { .. } => continue }
+        if path is .Some(p) { out.push(p.clone()) }
+    }
+    out
+}
+
+/// The exes that have a Graphics Preference. Some names there are not paths.
+pub fn with_graphics_preference() -> Vec<str> needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    gpm.win.Registry.value_names(gpm.graphics.key(), "")?
+}

@@ -1,11 +1,18 @@
 /// A game in the list, as `games.json` stores it.
 namespace gpm.library
 
-/// In `games.json` a Store is its position in this list, starting at 0: never reorder it.
+/// Where a game comes from: a Store, the user or, for a Port, its own files.
+///
+/// In `games.json` it is its position in this list, starting at 0: never reorder it, add at the end.
+/// v2.0.0 knows only 0 to 5 and takes a file with another number in `manualGames` or `detectedGames`
+/// for corrupt, so games with a later one go in fields of their own (ADR 0006).
 @derive(Copy, Eq, Show)
-pub enum Store { Steam, Epic, Gog, Ea, Ubisoft, Manual }
+pub enum Store { Steam, Epic, Gog, Ea, Ubisoft, Manual, Port }
 
-priv const STORES: [Store; 6] = [.Steam, .Epic, .Gog, .Ea, .Ubisoft, .Manual]
+priv const STORES: [Store; 7] = [.Steam, .Epic, .Gog, .Ea, .Ubisoft, .Manual, .Port]
+
+/// Whether games of this kind go in `Config.found_programs`.
+pub fn Store.is_program(s: Store) -> bool { s == .Port }
 
 /// Shown in the list, and part of the exe choice keys in `games.json`.
 pub fn Store.name(s: Store) -> str {
@@ -16,6 +23,7 @@ pub fn Store.name(s: Store) -> str {
         .Ea => "Ea"
         .Ubisoft => "Ubisoft"
         .Manual => "Manual"
+        .Port => "Port"
     }
 }
 
@@ -30,7 +38,7 @@ impl std.Json for Store {
         let start = at
         let n: u8 = std.Json.from_json_at(bytes, mut at, depth)?
         if n.to_u64() >= STORES.len() {
-            fail std.json.Bad { at: start, expected: "a Store from 0 to 5", found: .Number }
+            fail std.json.Bad { at: start, expected: "a Store from 0 to 6", found: .Number }
         }
         STORES[n.to_u64()]
     }
@@ -63,6 +71,21 @@ pub fn file_name(path: str) -> str {
 pub fn join_path(folder: str, rest: str) -> str {
     if folder.ends_with("\\") || folder.ends_with("/") { "$folder$rest" } else { "$folder\\$rest" }
 }
+
+/// The drive keeps its separator: `C:` alone is not its root.
+pub fn without_last_separator(folder: str) -> str {
+    if folder.len() > 3 && (folder.ends_with("\\") || folder.ends_with("/")) { folder[0..folder.len() - 1].clone() } else { folder.clone() }
+}
+
+/// Whether one of these games has its exe at this path, however it is written.
+pub fn has_exe(games: Vec<Game>, exe_path: Option<str>) -> bool {
+    let .Some(wanted) = exe_path else { return false }
+    let key = path_key(wanted)
+    for g in games { if g.exe_path is .Some(p) && path_key(p) == key { return true } }
+    false
+}
+
+priv fn path_key(path: str) -> str { std.text.lower(path.replace("/", "\\")) }
 
 /// The exe filename in lowercase,which is what Windows keys a Priority Override by.
 pub fn Game.exe_name(g: Game) -> Option<str> {
