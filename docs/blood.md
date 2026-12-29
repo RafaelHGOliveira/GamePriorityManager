@@ -20,7 +20,7 @@ and `build` need it. All four can run at the same time.
 
 - `main.blood` has the window loop, and the only code that waits for results. Everything slow is a `Job`
   on another thread: one thread runs Applies and registry reads **in the order asked**, two run
-  searches for games, one the search of a folder, one the file dialog, one the icons.
+  searches for games, one the search of a folder, one the file dialog, one the icons, one the web.
 - `app/jobs.blood`: `on` only asks for work, `State.take_job` hands it out, `Job.run` does it and
   `State.finish` takes the result.
 - `app/app.blood` has the state, the messages, `on` and `draw`. A new dropdown is a value of `Column` and an arm
@@ -41,6 +41,9 @@ and `build` need it. All four can run at the same time.
 - Suggested Games: a scan keeps what `unidentified_games` in `programs/programs.blood` gives in `unidentifiedExes`, and
   every load picks from it which to offer (`library/suggested.blood`). Dismissed ones are in `dismissedExes`.
   The section is `app/suggested.blood`.
+- The update notice is `app/update.blood`; `update/release.blood` reads GitHub's answer. Whatever needs the network is
+  a `WebAsk` and goes through the `Web` service (`win/web.blood`). The version of the running exe is `version` in
+  `package.blood`: Blood does not give it to the code, so `own_version` in `win/launch.blood` reads it from the exe.
 - A panel that opens from the result of a job has no `Cmds` to focus with: `State.wanted_focus`.
 - Colours come from `s.palette()`. Look at new UI in both themes.
 
@@ -48,7 +51,7 @@ and `build` need it. All four can run at the same time.
 
 - App tests are in the namespace `gpm.app.app_tests`; `Running` in `app/app_tests.blood` drives the real UI
   without a window. `Running.job` and `Running.end` choose the order in which background work ends.
-- `gpm.win.Registry.Memory`, `ElevatedWorker.InProcess` and `std.sys.MemFs` are the fakes.
+- `gpm.win.Registry.Memory`, `ElevatedWorker.InProcess`, `Web.Memory` and `std.sys.MemFs` are the fakes.
   `MemoryRegistry.deny` and `lock` make the registry refuse. In `MemFs` the parent folder must exist.
 - `std.sys.Host` in a test reads real files, from `blood/`.
 - Without a window `ui` measures 7.8 points for each character, and no test sees a stale frame.
@@ -100,3 +103,4 @@ these changed, and commit neither:
   work per frame with 200 rows.
 - `rect_of` searches every element and is `.None` for a row that is not drawn: `row_top` for rows.
 - At most 256 images.
+- `describe_live_polite` does nothing on Windows: a screen reader says new text only when it gets there.

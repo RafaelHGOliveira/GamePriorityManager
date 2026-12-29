@@ -55,6 +55,19 @@ Package {
             "GetWindowThreadProcessId",
             "RtlMoveMemory",
             "lstrlenW",
+            "FindResourceW",
+            "SizeofResource",
+            "LoadResource",
+            "LockResource",
+            "WinHttpOpen",
+            "WinHttpSetTimeouts",
+            "WinHttpConnect",
+            "WinHttpOpenRequest",
+            "WinHttpSendRequest",
+            "WinHttpReceiveResponse",
+            "WinHttpQueryHeaders",
+            "WinHttpReadData",
+            "WinHttpCloseHandle",
             // The methods of the file dialog, a COM object.
             "@indirect",
             // Tests only: a key the user may not read.
@@ -62,7 +75,7 @@ Package {
             "RegSetKeySecurity",
         ]
         windows: Link {
-            libs: ["advapi32", "shell32", "user32", "gdi32", "ole32"]
+            libs: ["advapi32", "shell32", "user32", "gdi32", "ole32", "winhttp"]
             // No console window next to the app.
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }

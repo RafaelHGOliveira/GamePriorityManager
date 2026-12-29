@@ -1,0 +1,49 @@
+/// In-memory `Web` for tests: no test uses the network.
+namespace gpm.win
+
+/// Steers `Web.Memory`.
+pub service WebControl {
+    /// What this address answers from now on.
+    fn put(address: str, answer: str)
+    /// This address fails from now on. One that was never put fails with status 404.
+    fn refuse(address: str, why: WebError)
+    /// From now on Windows opens no address, with this code.
+    fn break_browser(code: u32)
+    /// Every address asked for so far, in order.
+    fn asked() -> Vec<str>
+    /// Every address opened in the browser so far, in order.
+    fn browsed() -> Vec<str>
+}
+
+priv struct WebPage { address: str, answer: str, refused: Option<WebError> }
+
+priv struct FakeWeb { pages: Vec<WebPage>, asked: Vec<str>, browsed: Vec<str>, broken: Option<u32> }
+
+pub layer Web.Memory: Web, WebControl {
+    let state: Shared<Mutex<FakeWeb>> = Shared.new_mutex<FakeWeb>(FakeWeb { pages: [], asked: [], browsed: [], broken: .None })
+
+    fn put(address: str, answer: str) { state.with_mutex { mut w => w.pages.push(WebPage { address: address.clone(), answer: answer.clone(), refused: .None }) } }
+    fn refuse(address: str, why: WebError) { state.with_mutex { mut w => w.pages.push(WebPage { address: address.clone(), answer: "", refused: .Some(why) }) } }
+    fn break_browser(code: u32) { state.with_mutex { mut w => w.broken = .Some(code) } }
+    fn asked() -> Vec<str> { state.with_mutex { mut w => w.asked.clone() } }
+    fn browsed() -> Vec<str> { state.with_mutex { mut w => w.browsed.clone() } }
+
+    fn get(address: str, most: u64, _within_ms: u32) -> Vec<u8> fails { WebError } {
+        let page = state.with_mutex { mut w =>
+            w.asked.push(address.clone())
+            let last = WebPage { address: "", answer: "", refused: .Some(.Status(404)) }
+            for p in w.pages { if p.address == address { last = p.clone() } }
+            move last
+        }
+        if page.refused is .Some(why) { fail why }
+        if page.answer.len() > most { fail .TooLong }
+        std.bytes.of_str(page.answer)
+    }
+    fn browse(address: str) fails { LaunchError } {
+        let broken = state.with_mutex { mut w =>
+            if w.broken.is_none() { w.browsed.push(address.clone()) }
+            w.broken
+        }
+        if broken is .Some(code) { fail LaunchError { code } }
+    }
+}

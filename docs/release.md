@@ -69,7 +69,9 @@ older one.
 
 Only when the maintainer orders the tag. Find the last one with `git tag --sort=-v:refname`.
 
-1. `version` in `blood/package.blood` must be the tag's `X.Y.Z`: Windows shows it in the exe's properties.
+1. `version` in `blood/package.blood` must be the tag's `X.Y.Z`: Windows shows it in the exe's properties, and
+   GPM compares it with the latest release. An exe with a lower one would offer itself as an update for ever.
+   A beta has the same three numbers as its release, so it does not offer that one.
 2. Tag the commit that was tested, on `main`: `git tag <tag> <commit>`, then `git push origin <tag>`.
 3. Follow it with `gh run watch`, then check with `gh release view <tag> --json isPrerelease,assets,body`
    that `GPM.exe` is there, that its `digest` is the SHA-256 in the text, and that a beta says it is a

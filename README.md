@@ -14,7 +14,7 @@ single elevation prompt. It can also pick the GPU each game runs on.
 ## Download
 
 Get the [latest release](https://github.com/Rafaelh9siX/GamePriorityManager/releases/latest):
-`GPM.exe`, one native exe of about 2.6 MB, written in
+`GPM.exe`, one native exe of about 3 MB, written in
 [Blood](https://github.com/anomalyco/blood), with nothing to install.
 
 ### Requirements

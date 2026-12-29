@@ -34,6 +34,10 @@ pub enum Done {
     /// The answer to the file dialog; `.None` when it was cancelled.
     Picked(Option<str>)
     PickFailed(u32)
+    /// The answers to a `WebAsk`. `.None` when there is no newer GPM, or no telling.
+    UpdateChecked(Option<gpm.update.Release>)
+    Browsed
+    BrowseFailed { address: str, code: u32 }
 }
 
 pub enum Reading {
@@ -141,6 +145,9 @@ pub fn State.finish(mut s: State, done: Done) needs { std.sys.Fs } {
         .SearchedFolder { number, at } => s.finish_folder_step(number, at)
         .Picked(picked) => s.finish_pick(picked)
         .PickFailed(code) => s.fail_pick(code)
+        .UpdateChecked(newer) => s.update = newer.clone()
+        .Browsed => {}
+        .BrowseFailed { address, code } => s.status = "Could not open $address: error $code"
     }
 }
 
