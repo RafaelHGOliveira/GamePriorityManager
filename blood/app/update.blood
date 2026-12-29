@@ -1,0 +1,78 @@
+/// Says that there is a newer GPM. GitHub is asked once, when GPM opens; whatever goes wrong with that is
+/// not said, because the user asked for nothing.
+namespace gpm.app
+
+/// The latest release that is out: GitHub leaves drafts and pre-releases out of it.
+priv const LATEST_RELEASE: str = "https://api.github.com/repos/Rafaelh9siX/GamePriorityManager/releases/latest"
+/// The answer has a few KB, and the text of the release.
+priv const MAX_ANSWER: u64 = 1048576
+priv const CHECK_MS: u32 = 10_000
+
+/// Work for the thread that reaches the web, which the network can hold for long: nothing else waits for it.
+pub enum WebAsk {
+    /// Is there a release newer than this one?
+    Check(gpm.update.Version)
+    /// Opens a page in the browser.
+    Browse(str)
+}
+
+/// Call it once, after `State.open`. `version` is that of the running exe; without one there is nothing to compare.
+pub fn State.check_update(mut s: State, version: str) {
+    let .Some(own) = gpm.update.Version.parse(version) else { return }
+    s.own_version = .Some(own)
+    s.wanted_web.push(.Check(own))
+}
+
+/// The next thing asked for, once. Call it until there is none.
+pub fn State.take_web(mut s: State) -> Option<WebAsk> {
+    let ask = s.wanted_web.remove(0) catch { std.NotFound { .. } => return .None }
+    .Some(move ask)
+}
+
+pub fn WebAsk.run(a: WebAsk) -> Done needs { gpm.win.Web } {
+    match a {
+        .Check(own) => .UpdateChecked(newer_than(own))
+        .Browse(address) => try {
+            gpm.win.Web.browse(address)?
+            .Browsed
+        } catch { gpm.win.LaunchError { code } => .BrowseFailed { address: address.clone(), code } }
+    }
+}
+
+priv fn newer_than(own: gpm.update.Version) -> Option<gpm.update.Release> needs { gpm.win.Web } {
+    let .Ok(answer) = try gpm.win.Web.get(LATEST_RELEASE, MAX_ANSWER, CHECK_MS) else { return .None }
+    let .Some(latest) = gpm.update.Release.read(answer.view_of()) else { return .None }
+    if latest.version.is_newer(own) { .Some(move latest) } else { .None }
+}
+
+fn State.browse_update(mut s: State) { if s.update is .Some(r) { s.wanted_web.push(.Browse(r.page.clone())) } }
+
+/// Until GPM is opened again. The keyboard goes on from where the notice was.
+fn State.close_update(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.update = .None
+    cmds.focus(if s.suggested.is_empty() { others_toggle() } else { suggested_toggle() })
+}
+
+priv const PAGE_W: f32 = 104.0
+
+pub fn update_notice() -> ui.Id { ui.key("window").child("root").child("update") }
+
+pub fn update_page_button() -> ui.Id { update_notice().child("page") }
+
+pub fn update_close_button() -> ui.Id { update_notice().child("close") }
+
+/// Right below the list, which gives it the place: nothing the user may be about to click moves.
+fn draw_update(s: State, p: Palette, plain: ui.StyleId, mut v: ui.View<Msg>) {
+    let .Some(r) = s.update else { return }
+    let .Some(own) = s.own_version else { return }
+    let card = v.style(ui.Style { bg: .Some(p.base.surface), radius: 8.0, border_w: 1.0, border: .Some(p.pending), pad: ui.Insets { left: 16.0, top: 4.0, right: 8.0, bottom: 4.0 } })
+    let text = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    v.row("update", ui.Box { gap: 8.0, align: .Center, style: card }) { mut v =>
+        v.text("text", "GPM ${r.version.text()} is available. This is ${own.text()}.", text)
+        v.space()
+        v.button_box("page", "What's new", .Fixed(PAGE_W), .Fixed(BUTTON_H), plain, .BrowseUpdate)
+        v.describe_label("What's new in GPM ${r.version.text()}, in the browser")
+        v.button_box("close", "Close", .Fixed(APPLY_W), .Fixed(BUTTON_H), plain, .CloseUpdate)
+        v.describe_label("Close the notice of GPM ${r.version.text()}")
+    }
+}

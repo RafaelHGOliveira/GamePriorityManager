@@ -83,6 +83,9 @@ pub enum Msg {
     CloseSettings
     /// All of them, with the one that changes.
     Set(Settings)
+    /// Opens what the newer GPM changes, in the browser.
+    BrowseUpdate
+    CloseUpdate
 }
 
 pub struct Row {
@@ -173,6 +176,11 @@ pub struct State {
     proposal: Option<Proposal> = .None
     /// The answers to Suggested Games, too.
     wanted_answers: Vec<SuggestedAnswer> = []
+    /// The version of the running exe. `.None` when it is not known, and then no update is looked for.
+    own_version: Option<gpm.update.Version> = .None
+    /// The newer GPM the notice is about, until the user closes it.
+    update: Option<gpm.update.Release> = .None
+    wanted_web: Vec<WebAsk> = []
     /// What gets the keyboard once it is drawn.
     wanted_focus: Option<ui.Id> = .None
     /// Something changed that no message to the window caused, so nobody asked for a frame.
@@ -358,6 +366,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.settings = move settings
             s.unsaved = true
         }
+        .BrowseUpdate => s.browse_update()
+        .CloseUpdate => s.close_update(mut cmds)
     }
 }
 
@@ -521,6 +531,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule })
                 draw_list(s, .Games, .Fill, p, mut v) { mut v => draw_rows(s, mut v) }
             }
+            draw_update(s, p, plain, mut v)
             draw_suggested(s, p, mut v)
             draw_others(s, p, mut v)
             v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
