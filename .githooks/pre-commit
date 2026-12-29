@@ -1,5 +1,9 @@
 #!/bin/sh
 # Checks the Blood code when a commit touches it. Turn on once per clone:
 #   git config core.hooksPath .githooks
-git diff --cached --name-only | grep -qE '^blood(-probe)?/' || exit 0
-exec pwsh -NoProfile -File scripts/check-blood.ps1 -IfInstalled
+# It checks a copy of what is staged: the files on disk may say something else.
+git diff --cached --quiet --no-renames -- blood blood-probe && exit 0
+staged=$(mktemp -d) || exit 1
+trap 'rm -rf "$staged"' EXIT
+git checkout-index --all --prefix="$staged/" || exit 1
+pwsh -NoProfile -File "$staged/scripts/check-blood.ps1" -IfInstalled

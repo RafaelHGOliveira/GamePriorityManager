@@ -43,27 +43,34 @@ and `build` need it. All four can run at the same time.
 ## The real window
 
 It opens on the user's screen, so ask first. `scripts/drive-window.ps1` clicks, types and takes shots without
-taking the focus. Where the PC elevates without a prompt, an Apply of a CPU or I/O change writes to
-`HKLM` at once: build with a fake worker for states that need one.
+taking the focus.
+
+An Apply there changes the user's real settings. Before driving one, make a throwaway build with both of
+these changed, and commit neither:
+
+- **CPU and I/O**: a fake worker. The real one writes to `HKLM`, at once where the PC elevates without a
+  prompt.
+- **GPU and Windowed**: `gpm.graphics.key()`, pointed at a key under `HKCU\Software\GPM-Test\`. These do not
+  go through the worker: the app itself writes the real `UserGpuPreferences`, and never with a prompt.
 
 ## Language
 
 - Text: `"${x}"` and `"$name"` interpolate; `{` needs no escape and `\{` is an error. `r#"..."#` is raw.
 - There is no file embedding. Files in the repo are checked out with CRLF: normalise before comparing.
 - A slice has no `.contains`; `Vec` does. `derive(Clone)` is refused, because it is automatic.
-- `priv` is private to the file, and two files of a namespace cannot both have a `priv` of the same name.
-  With neither `priv` nor `pub`, an item is visible to its namespace and the tests of it.
+- A `priv` method stays in its file. A `priv` function or constant does not: the other files of the
+  namespace can use it, and two of them cannot both have one of the same name. With neither `priv` nor `pub`, an item is visible to its namespace and the tests of it.
 - A view of a parameter needs `.clone()` before it goes to a service.
 - `catch` must cover every error the `try` can raise. `Vec.remove` and `Vec.pop` fail with `std.NotFound`.
-- A service used on another thread must be `shareable`: `Fs` is, `Env` and `Clock` are not.
+- A service used on another thread must be `shareable`: `Fs` and `Clock` are, `Env` is not.
 - COM methods are called by address, so `std.Unsafe` is the outermost `provide` of `main`.
 - New Win32 functions and libraries are declared in `blood/package.blood`; then `blood pkg lock`.
 - `ui.desktop` does not link on Windows.
 
 ## `ui`
 
-- `View.on_input*` and `on_key` go to the element closed last. Both make it a stop for Tab;
-  `skip_silent_stop` passes the ones with nothing to press.
+- `View.on_input*` and `on_key` go to the element closed last. `on_input*` makes it a stop for
+  Tab, `on_key` alone does not; `skip_silent_stop` passes the stops with nothing to press.
 - Tab and `cmds.focus` skip what is scrolled out: scroll first, focus after a frame (`State.reveal`).
 - `ui.DISABLED` takes the focus away: use opacity and `describe`.
 - The select menu and the tooltip of `ui.kit` are cut by the list. `app/menu.blood` has layers of its own.

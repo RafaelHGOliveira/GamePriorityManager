@@ -21,7 +21,7 @@ function Open-App([string]$Exe) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while ($app.MainWindowHandle -eq [IntPtr]::Zero -and $clock.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 20; $app.Refresh() }
     $script:window = $app.MainWindowHandle
-    if ($window -eq [IntPtr]::Zero) { throw "$Exe opened no window in 10 s" }
+    if ($window -eq [IntPtr]::Zero) { Stop-Process $app.Id -ErrorAction SilentlyContinue; throw "$Exe opened no window in 10 s" }
     "window after $($clock.ElapsedMilliseconds) ms"
 }
 

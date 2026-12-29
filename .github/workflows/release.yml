@@ -119,6 +119,10 @@ jobs:
         working-directory: blood
         run: blood pkg fetch
 
+      - name: Check and lint (Blood)
+        if: steps.ver.outputs.app == 'blood'
+        run: ./scripts/check-blood.ps1
+
       # --frozen: exactly the packages in package.lock.
       - name: Test (Blood)
         if: steps.ver.outputs.app == 'blood'

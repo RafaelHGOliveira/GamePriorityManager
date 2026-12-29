@@ -9,5 +9,6 @@ Judgement calls a reviewer checks on the diff. Mechanical rules live in tests/CI
 - **Apply's outcome is the re-read registry.** Anything decided after the Elevated Worker returns (still pending, managed exes, status text) comes from re-reading the registry, never from its report alone. `docs/adr/0004-apply-trusts-the-registry.md`.
 - **Registry reads tolerate the real hive.** Enumerating HKLM keys skips what the current user can't read, and never fails the whole listing.
 - **A failure is said.** A message never replaces that of another failure, and never claims that nothing was written.
+- **New code is called by the app.** The lint rule for this, `unwired_export`, is off because it also flags the element ids the tests use. A new function that only tests call is a finding, unless it is there to help them.
 
 v1 (C#) only: any change to `_rows` is followed by `VisibleRows.Refresh()`.
