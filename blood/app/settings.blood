@@ -39,12 +39,7 @@ fn read_settings(config_path: str) -> Settings needs { std.sys.Fs } {
 pub fn State.save_settings(mut s: State) needs { std.sys.Fs } {
     if !s.unsaved { return }
     s.unsaved = false
-    try {
-        // Only this part: the rest may have changed since the app opened.
-        let config = gpm.library.Config.load(s.config_path)?
-        s.settings.put(mut config)
-        config.save(s.config_path)?
-    } catch {
+    try { gpm.library.Config.update(s.config_path) { mut c => s.settings.put(mut c) }? } catch {
         std.sys.IoError { path, kind } => {
             s.status = "Could not save the settings: $path: $kind"
             s.stale = true
@@ -66,10 +61,7 @@ pub fn settings_panel() -> ui.Id { ui.key("window").child("settings").child("pla
 pub fn theme_choice(name: str) -> ui.Id { settings_panel().child("theme").child("choice").child("items").child(name) }
 
 /// `.None` for a name GPM does not know: then none of them shows as selected.
-priv fn Settings.theme_index(s: Settings) -> Option<u64> {
-    for i in 0..THEMES.len() { if THEMES[i] == s.theme { return .Some(i) } }
-    .None
-}
+priv fn Settings.theme_index(s: Settings) -> Option<u64> { index_of(THEMES, s.theme) }
 
 /// The keyboard starts on the current choice.
 fn State.open_settings(mut s: State, mut cmds: ui.Cmds<Msg>) {

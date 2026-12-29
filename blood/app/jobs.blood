@@ -18,11 +18,17 @@ pub enum Done {
     GraphicsWritten { results: Vec<gpm.changes.GraphicsResult>, is_last: bool }
     Applied(gpm.changes.Applied)
     Found { load: u64, scanned: bool, found: gpm.library.Resolved }
-    Read { load: u64, games: Vec<gpm.library.Game>, changes: gpm.changes.PendingChanges }
-    ReadFailed { load: u64, code: i32 }
+    Read { load: u64, reading: Reading }
     /// The answer to the file dialog; `.None` when it was cancelled.
     Picked(Option<str>)
     PickFailed(u32)
+}
+
+pub enum Reading {
+    /// What Windows has for these games.
+    Read { games: Vec<gpm.library.Game>, changes: gpm.changes.PendingChanges }
+    /// The registry failed with this code.
+    Failed(i32)
 }
 
 /// The next job asked for, once. Call it until there is none, and before drawing: it reads
@@ -73,13 +79,12 @@ pub fn Job.run(j: Job) -> Done needs { std.sys.Fs, gpm.win.Registry, gpm.win.Ele
             .Found { load, scanned: scan, found: gpm.library.resolve(config, scanned) }
         }
         .Read { load, games } => {
-            try {
+            let reading: Reading = try {
                 let changes = gpm.changes.PendingChanges.load(gpm.priority.ifeo(), exe_names(games))?
                 changes.load_graphics(gpm.graphics.key(), exe_paths(games))?
-                .Read { load, games: games.clone(), changes: move changes }
-            } catch {
-                gpm.win.RegError { code } => .ReadFailed { load, code }
-            }
+                .Read { games: games.clone(), changes: move changes }
+            } catch { gpm.win.RegError { code } => .Failed(code) }
+            .Read { load, reading: move reading }
         }
     }
 }
@@ -89,8 +94,7 @@ pub fn State.finish(mut s: State, done: Done) needs { std.sys.Fs } {
         .GraphicsWritten { results, is_last } => s.finish_graphics(results, is_last)
         .Applied(applied) => s.finish_apply(applied)
         .Found { load, scanned, found } => s.finish_find(load, scanned, found)
-        .Read { load, games, changes } => s.finish_read(load, games, .Some(changes.clone()), 0)
-        .ReadFailed { load, code } => s.finish_read(load, [], .None, code)
+        .Read { load, reading } => s.finish_read(load, reading)
         .Picked(exe) => s.finish_pick(exe)
         .PickFailed(code) => s.fail_pick(code)
     }
@@ -138,14 +142,13 @@ priv fn State.finish_apply(mut s: State, applied: gpm.changes.Applied) needs { s
 priv fn State.record_managed(mut s: State, exes: Vec<str>) needs { std.sys.Fs } {
     if exes.is_empty() { return }
     try {
-        // The settings may have changed since the app opened.
-        let config = gpm.library.Config.load(s.config_path)?
-        for exe in exes {
-            let known = false
-            for m in config.managed_exes { if std.text.lower(m) == exe { known = true } }
-            if !known { config.managed_exes.push(exe.clone()) }
-        }
-        config.save(s.config_path)?
+        gpm.library.Config.update(s.config_path) { mut c =>
+            for exe in exes {
+                let known = false
+                for m in c.managed_exes { if std.text.lower(m) == exe { known = true } }
+                if !known { c.managed_exes.push(exe.clone()) }
+            }
+        }?
     } catch {
         std.sys.IoError { path, kind } => {
             let unsaved = "games.json could not be saved: $path: $kind"

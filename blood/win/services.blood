@@ -33,7 +33,7 @@ pub shareable service ElevatedWorker {
 
 pub layer ElevatedWorker.Live: ElevatedWorker needs { Shell } {
     fn run(ops_file: str) -> Option<u32> fails { LaunchError } {
-        match launch(.RunAs, own_path(), "--apply \"$ops_file\"")? {
+        match launch("runas", own_path(), "--apply \"$ops_file\"")? {
             .Some(p) => .Some(p.wait())
             .None => .None
         }

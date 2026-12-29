@@ -11,9 +11,7 @@ fn State.ask_exe(mut s: State, row: u64) {
 
 fn State.choose_exe(mut s: State, g: gpm.library.Game, exe: str) needs { std.sys.Fs } {
     try {
-        let config = gpm.library.Config.load(s.config_path)?
-        config.choose_exe(g, exe)
-        config.save(s.config_path)?
+        gpm.library.Config.update(s.config_path) { mut c => c.choose_exe(g, exe) }?
         s.load(false)
     } catch { std.sys.IoError { path, kind } => s.status = "Could not save the exe: $path: $kind" }
 }

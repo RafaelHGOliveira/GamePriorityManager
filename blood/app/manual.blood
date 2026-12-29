@@ -32,9 +32,7 @@ fn State.finish_pick(mut s: State, exe: Option<str>) needs { std.sys.Fs } {
         return
     }
     try {
-        let config = gpm.library.Config.load(s.config_path)?
-        config.manual_games.push(gpm.library.Game.manual(path))
-        config.save(s.config_path)?
+        gpm.library.Config.update(s.config_path) { mut c => c.manual_games.push(gpm.library.Game.manual(path)) }?
         s.load(false)
     } catch { std.sys.IoError { path: file, kind } => s.status = "Could not add the game: $file: $kind" }
 }
@@ -48,9 +46,7 @@ fn State.fail_pick(mut s: State, code: u32) {
 fn State.remove_manual(mut s: State, g: gpm.library.Game) needs { std.sys.Fs } {
     s.stale = true
     try {
-        let config = gpm.library.Config.load(s.config_path)?
-        config.remove_manual(g)
-        config.save(s.config_path)?
+        gpm.library.Config.update(s.config_path) { mut c => c.remove_manual(g) }?
         s.load(false)
     } catch { std.sys.IoError { path, kind } => s.status = "Could not remove the game: $path: $kind" }
 }

@@ -38,9 +38,6 @@ priv struct ExecuteInfo {
 @derive(Copy, Eq, Show)
 pub struct LaunchError { pub code: u32 }
 
-@derive(Copy, Eq, Show)
-pub enum Verb { Open, RunAs }
-
 /// A started program. `wait` consumes it, so its handle is always closed.
 pub linear struct Process { priv handle: u64 }
 
@@ -48,13 +45,13 @@ priv const ERROR_CANCELLED: u32 = 1223
 priv const SEE_MASK_NOCLOSEPROCESS: u32 = 0x0000_0040
 priv const SEE_MASK_NOASYNC: u32 = 0x0000_0100
 priv const SEE_MASK_FLAG_NO_UI: u32 = 0x0000_0400
-priv const WAIT_TIMEOUT: u32 = 258
 priv const INFINITE: u32 = 0xffff_ffff
 priv const MAX_PATH_UNITS: u64 = 32768
 
-/// `.None` when the user declined the UAC prompt. The new process gets no visible window.
-pub fn launch(verb: Verb, file: str, params: str) -> Option<Process> needs { Shell } fails { LaunchError } {
-    let verb_text = hold(match verb { .Open => "open", .RunAs => "runas" })
+/// `verb` is what the shell calls it: `runas` asks for elevation. `.None` when the user declined the
+/// UAC prompt. The new process gets no visible window.
+pub fn launch(verb: str, file: str, params: str) -> Option<Process> needs { Shell } fails { LaunchError } {
+    let verb_text = hold(verb)
     defer { let _ = Shell.free(verb_text) }
     let file_text = hold(file)
     defer { let _ = Shell.free(file_text) }
@@ -95,8 +92,6 @@ fn hold(s: str) -> u64 needs { Shell } {
     let _ = Shell.copy(mem, wide.view_of(), wide.len().to_i32())
     mem
 }
-
-pub fn Process.is_running(p: Process) -> bool needs { Shell } { Shell.wait_for(p.handle, 0) == WAIT_TIMEOUT }
 
 /// Blocks until the program ends and returns its exit code.
 pub fn Process.wait(move p: Process) -> u32 needs { Shell } {

@@ -24,14 +24,12 @@ fn exe_paths(games: Vec<gpm.library.Game>) -> Vec<str> {
 
 fn State.gpu_chosen(s: State, i: u64) -> Option<u64> {
     let .Some(g) = s.rows[i].graphics else { return .None }
-    for k in 0..GPU_CHOICES.len() { if GPU_CHOICES[k] == s.changes.graphics[g].picked.gpu { return .Some(k) } }
-    .None
+    index_of(GPU_CHOICES, s.changes.graphics[g].picked.gpu)
 }
 
 fn State.windowed_chosen(s: State, i: u64) -> Option<u64> {
     let .Some(g) = s.rows[i].graphics else { return .None }
-    for k in 0..WINDOWED_CHOICES.len() { if WINDOWED_CHOICES[k] == s.changes.graphics[g].picked.windowed { return .Some(k) } }
-    .None
+    index_of(WINDOWED_CHOICES, s.changes.graphics[g].picked.windowed)
 }
 
 fn State.pick_gpu(mut s: State, i: u64, option: u64) {

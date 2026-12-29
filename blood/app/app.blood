@@ -159,14 +159,16 @@ priv fn State.edit_at(s: State, i: u64, column: Column) -> Option<u64> {
 priv fn State.chosen(s: State, i: u64, column: Column) -> Option<u64> {
     let .Some(e) = s.edit_at(i, column) else { return .None }
     match column {
-        .Cpu | .OtherCpu => {
-            for k in 0..CPU_CHOICES.len() { if CPU_CHOICES[k] == s.changes.overrides[e].cpu { return .Some(k) } }
-            .None
-        }
+        .Cpu | .OtherCpu => index_of(CPU_CHOICES, s.changes.overrides[e].cpu)
         .Io | .OtherIo => io_chosen(s.changes.overrides[e])
         .Gpu => s.gpu_chosen(i)
         .Windowed => s.windowed_chosen(i)
     }
+}
+
+fn index_of<T: std.Eq>(choices: [T], value: T) -> Option<u64> {
+    for k in 0..choices.len() { if choices[k] == value { return .Some(k) } }
+    .None
 }
 
 /// What the button of a dropdown says.

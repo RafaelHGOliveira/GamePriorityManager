@@ -30,12 +30,7 @@ fn State.finish_find(mut s: State, load: u64, scanned: bool, found: gpm.library.
     if scanned { s.scans -= 1 }
     if load != s.last_load { return }
     if found.is_new {
-        try {
-            // Only this part: the settings may have changed while it ran.
-            let config = gpm.library.Config.load(s.config_path)?
-            config.detected_games = found.detected.clone()
-            config.save(s.config_path)?
-        } catch {
+        try { gpm.library.Config.update(s.config_path) { mut c => c.detected_games = found.detected.clone() }? } catch {
             std.sys.IoError { path, kind } => {
                 s.fail_load("$path: $kind")
                 return
@@ -46,19 +41,19 @@ fn State.finish_find(mut s: State, load: u64, scanned: bool, found: gpm.library.
     s.jobs.push(.Read { load, games: found.games.clone() })
 }
 
-/// `read` is `.None` when the registry failed with `code`.
-fn State.finish_read(mut s: State, load: u64, games: Vec<gpm.library.Game>, read: Option<gpm.changes.PendingChanges>, code: i32) needs { std.sys.Fs } {
+fn State.finish_read(mut s: State, load: u64, reading: Reading) needs { std.sys.Fs } {
     s.reads -= 1
     if load == s.last_load {
-        if read is .Some(changes) {
-            try {
-                let managed = gpm.library.Config.load(s.config_path)?.managed_exes
-                s.loading = false
-                s.show(games, changes.clone())
-                s.show_others(managed)
-            } catch { std.sys.IoError { path, kind } => s.fail_load("$path: $kind") }
-        } else {
-            s.fail_load(gpm.win.reg_error_text(code))
+        match reading {
+            .Read { games, changes } => {
+                try {
+                    let managed = gpm.library.Config.load(s.config_path)?.managed_exes
+                    s.loading = false
+                    s.show(games, changes.clone())
+                    s.show_others(managed)
+                } catch { std.sys.IoError { path, kind } => s.fail_load("$path: $kind") }
+            }
+            .Failed(code) => s.fail_load(gpm.win.reg_error_text(code))
         }
     }
     if s.reads == 0 && s.apply_waits {

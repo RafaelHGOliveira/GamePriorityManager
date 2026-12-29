@@ -11,10 +11,7 @@ const IO_W: f32 = 120.0
 const IO_GAP: f32 = 4.0
 
 /// The option showing; `.None` for a value GPM does not offer.
-fn io_chosen(e: gpm.changes.Edit) -> Option<u64> {
-    for k in 0..IO_CHOICES.len() { if IO_CHOICES[k] == e.io { return .Some(k) } }
-    .None
-}
+fn io_chosen(e: gpm.changes.Edit) -> Option<u64> { index_of(IO_CHOICES, e.io) }
 
 fn draw_io(s: State, i: u64, mut v: ui.View<Msg>) {
     v.spacer("io_gap", .Fixed(IO_GAP), .Hug)

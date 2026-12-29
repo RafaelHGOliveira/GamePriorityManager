@@ -52,6 +52,13 @@ pub fn Config.save(c: Config, path: str) needs { std.sys.Fs } fails { std.sys.Io
     std.sys.Fs.write_atomic(path, out.view_of())?
 }
 
+/// Changes part of the file. It is read again first: the rest may have changed since it was last read.
+pub fn Config.update(path: str, change: |mut Config| -> ()) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let c = Config.load(path)?
+    change(mut c)
+    c.save(path)?
+}
+
 /// The text of a file someone else writes: bad UTF-8 is replaced and a byte order mark left out.
 pub fn read_lossy(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let text = std.text.from_utf8_lossy(std.sys.Fs.read(path)?)

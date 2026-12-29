@@ -3,22 +3,14 @@ namespace gpm.win.launch_tests
 
 test "the exit code comes back" {
     provide { gpm.win.Shell } {
-        let .Some(p) = gpm.win.launch(.Open, "cmd.exe", "/c exit 7")? else { assert false; return }
+        let .Some(p) = gpm.win.launch("open", "cmd.exe", "/c exit 7")? else { assert false; return }
         assert p.wait() == 7
-    }
-}
-
-test "a running program is seen as running" {
-    provide { gpm.win.Shell } {
-        let .Some(p) = gpm.win.launch(.Open, "cmd.exe", "/c ping -n 2 127.0.0.1 >nul & exit 3")? else { assert false; return }
-        assert p.is_running()
-        assert p.wait() == 3
     }
 }
 
 test "quoted parameters arrive whole" {
     provide { gpm.win.Shell } {
-        let .Some(p) = gpm.win.launch(.Open, "cmd.exe", "/c if \"a b ção\"==\"a b ção\" (exit 5) else (exit 6)")? else { assert false; return }
+        let .Some(p) = gpm.win.launch("open", "cmd.exe", "/c if \"a b ção\"==\"a b ção\" (exit 5) else (exit 6)")? else { assert false; return }
         assert p.wait() == 5
     }
 }
@@ -26,7 +18,7 @@ test "quoted parameters arrive whole" {
 test "a missing program fails with its error code" {
     provide { gpm.win.Shell } {
         let code = try {
-            match gpm.win.launch(.Open, "C:\\gpm-no-such-file.exe", "")? {
+            match gpm.win.launch("open", "C:\\gpm-no-such-file.exe", "")? {
                 .Some(p) => { let _ = p.wait() }
                 .None => {}
             }
