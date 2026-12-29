@@ -300,7 +300,7 @@ The list needs more games than fit: make the window lower if it does not have th
 
 ## Part 8: From v1.2.0 to v2, and back
 
-Use the released `GPM-v1.2.0.exe` ([releases](https://github.com/RafaelHGOliveira/GamePriorityManager/releases)).
+Use the released `GPM-v1.2.0.exe` ([releases](https://github.com/Rafaelh9siX/GamePriorityManager/releases)).
 Never have both open at once: each writes `games.json`.
 
 - [ ] Put it in a new folder, `C:\gpm-test\move`, and start it. Theme `dark`, I/O column on, windowed column

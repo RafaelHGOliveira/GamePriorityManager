@@ -22,7 +22,7 @@ single elevation prompt. It can also pick the GPU each game runs on.
 
 v2 is the same app rewritten to be small. v1 remains the official version, taking
 fixes only, until v2 is final. Both are portable: one exe, nothing to install.
-Downloads are on the [releases page](https://github.com/RafaelHGOliveira/GamePriorityManager/releases).
+Downloads are on the [releases page](https://github.com/Rafaelh9siX/GamePriorityManager/releases).
 If it has no "Pre-release" yet, the first beta is not out: until then, v2 has to be
 [built from source](#v2-blood).
 
