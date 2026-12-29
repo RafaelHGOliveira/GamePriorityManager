@@ -24,7 +24,13 @@ pub fn pick(folder: str) -> Done needs { gpm.win.ExePicker } {
 
 fn State.finish_pick(mut s: State, exe: Option<str>) needs { std.sys.Fs } {
     s.picking = false
+    let game = s.pick_for.clone()
+    s.pick_for = .None
     let .Some(path) = exe else { return }
+    if game is .Some(g) {
+        s.choose_exe(g, path)
+        return
+    }
     try {
         let config = gpm.library.Config.load(s.config_path)?
         config.manual_games.push(gpm.library.Game.manual(path))
@@ -35,6 +41,7 @@ fn State.finish_pick(mut s: State, exe: Option<str>) needs { std.sys.Fs } {
 
 fn State.fail_pick(mut s: State, code: u32) {
     s.picking = false
+    s.pick_for = .None
     s.status = "Could not open the file dialog: error $code"
 }
 

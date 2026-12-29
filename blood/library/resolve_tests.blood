@@ -13,10 +13,13 @@ fn steam(name: str, id: str, exe_path: Option<str>) -> gpm.library.Game {
     gpm.library.Game { name: name.clone(), store: .Steam, store_id: .Some(id.clone()), install_dir: .Some("C:\\s\\cs2"), exe_path: exe_path.clone() }
 }
 
+/// Its install folder is not on the disk.
+fn lost(name: str) -> gpm.library.Game { gpm.library.Game { install_dir: .Some("C:\\s\\lost"), ..steam(name, "42", .None) } }
+
 test "a scanned game on the curated list gets its exe, which is cached" {
     provide { std.sys.MemFs } {
         put(CS2)?
-        let r = gpm.library.resolve(gpm.library.Config {}, .Some([steam("CS2", "730", .None), steam("Other", "42", .None)]))
+        let r = gpm.library.resolve(gpm.library.Config {}, .Some([steam("CS2", "730", .None), lost("Other")]))
         assert r.is_new && r.detected == r.games
         assert r.games[0].exe_path == .Some(CS2) && !r.games[0].needs_exe_confirmation
         assert r.games[1].exe_path == .None && r.games[1].needs_exe_confirmation
@@ -28,7 +31,7 @@ test "a cache that is right is used as it is" {
         // Not the curated one: a cached exe is not looked for again.
         put("C:\\s\\other.exe")?
         put(CS2)?
-        let c = gpm.library.Config { detected_games: [steam("CS2", "730", .Some("C:\\s\\other.exe")), steam("Lost", "42", .None)] }
+        let c = gpm.library.Config { detected_games: [steam("CS2", "730", .Some("C:\\s\\other.exe")), lost("Lost")] }
         let r = gpm.library.resolve(c, .None)
         assert !r.is_new && r.games[0].exe_path == .Some("C:\\s\\other.exe") && r.games.len() == 2
     }
@@ -56,6 +59,91 @@ test "an unsure pick stays unsure from the cache" {
         g.exe_candidates = ["C:\\s\\big.exe", "C:\\s\\other.exe"]
         let r = gpm.library.resolve(gpm.library.Config { detected_games: [g.clone()] }, .None)
         assert !r.is_new && r.games == [g]
+    }
+}
+
+/// The exes of the games found, for a scan that found `g`.
+fn scan_of(g: gpm.library.Game) -> gpm.library.Game needs { std.sys.Fs } {
+    gpm.library.resolve(gpm.library.Config {}, .Some([g.clone()])).games[0].clone()
+}
+
+test "without a curated exe on the disk the heuristic picks, for every Store" {
+    provide { std.sys.MemFs } {
+        put("C:\\s\\cs2\\bin\\Only.exe")?
+        put("C:\\s\\cs2\\unins000.exe")?
+        // On the curated list, but this copy does not have that file.
+        let cs2 = scan_of(steam("CS2", "730", .None))
+        assert cs2.exe_path == .Some("C:\\s\\cs2\\bin\\Only.exe") && !cs2.needs_exe_confirmation
+        let ea = scan_of(gpm.library.Game { name: "BF", store: .Ea, store_id: .Some("730"), install_dir: .Some("C:\\s\\cs2") })
+        assert ea.exe_path == .Some("C:\\s\\cs2\\bin\\Only.exe") && !ea.needs_exe_confirmation
+    }
+}
+
+test "the curated exe wins over larger ones, for Steam only" {
+    provide { std.sys.MemFs } {
+        put(CS2)?
+        std.sys.write_text("C:\\s\\cs2\\big.exe", "much larger")?
+        let sure = scan_of(steam("CS2", "730", .None))
+        assert sure.exe_path == .Some(CS2) && !sure.needs_exe_confirmation && sure.exe_candidates.is_empty()
+        // The id of another Store means something else.
+        let gog = scan_of(gpm.library.Game { store: .Gog, ..steam("CS2", "730", .None) })
+        assert gog.exe_path == .Some("C:\\s\\cs2\\big.exe") && gog.needs_exe_confirmation
+        assert gog.exe_candidates == ["C:\\s\\cs2\\big.exe", CS2]
+    }
+}
+
+test "the exe a Store gives is used without looking further, below only the user's choice" {
+    provide { std.sys.MemFs } {
+        put("C:\\e\\RocketLeague.exe")?
+        put("C:\\e\\mine.exe")?
+        let given = gpm.library.Game { name: "RL", store: .Epic, store_id: .Some("Sugar"), install_dir: .Some("C:\\e"), exe_path: .Some("C:\\e\\RocketLeague.exe") }
+        assert scan_of(given) == given
+        let c = gpm.library.Config {}
+        c.exe_choices.insert("Epic:Sugar", "C:\\e\\mine.exe")
+        let r = gpm.library.resolve(c, .Some([given.clone()]))
+        assert r.games[0].exe_name() == .Some("mine.exe") && r.detected == [given.clone()]
+        // Gone since the scan: what is left in the folder.
+        std.sys.Fs.remove("C:\\e\\RocketLeague.exe")?
+        let left = gpm.library.resolve(gpm.library.Config { detected_games: [given.clone()] }, .None)
+        assert left.is_new && left.games[0].exe_name() == .Some("mine.exe")
+    }
+}
+
+test "an unsure pick is cached with its candidates, and asks again after a cache hit" {
+    provide { std.sys.MemFs } {
+        put("C:\\s\\cs2\\a.exe")?
+        put("C:\\s\\cs2\\b.exe")?
+        let r = gpm.library.resolve(gpm.library.Config {}, .Some([steam("X", "42", .None)]))
+        assert r.detected[0].needs_exe_confirmation && r.detected[0].exe_candidates == ["C:\\s\\cs2\\a.exe", "C:\\s\\cs2\\b.exe"]
+        let again = gpm.library.resolve(gpm.library.Config { detected_games: r.detected.clone() }, .None)
+        assert !again.is_new && again.games == r.games
+    }
+}
+
+test "without an install folder, or with one that is gone, the user has to say" {
+    provide { std.sys.MemFs } {
+        for dir in [Option<str>.None, .Some("C:\\gone")] {
+            let g = scan_of(gpm.library.Game { name: "X", store: .Steam, install_dir: dir.clone() })
+            assert g.exe_path == .None && g.needs_exe_confirmation && g.exe_candidates.is_empty()
+        }
+    }
+}
+
+test "the choice survives a rescan, and a Manual Game without an exe is looked for" {
+    provide { std.sys.MemFs } {
+        put("C:\\s\\cs2\\a.exe")?
+        put("C:\\s\\cs2\\b.exe")?
+        put("C:\\m\\only.exe")?
+        let c = gpm.library.Config { manual_games: [gpm.library.Game { name: "M", store: .Manual, install_dir: .Some("C:\\m") }] }
+        c.exe_choices.insert("Steam:42", "C:\\s\\cs2\\b.exe")
+        let r = gpm.library.resolve(c, .Some([steam("X", "42", .None)]))
+        assert r.games[0].exe_name() == .Some("b.exe") && !r.games[0].needs_exe_confirmation
+        assert r.games[1].exe_name() == .Some("only.exe") && !r.games[1].needs_exe_confirmation
+        // The choice is gone: the pick is back, and asks.
+        std.sys.Fs.remove("C:\\s\\cs2\\b.exe")?
+        std.sys.write_text("C:\\s\\cs2\\c.exe", "x")?
+        let back = gpm.library.resolve(c, .Some([steam("X", "42", .None)]))
+        assert back.games[0].exe_name() == .Some("a.exe") && back.games[0].needs_exe_confirmation
     }
 }
 
