@@ -289,6 +289,10 @@ test "with the Windowed column on, every column and its menu fit in the window" 
         let .Some(gpu_head) = r.scene.rect_of(head.child("gpu")) else { assert false; return }
         let .Some(windowed_head) = r.scene.rect_of(head.child("windowed")) else { assert false; return }
         assert gpu_head.x == gpu.x && windowed_head.x == windowed.x
+        // The columns before these two stay under their headers.
+        let .Some(cpu) = r.scene.rect_of(cell(0, "cpu")) else { assert false; return }
+        let .Some(cpu_head) = r.scene.rect_of(head.child("cpu")) else { assert false; return }
+        assert cpu_head.x == cpu.x
         r.click(gpm.app.choice_button(0, .Windowed))
         let .Some(item) = r.scene.rect_of(gpm.app.menu_item(2)) else { assert false; return }
         assert item.x >= windowed.x && item.x + item.w <= windowed.x + windowed.w

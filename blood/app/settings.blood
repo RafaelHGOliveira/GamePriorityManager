@@ -93,7 +93,7 @@ fn draw_settings(s: State, p: Palette, mut v: ui.View<Msg>) {
                         .Set(Settings { theme: THEMES[i].clone(), ..s.settings })
                     }
                 }
-                draw_check("windowed", "Show windowed optimizations column", s.settings.windowed_column, .Set(Settings { windowed_column: !s.settings.windowed_column, ..s.settings }), p, mut v)
+                draw_check("windowed", "Show windowed optimizations column", s.settings.windowed_column, .Set(Settings { windowed_column: !s.settings.windowed_column, ..s.settings.clone() }), p, mut v)
                 v.text_box("path", s.config_path, .Fill, .Hug, path)
             }
         }
