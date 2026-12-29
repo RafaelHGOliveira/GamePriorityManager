@@ -103,6 +103,7 @@ priv fn draw_menu(m: Menu, options: [str], selected: Option<u64>, p: Palette, mu
                     }
                 }
             }
+            keep_open(mut v)
         }
     }
 }
@@ -114,6 +115,11 @@ fn draw_outside(close: Msg, mut v: ui.View<Msg>) {
     v.rect("outside", ui.Box { h: .Fill, style: clear })
     v.decorative()
     v.on_input_masked(ui.InputMask.of(.Down)) { move e => if e.kind is .Down { .Send(close.clone()) } else { .Pass } }
+}
+
+/// Right after the panel over `draw_outside`: a press between its controls stops there.
+fn keep_open(mut v: ui.View<Msg>) {
+    v.on_input_masked(ui.InputMask.of(.Down)) { move e => if e.kind is .Down { .Take } else { .Pass } }
 }
 
 /// To the right, where the long texts fit without leaving the window.

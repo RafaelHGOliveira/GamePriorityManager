@@ -105,6 +105,7 @@ fn draw_settings(s: State, p: Palette, mut v: ui.View<Msg>) {
                 draw_check("beta", "Beta sources (EA, Ubisoft)", s.settings.beta_sources, .Set(Settings { beta_sources: !s.settings.beta_sources, ..s.settings.clone() }), p, mut v)
                 v.text_box("path", s.config_path, .Fill, .Hug, path)
             }
+            keep_open(mut v)
         }
     }
 }

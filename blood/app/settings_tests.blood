@@ -99,6 +99,29 @@ test "the panel shows where games.json is, whole and inside the window" {
     }
 }
 
+test "only a click outside the panel closes it" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory } {
+        let r = start_themed("dark")?
+        r.click(gpm.app.settings_button())
+        let .Some(panel) = r.scene.rect_of(gpm.app.settings_panel()) else { assert false; return }
+        // The padding, the space between two settings, and the path.
+        r.click_at(panel.x + 4.0, panel.y + 4.0)
+        assert r.state.settings_open
+        let .Some(check) = r.scene.rect_of(gpm.app.settings_check("io")) else { assert false; return }
+        r.click_at(check.x + 100.0, check.y - 5.0)
+        r.click(gpm.app.settings_panel().child("path"))
+        assert r.state.settings_open
+        // The keyboard and the controls go on working.
+        r.press(.Tab)
+        let .Some(at) = r.scene.rect_of(r.scene.focused()) else { assert false; return }
+        assert at.x >= panel.x && at.x + at.w <= panel.x + panel.w && at.y >= panel.y && at.y + at.h <= panel.y + panel.h
+        r.click(gpm.app.settings_check("io"))
+        assert r.state.settings.io_column && r.state.settings_open
+        r.click_at(panel.x - 10.0, panel.y + 20.0)
+        assert !r.state.settings_open && r.scene.focused() == gpm.app.settings_button()
+    }
+}
+
 test "the settings work by keyboard alone, and Escape closes the panel" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let r = start_themed("dark")?
