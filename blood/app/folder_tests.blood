@@ -16,6 +16,12 @@ fn Running.search_folder(mut r: Running, folder: str) needs { std.sys.Fs, gpm.wi
     r.finish_load()
 }
 
+/// `finish_load` where an Apply may run too. What was found joins the list after the last job, so one more frame.
+fn Running.finish_jobs(mut r: Running) needs { std.sys.Fs, gpm.win.Registry, gpm.win.ElevatedWorker } {
+    while r.state.take_job() is .Some(job) { r.end(job) }
+    r.frame()
+}
+
 /// The copies the user is asked to choose among; empty when nothing is asked.
 fn Running.copies(r: Running) -> Vec<str> {
     let out: Vec<str> = []
@@ -169,11 +175,11 @@ test "many copies scroll with the keyboard, inside the window" {
         assert panel.x >= 0.0 && panel.x + panel.w <= gpm.app.WIDTH && panel.y >= 0.0 && panel.y + panel.h <= gpm.app.HEIGHT
         assert r.scene.focused() == gpm.app.copy_button(0)
         // One more than there are: the last one stays.
-        for _ in 0..20 { r.press(.Down) }
+        for _ in 0..20 { r.step(.Down) }
         assert r.scene.focused() == gpm.app.copy_button(19)
         let .Some(last) = r.scene.rect_of(gpm.app.copy_button(19)) else { assert false; return }
         assert last.y >= panel.y && last.y + last.h <= panel.y + panel.h
-        r.press(.Up)
+        r.step(.Up)
         r.press(.Enter)
         r.finish_load()
         assert r.rows() == [RPCS3_ROW] && r.state.rows[0].game.exe_path == .Some("D:\\28\\rpcs3.exe")
@@ -287,11 +293,11 @@ test "what was found waits for the pending edits, and drops none" {
             let r = start(["a"])?
             r.start_search("D:\\x")
             r.choose(0, 5)
-            while r.state.take_job() is .Some(job) { r.end(job) }
+            r.finish_jobs()
             assert r.status() == "Found RPCS3. Apply or Discard your changes to add what was found"
             assert r.rows() == ["a/Manual/a.exe"] && r.count() == "1 pending" && r.cpu(0) == .Some("High")
             if discards { r.click(root().child("bar").child("discard")) } else { r.click_apply() }
-            while r.state.take_job() is .Some(job) { r.end(job) }
+            r.finish_jobs()
             assert r.rows() == ["a/Manual/a.exe", RPCS3_ROW] && r.count() == "0 pending" && r.status() == "Added RPCS3"
             assert cpu_of("a.exe")? == (if discards { .None } else { .Some(3) })
         }
@@ -310,7 +316,7 @@ test "a search that ends while an Apply runs waits for it" {
         r.end(step)
         assert r.state.take_job() is .None && r.rows() == ["a/Manual/a.exe"]
         r.end(apply)
-        while r.state.take_job() is .Some(job) { r.end(job) }
+        r.finish_jobs()
         assert r.rows() == ["a/Manual/a.exe", RPCS3_ROW] && r.cpu(0) == .Some("High") && cpu_of("a.exe")? == .Some(3)
     }
 }
@@ -321,7 +327,7 @@ test "a question about copies waits for the dialog and for another question" {
         let r = open_with_larp()?
         r.start_search("D:\\")
         r.click(add_button())
-        while r.state.take_job() is .Some(job) { r.end(job) }
+        r.finish_jobs()
         assert r.copies().is_empty()
         r.answer(.Some("$LARP\\larp-launcher.exe"))
         r.finish_load()
@@ -340,7 +346,7 @@ test "what was found and cannot be saved is explained" {
         std.sys.Fs.remove(FILE)?
         std.sys.Fs.make_dir_all(FILE)?
         r.start_search("D:\\x")
-        while r.state.take_job() is .Some(job) { r.end(job) }
+        r.finish_jobs()
         assert r.status().starts_with("Could not add the game: C:\\GPM\\games.json: ") && r.rows() == ["a/Manual/a.exe"]
     }
 }

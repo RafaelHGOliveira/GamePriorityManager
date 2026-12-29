@@ -74,10 +74,11 @@ test "below a Port only its own copies are found, also through a link" {
         put_larp("D:\\larp")?
         put_larp("D:\\larp\\backup-1\\files")?
         put("D:\\larp\\tools\\ps3\\rpcs3.exe")?
-        put_larp("E:\\store\\backup-2")?
-        put("E:\\store\\ps3\\rpcs3.exe")?
-        std.sys.Fs.symlink("E:\\store", "D:\\larp\\more")?
-        assert exes(search("D:\\", 500)) == ["D:\\larp\\backup-1\\files\\larp.exe", "D:\\larp\\larp.exe", "D:\\larp\\more\\backup-2\\larp.exe"]
+        put_larp("D:\\store\\backup-2")?
+        put("D:\\store\\ps3\\rpcs3.exe")?
+        // The file system in memory follows only relative links.
+        std.sys.Fs.symlink("..\\store", "D:\\larp\\more")?
+        assert exes(search("D:\\larp", 500)) == ["D:\\larp\\backup-1\\files\\larp.exe", "D:\\larp\\larp.exe", "D:\\larp\\more\\backup-2\\larp.exe"]
     }
 }
 
