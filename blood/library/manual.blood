@@ -19,3 +19,38 @@ pub fn Config.remove_manual(mut c: Config, g: Game) {
     for m in c.manual_games { if m.exe_path != g.exe_path { kept.push(m.clone()) } }
     c.manual_games = move kept
 }
+
+/// Adds what the user picked: a Manual Game, or a Port or Emulator on `exe`, which wins over the one GPM
+/// would use. The only place where a game is added by hand.
+pub fn Config.add(mut c: Config, g: Game, exe: str) {
+    if !g.store.is_program() {
+        c.manual_games.push(g.clone())
+        return
+    }
+    let programs = c.found_programs.clone() ?? []
+    let at = add_found(mut programs, g)
+    let added = programs[at].clone()
+    c.found_programs = .Some(move programs)
+    if added.is_on(exe) && !c.hides(added) { let _ = c.exe_choices.remove(added.choice_key()) } else { c.choose_exe(added, exe) }
+}
+
+/// The name of the game that the list has on this exe.
+pub fn Config.listed_on(c: Config, exe: str) -> Option<str> needs { std.sys.Fs } {
+    let games = c.detected_games.clone()
+    games.append_move(c.manual_games.clone())
+    games.append_move(c.found_programs.clone() ?? [])
+    for g in games {
+        let is_listed = if c.exe_choices.lookup(g.choice_key()) is .Some(chosen) {
+            // A choice whose file is gone does not count.
+            path_key(chosen) == path_key(exe) || g.is_on(exe) && !is_file(chosen)
+        } else { g.is_on(exe) && !c.hides(g) }
+        if is_listed { return .Some(g.name.clone()) }
+    }
+    .None
+}
+
+/// Whether `resolve` leaves this Port out: its exe is a guess, and another game has one in its folder.
+priv fn Config.hides(c: Config, g: Game) -> bool {
+    if !g.store.is_program() || !g.needs_exe_confirmation { return false }
+    has_game_below(c.detected_games, g.install_dir) || has_game_below(c.manual_games, g.install_dir)
+}

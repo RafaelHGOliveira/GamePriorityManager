@@ -1,10 +1,11 @@
-/// Adding and removing Manual Games. The file dialog has a thread of its own: it stays open for as
-/// long as the user likes, and the window has to go on drawing and taking results meanwhile.
+/// Adding a game by its exe, and removing Manual Games. An exe of a Port or Emulator that GPM recognises
+/// adds that program, and any other exe a Manual Game. The file dialog has a thread of its own: it stays
+/// open for as long as the user likes, and the window has to go on drawing and taking results meanwhile.
 namespace gpm.app
 
 /// What the exe is for. Not a row, which can move while the dialog is open.
 enum PickFor {
-    /// A new Manual Game.
+    /// A game to add.
     NewGame
     /// The game to verify.
     Verify(gpm.library.Game)
@@ -16,6 +17,7 @@ enum PickFor {
 fn State.ask_manual(mut s: State) {
     if s.picking { return }
     s.picking = true
+    s.note = ""
     s.wanted_pick = .Some("")
 }
 
@@ -38,18 +40,58 @@ fn State.finish_pick(mut s: State, exe: Option<str>) needs { std.sys.Fs } {
     s.pick_for = .NewGame
     let .Some(path) = exe else { return }
     match pick_for {
-        .NewGame => s.add_manual(path)
+        .NewGame => s.start_recognise(path)
         .Verify(g) => s.choose_exe(g, path)
         .Locate(name) => s.locate_other(name, path)
     }
 }
 
-priv fn State.add_manual(mut s: State, path: str) needs { std.sys.Fs } {
+/// `picking` stays on until GPM knows what the exe is, so that there is one answer to show at a time.
+priv fn State.start_recognise(mut s: State, path: str) needs { std.sys.Fs } {
     try {
-        gpm.library.Config.update(s.config_path) { mut c => c.manual_games.push(gpm.library.Game.manual(path)) }?
-        s.load(false)
-    } catch { std.sys.IoError { path: file, kind } => s.status = "Could not add the game: $file: $kind" }
+        let found = gpm.library.Config.load(s.config_path)?.found_programs.clone() ?? []
+        s.jobs.push(.Recognise { path: path.clone(), found: move found })
+        s.picking = true
+    } catch { std.sys.IoError { path: file, kind } => s.fail_add(file, kind) }
 }
+
+/// `game` is the Port or Emulator that the exe belongs to. Only another exe than the one picked is asked about.
+fn State.finish_recognise(mut s: State, path: str, game: Option<gpm.library.Game>) needs { std.sys.Fs } {
+    s.picking = false
+    let .Some(g) = game else {
+        s.add_game(gpm.library.Game.manual(path), path)
+        return
+    }
+    if g.is_on(path) {
+        s.add_game(g, path)
+        return
+    }
+    try { if !s.is_listed(path)? { s.propose(path, g) } } catch { std.sys.IoError { path: file, kind } => s.fail_add(file, kind) }
+}
+
+/// A game to add, and the exe the user wants for it.
+struct Addition { game: gpm.library.Game, exe: str }
+
+/// Every game added by hand goes through here.
+fn State.add_game(mut s: State, g: gpm.library.Game, exe: str) needs { std.sys.Fs } {
+    try {
+        if s.is_listed(exe)? { return }
+        // From here on the file says that there was a first search for Ports, so this load has to do it.
+        let is_first = gpm.library.Config.load(s.config_path)?.found_programs.is_none()
+        gpm.library.Config.update(s.config_path) { mut c => c.add(g, exe) }?
+        s.load(is_first)
+    } catch { std.sys.IoError { path, kind } => s.fail_add(path, kind) }
+}
+
+/// Whether a game has this exe already, which is then said. By what `games.json` has now: the rows may
+/// be from before a load that has not ended.
+priv fn State.is_listed(mut s: State, exe: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(name) = gpm.library.Config.load(s.config_path)?.listed_on(exe) else { return false }
+    s.note = "$name is already in the list"
+    true
+}
+
+priv fn State.fail_add(mut s: State, path: str, kind: std.sys.IoKind) { s.status = "Could not add the game: $path: $kind" }
 
 fn State.fail_pick(mut s: State, code: u32) {
     s.picking = false

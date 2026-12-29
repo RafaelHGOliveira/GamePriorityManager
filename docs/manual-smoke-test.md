@@ -87,6 +87,9 @@ standard account on this PC. The other parts can stay here. The default of Windo
 - [ ] Press "Verify exe" on a row that has it. **See:** the dialog opens in that game's folder. Pick an
       exe. The button goes away and the row shows that exe, also after a Rescan and after a restart.
       No row has the button: write "none".
+- [ ] Add the launcher of a Port that is not in the list yet. **See:** a panel with its name, the keyboard on
+      "Use <game exe>", readable in both themes. Escape adds nothing. Again, and Enter: one row, with the
+      Store "Port". Add the launcher and press Enter again: "... is already in the list" at the bottom.
 - [ ] Press the x of one "game" row. **See:** it goes away and the other one loses its link. Add it again.
 
 ## Part 3: Apply, where the UAC prompt appears

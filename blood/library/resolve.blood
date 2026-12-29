@@ -56,7 +56,7 @@ priv fn Resolved.add_programs(mut out: Resolved, c: Config, scanned: Option<Vec<
         // Forgotten only by a scan: until then its drive may just be disconnected.
         if scanned.is_none() || c.on_disk(g).is_some() { out.programs.push(g.clone()) }
     }
-    if scanned is .Some(s) { for g in s { if g.store.is_program() { out.add_found(g) } } }
+    if scanned is .Some(s) { for g in s { if g.store.is_program() { let _ = add_found(mut out.programs, g) } } }
     for g in out.programs {
         let .Some(game) = c.on_disk(g) else { continue }
         if has_exe(out.games, game.exe_path) { continue }
@@ -67,18 +67,19 @@ priv fn Resolved.add_programs(mut out: Resolved, c: Config, scanned: Option<Vec<
     }
 }
 
-/// Adds a Port that a scan found, or updates the one it already is: that has the same exe, or the same
-/// folder when either exe is a guess. A guess never replaces an exe that is sure.
-priv fn Resolved.add_found(mut out: Resolved, g: Game) {
-    for i in 0..out.programs.len() {
-        let old = out.programs[i].clone()
+/// Adds a Port that was found, or updates the one it already is: that has the same exe, or the same
+/// folder when either exe is a guess. A guess never replaces an exe that is sure. Answers its position.
+priv fn add_found(mut programs: Vec<Game>, g: Game) -> u64 {
+    for i in 0..programs.len() {
+        let old = programs[i].clone()
         let has_guess = old.needs_exe_confirmation || g.needs_exe_confirmation
         if !same_path(old.exe_path, g.exe_path) && !(has_guess && same_path(old.install_dir, g.install_dir)) { continue }
         // The user's exe choice is kept by the folder as it was first written.
-        if old.needs_exe_confirmation || !g.needs_exe_confirmation { out.programs[i] = Game { install_dir: old.install_dir.clone(), ..g.clone() } }
-        return
+        if old.needs_exe_confirmation || !g.needs_exe_confirmation { programs[i] = Game { install_dir: old.install_dir.clone(), ..g.clone() } }
+        return i
     }
-    out.programs.push(g.clone())
+    programs.push(g.clone())
+    programs.len() - 1
 }
 
 /// The game with its exe, the user's own first, while that file exists.

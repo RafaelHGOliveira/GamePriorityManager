@@ -29,6 +29,9 @@ and `build` need it. All four can run at the same time.
 - `programs/` finds Ports. `known.blood` is only the list of Known Programs, `traces.blood` has a function
   for each Trace, `manifest.blood` reads Port Manifests, and `programs.blood` goes from a Trace, or with
   `in_folder` from a folder, to the Port. `library/resolve.blood` decides which join the list.
+- A game added by hand goes through `State.add_game` in `app/manual.blood` and `Config.add` in
+  `library/manual.blood`, whatever its kind. `State.propose` asks between two exes.
+- A panel that opens from the result of a job has no `Cmds` to focus with: `State.wanted_focus`.
 - Colours come from `s.palette()`. Look at new UI in both themes.
 
 ## Tests

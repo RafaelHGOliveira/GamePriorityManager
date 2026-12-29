@@ -60,7 +60,7 @@ An exe that a Trace of a recognised game points to and that GPM cannot identify;
 _Avoid_: candidate, unknown game
 
 **Manual Game**:
-A game the user added by picking its exe or by accepting a Suggested Game, rather than one GPM found by itself.
+A game the user added by picking its exe or by accepting a Suggested Game, rather than one GPM found by itself. A Port or Emulator recognised from the exe picked is not one.
 _Avoid_: custom game
 
 **Game Library**:
