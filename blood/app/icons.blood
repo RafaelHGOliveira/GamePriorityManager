@@ -24,6 +24,7 @@ priv struct ExeIcon {
     seen: u64 = 0
 }
 
+@derive(Copy)
 priv struct IconSlot { owner: u64, image: ui.ImageId }
 
 pub struct Icons {

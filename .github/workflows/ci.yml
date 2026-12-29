@@ -24,3 +24,33 @@ jobs:
 
       - name: Test
         run: dotnet test tests/GPM.Core.Tests -c Release --no-build
+
+  # The Blood port (ADR 0005), next to the C# app until it replaces it.
+  blood:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Blood
+        run: ./scripts/setup-blood.ps1 -Dir "$env:RUNNER_TEMP\blood-toolchain"
+
+      - name: Fetch packages
+        working-directory: blood
+        run: blood pkg fetch
+
+      # --frozen: exactly the packages in package.lock.
+      - name: Test
+        working-directory: blood
+        env:
+          BLOOD_CPU: x86-64
+        run: blood test --frozen
+
+      - name: Build
+        run: ./scripts/build-blood.ps1
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gpm-blood
+          path: publish/blood/gpm.exe
+          if-no-files-found: error

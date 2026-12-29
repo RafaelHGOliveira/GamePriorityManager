@@ -46,12 +46,23 @@ Package {
             "DeleteObject",
             "MessageBoxW",
             "ExitProcess",
+            "CoInitializeEx",
+            "CoUninitialize",
+            "CoCreateInstance",
+            "CoTaskMemFree",
+            "SHCreateItemFromParsingName",
+            "FindWindowExW",
+            "GetWindowThreadProcessId",
+            "RtlMoveMemory",
+            "lstrlenW",
+            // The methods of the file dialog, a COM object.
+            "@indirect",
             // Tests only: a key the user may not read.
             "ConvertStringSecurityDescriptorToSecurityDescriptorW",
             "RegSetKeySecurity",
         ]
         windows: Link {
-            libs: ["advapi32", "shell32", "user32", "gdi32"]
+            libs: ["advapi32", "shell32", "user32", "gdi32", "ole32"]
             // No console window next to the app.
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }

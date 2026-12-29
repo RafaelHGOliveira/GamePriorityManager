@@ -5,7 +5,7 @@ namespace gpm.win
 pub shareable extern service Shell {
     priv fn execute(mut info: ExecuteInfo) -> i32 = "ShellExecuteExW"
     priv fn alloc(flags: u32, bytes: u64) -> u64 = "LocalAlloc"
-    priv fn free(mem: u64) -> u64 = "LocalFree"
+    fn free(mem: u64) -> u64 = "LocalFree"
     /// Copies into memory from `alloc`, whose address a struct field can hold.
     priv fn copy(dst: u64, @ptr src: [u16], len: i32) -> u64 = "lstrcpynW"
     priv fn last_error() -> u32 = "GetLastError"
@@ -87,7 +87,8 @@ pub fn launch(verb: Verb, file: str, params: str) -> Option<Process> needs { She
     .Some(Process { handle: info.process })
 }
 
-priv fn hold(s: str) -> u64 needs { Shell } {
+/// `s` in memory with an address of its own. The caller frees it.
+fn hold(s: str) -> u64 needs { Shell } {
     let wide = std.sys.utf8_to_utf16_nul(s)
     let mem = Shell.alloc(0, wide.len() * 2)
     assert mem != 0
