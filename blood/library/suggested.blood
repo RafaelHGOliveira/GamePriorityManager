@@ -29,12 +29,9 @@ fn Resolved.suggest(r: Resolved, c: Config) -> Vec<str> needs { std.sys.Fs } {
 /// those the folders below do not count.
 priv fn Resolved.has_around(r: Resolved, path: str) -> bool {
     if is_in_store_game(r.detected, .Some(path.clone())) || is_in_own_folder(r.programs, path) { return true }
-    let folder = Game.manual(path).install_dir
     let games = r.games.clone()
     games.append_move(r.programs.clone())
-    for g in games {
-        if same_path(g.install_dir, folder) || g.exe_path is .Some(exe) && same_path(Game.manual(exe).install_dir, folder) { return true }
-    }
+    for g in games { if g.has_beside(path) { return true } }
     false
 }
 
@@ -44,7 +41,7 @@ priv fn is_in_own_folder(games: Vec<Game>, path: str) -> bool {
     for g in games {
         let .Some(folder) = g.install_dir else { continue }
         if g.store != .Port || folder.len() <= 3 || is_one_of(file_name(folder), SHARED_FOLDERS) { continue }
-        if path_key(path).starts_with(path_key(join_path(folder, ""))) { return true }
+        if path_below(path, folder).is_some() { return true }
     }
     false
 }

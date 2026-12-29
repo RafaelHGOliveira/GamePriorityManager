@@ -1,13 +1,13 @@
-/// The games the Rockstar launcher installed, one of the Beta Sources: it was never tried on a real
+/// The games the Rockstar client installed, one of the Beta Sources: it was never tried on a real
 /// install. They are only in the Windows list of installed programs.
 namespace gpm.stores
 
-/// Both are in the command that removes anything the launcher installed, the second before the id of the
-/// title. The program it runs can be the launcher, or an uninstaller in the folder of the game.
+/// Both are in the command that removes anything the client installed, the second before the id of the
+/// title. The program it runs can be the client, or an uninstaller in the folder of the game.
 priv const ROCKSTAR_MODE: str = " -enablefullmode"
 priv const ROCKSTAR_ID: str = " -uninstall="
 
-/// Without their exe: the launcher does not say which one it is.
+/// Without their exe: the client does not say which one it is.
 pub fn scan_rockstar() -> Vec<gpm.library.Game> needs { gpm.win.Registry } {
     let games: Vec<gpm.library.Game> = []
     for p in installed_programs() {
@@ -18,7 +18,7 @@ pub fn scan_rockstar() -> Vec<gpm.library.Game> needs { gpm.win.Registry } {
     games
 }
 
-/// `.None` for a program of someone else, for the launcher and for its SDK, the Social Club.
+/// `.None` for a program of someone else, for the client and for its SDK, the Social Club.
 priv fn rockstar_id(uninstall: str) -> Option<str> {
     let command = std.text.lower(uninstall)
     if !command.contains(ROCKSTAR_MODE) { return .None }

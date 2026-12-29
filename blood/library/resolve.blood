@@ -112,18 +112,15 @@ fn Config.on_disk(c: Config, g: Game) -> Option<Game> needs { std.sys.Fs } {
 /// Whether a Store game or a Manual Game has its exe in `folder` or below.
 priv fn has_game_below(games: Vec<Game>, folder: Option<str>) -> bool {
     let .Some(f) = folder else { return false }
-    let above = path_key(join_path(f, ""))
-    for g in games { if !g.store.is_program() && g.exe_path is .Some(p) && path_key(p).starts_with(above) { return true } }
+    for g in games { if !g.store.is_program() && g.exe_path is .Some(p) && path_below(p, f).is_some() { return true } }
     false
 }
 
 /// Whether this exe or folder is in the install folder of a Store game, is that folder, or is below it.
 pub fn is_in_store_game(detected: Vec<Game>, path: Option<str>) -> bool {
     let .Some(p) = path else { return false }
-    let place = path_key(join_path(p, ""))
-    for g in detected {
-        if g.install_dir is .Some(folder) && !folder.is_empty() && place.starts_with(path_key(join_path(folder, ""))) { return true }
-    }
+    let place = join_path(p, "")
+    for g in detected { if g.install_dir is .Some(folder) && !folder.is_empty() && path_below(place, folder).is_some() { return true } }
     false
 }
 
