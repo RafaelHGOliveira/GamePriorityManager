@@ -11,8 +11,8 @@ GitHub Release with `GPM-<tag>.exe`, its size and its SHA-256.
 
 ## 0. Known Programs
 
-Before the rehearsal, update the Known Programs list under `blood/`: the Ports and Emulators GPM
-recognises by their exe.
+Before the rehearsal, update the Known Programs list, `blood/programs/known.blood`: the Ports and
+Emulators GPM recognises by their exe.
 
 1. Look for new Ports: `gh search code --filename recomplauncher.json "start" --limit 100 --json repository,path`
    (a project's Port Manifest), and for new Emulators in their projects' releases.
