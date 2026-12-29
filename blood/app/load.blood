@@ -58,7 +58,7 @@ fn State.finish_read(mut s: State, load: u64, games: Vec<gpm.library.Game>, read
                 s.show_others(managed)
             } catch { std.sys.IoError { path, kind } => s.fail_load("$path: $kind") }
         } else {
-            s.fail_load("registry error $code")
+            s.fail_load(gpm.win.reg_error_text(code))
         }
     }
     if s.reads == 0 && s.apply_waits {

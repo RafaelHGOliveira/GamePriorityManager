@@ -267,3 +267,21 @@ test "the message of a failed Apply is not lost to the scan" {
         assert r.status() == "Apply cancelled"
     }
 }
+
+test "a load that cannot read the registry says why, leaves the list, and the next one works" {
+    provide { std.sys.MemFs, gpm.win.Registry.Memory, gpm.win.ElevatedWorker.InProcess } {
+        install_steam()?
+        let r = open()
+        gpm.win.MemoryRegistry.lock("cs2.exe")
+        r.choose(0, 5)
+        r.click(rescan_button())
+        r.finish_load()
+        assert r.status() == "Could not load games: access denied"
+        assert r.rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/"] && r.count() == "1 pending"
+        assert !r.state.loading && r.state.take_job() is .None
+        gpm.win.MemoryRegistry.lock("")
+        r.click(rescan_button())
+        r.finish_load()
+        assert r.status() == "" && r.rows().len() == 2 && r.count() == "0 pending"
+    }
+}
