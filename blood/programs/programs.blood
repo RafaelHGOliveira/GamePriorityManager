@@ -1,15 +1,40 @@
-/// Finds the Ports, which no Store installs: from the Traces to the Known Programs.
+/// Finds the Ports, which no Store installs: from the Traces to the Known Programs, and to the folders
+/// with a Port Manifest.
 namespace gpm.programs
 
 /// The same one can come more than once, from different Traces. A source that fails gives none, and
 /// the others still count. Reads files: never call it on the UI loop.
 pub fn scan() -> Vec<gpm.library.Game> needs { std.sys.Fs, gpm.win.Registry } {
-    let traces = recognised_games() catch { gpm.win.RegError { .. } => [] }
+    let recognised = recognised_games() catch { gpm.win.RegError { .. } => [] }
+    let traces = recognised.clone()
     traces.append_move(with_graphics_preference() catch { gpm.win.RegError { .. } => [] })
     let known = known_programs()
     let games: Vec<gpm.library.Game> = []
-    for trace in traces { if identify(known, trace) is .Some(g) { games.push(g.clone()) } }
+    let seen: Vec<str> = []
+    for trace in traces {
+        if identify(known, trace) is .Some(g) {
+            games.push(g.clone())
+            continue
+        }
+        let .Some(folder) = port_folder(trace) else { continue }
+        // Once for each folder: looking at all of its exes is slow.
+        let key = gpm.library.path_key(folder)
+        if seen.contains(key) { continue }
+        seen.push(move key)
+        if in_folder(known, recognised, folder) is .Some(g) { games.push(g.clone()) }
+    }
     games
+}
+
+/// The Port in `folder` itself, without a Trace to it: a Known Program, or else what a Port Manifest
+/// there says. `recognised` has the exes that Windows recognised as games, from anywhere. Slow: never
+/// call it on the UI loop.
+pub fn in_folder(known: Vec<KnownProgram>, recognised: Vec<str>, folder: str) -> Option<gpm.library.Game> needs { std.sys.Fs } {
+    let here = gpm.library.without_last_separator(folder.replace("/", "\\"))
+    let at = gpm.library.join_path(here, "")
+    for k in known { if k.game_in(at) is .Some(g) { return .Some(g.clone()) } }
+    for k in known { if k.is_unfinished(at) { return .None } }
+    port_in(recognised, here)
 }
 
 /// The Known Program that the exe at `path` belongs to, on the exe that runs the game. `.None` also
@@ -17,15 +42,26 @@ pub fn scan() -> Vec<gpm.library.Game> needs { std.sys.Fs, gpm.win.Registry } {
 pub fn identify(known: Vec<KnownProgram>, path: str) -> Option<gpm.library.Game> needs { std.sys.Fs } {
     let trace = path.replace("/", "\\")
     for k in known {
-        // By name first: most Traces end here, without a look at the disk.
+        // By name first, which needs no look at the disk.
         let .Some(folder) = k.folder_of(trace) else { continue }
         if !gpm.library.is_file(trace) { return .None }
-        let exe = "$folder${k.exe}"
-        if gpm.library.is_file(exe) && has_all(folder, k.beside) {
-            return .Some(gpm.library.Game { name: k.name.clone(), store: k.kind, install_dir: .Some(gpm.library.without_last_separator(folder)), exe_path: .Some(move exe) })
-        }
+        if k.game_in(folder) is .Some(g) { return .Some(g.clone()) }
     }
     .None
+}
+
+/// The program in `folder`, which ends in a separator, when all its files are there.
+priv fn KnownProgram.game_in(k: KnownProgram, folder: str) -> Option<gpm.library.Game> needs { std.sys.Fs } {
+    let exe = "$folder${k.exe}"
+    if !gpm.library.is_file(exe) || !has_all(folder, k.beside) { return .None }
+    .Some(gpm.library.Game { name: k.name.clone(), store: k.kind, install_dir: .Some(gpm.library.without_last_separator(folder)), exe_path: .Some(move exe) })
+}
+
+/// Whether the program is in `folder` but its setup still has to make the exe that runs the game.
+priv fn KnownProgram.is_unfinished(k: KnownProgram, folder: str) -> bool needs { std.sys.Fs } {
+    if gpm.library.is_file("$folder${k.exe}") || !has_all(folder, k.beside) { return false }
+    for launcher in k.launchers { if gpm.library.is_file("$folder$launcher") { return true } }
+    false
 }
 
 /// The folder of the program, with its last separator, when `path` is one of its exes.

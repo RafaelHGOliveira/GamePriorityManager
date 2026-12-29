@@ -64,6 +64,11 @@ pub fn Config.update(path: str, change: |mut Config| -> ()) needs { std.sys.Fs }
 
 /// The text of a file someone else writes: bad UTF-8 is replaced and a byte order mark left out.
 pub fn read_lossy(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    let text = std.text.from_utf8_lossy(std.sys.Fs.read(path)?)
+    lossy_text(std.sys.Fs.read(path)?)
+}
+
+/// The same, for bytes already read.
+pub fn lossy_text(bytes: [u8]) -> str {
+    let text = std.text.from_utf8_lossy(bytes)
     if text.starts_with(BOM) { text[BOM.len()..text.len()].clone() } else { move text }
 }

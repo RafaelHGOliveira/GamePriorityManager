@@ -1,0 +1,128 @@
+/// What GPM takes from a Port Manifest, and what is in a folder that has one. What becomes of it in
+/// the list is in `app/ports_tests.blood`.
+namespace gpm.programs.manifest_tests
+
+/// Seen from `blood/`, where `blood test` runs.
+const FIXTURES: str = "fixtures/ports"
+
+fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(path[0..path.len() - gpm.library.file_name(path).len() - 1].clone())?
+    std.sys.write_text(path, text)?
+}
+
+/// `name|programs it starts`.
+fn read(text: str) -> str {
+    let .Some(m) = gpm.programs.read_manifest(text) else { return "ignored" }
+    "${m.name ?? "-"}|${std.text.join(m.starts, ",")}"
+}
+
+/// `name|exe`, with a `?` when the exe has to be verified.
+fn found(recognised: Vec<str>, folder: str) -> str needs { std.sys.Fs } {
+    let .Some(g) = gpm.programs.in_folder(gpm.programs.known_programs(), recognised, folder) else { return "nothing" }
+    "${g.name}|${g.exe_path ?? "-"}${if g.needs_exe_confirmation { "?" } else { "" }}"
+}
+
+test "real manifests, with a name and without one" {
+    provide { std.sys.Host } {
+        assert read(gpm.library.read_lossy("$FIXTURES/named.json")?) == "LarpMoreBetter|larp-launcher.exe"
+        assert read(gpm.library.read_lossy("$FIXTURES/unnamed.json")?) == "larp-more-better|larp-launcher.exe"
+    }
+}
+
+test "only the format number is required, and a field of the wrong type is a missing one" {
+    for (text, expected) in [
+        (r#"{"format":1}"#, "-|")
+        (r#"{"format":1,"name":" Zelda ","repo":"a/b"}"#, "Zelda|")
+        (r#"{"format":1,"name":"  ","repo":"a/b"}"#, "b|")
+        (r#"{"format":1,"name":7,"repo":"b"}"#, "b|")
+        (r#"{"format":1,"name":"two\nlines","repo":"a/"}"#, "-|")
+        (r#"{"format":1,"name":null,"repo":["a/b"],"start":"x.exe"}"#, "-|")
+        (r#"{"format":1,"start":{"program":"x.exe"}}"#, "-|")
+        (r#"{"format":1,"start":{"program":[1,"Bin/X.exe",null,"run.sh"]}}"#, "-|bin\\x.exe,run.sh")
+    ] { assert read(text) == expected }
+}
+
+test "a malformed manifest is ignored" {
+    for text in [
+        "", " ", "{", "[]", "1", "null", "\"format\"", "{}", r#"{"name":"A"}"#, r#"{"format":2,"name":"A"}"#, r#"{"format":"1","name":"A"}"#
+        r#"{"format":1,"name":"A""#, r#"{"format":1,"name":"A"} x"#, "MZ\u{0}\u{1}"
+    ] { assert read(text) == "ignored" }
+    let whole = r#"{"format":1,"name":"A","start":{"program":["a.exe"]}}"#
+    for end in 0..whole.len() { assert read(whole[0..end].clone()) == "ignored" }
+    let deep = r#"{"format":1,"name":"#
+    for _ in 0..100000 { deep.push("[") }
+    assert read(deep) == "ignored"
+}
+
+test "a path in a manifest cannot lead outside its folder" {
+    for (path, expected) in [
+        ("./a.exe", "a.exe"), ("bin/../a.exe", "a.exe"), ("bin//a.exe", "bin\\a.exe"), ("bin\\\\a.exe", "bin\\a.exe")
+        ("../a.exe", ""), ("bin/../../a.exe", ""), ("/a.exe", ""), ("\\\\\\\\pc\\\\a.exe", ""), ("C:/a.exe", ""), ("C:a.exe", ""), ("", ""), (".", "")
+    ] { assert read("{\"format\":1,\"start\":{\"program\":[\"$path\"]}}") == "-|$expected" }
+}
+
+test "the exe that Windows recognised is preferred, and any other has to be verified" {
+    provide { std.sys.MemFs } {
+        put("C:\\p\\recomplauncher.json", r#"{"format":1,"name":"P","start":{"program":["./Launcher.exe"]}}"#)?
+        put("C:\\p\\launcher.exe", "the largest of all")?
+        put("C:\\p\\game.exe", "small")?
+        put("C:\\p\\bin\\game-fast.exe", "MZ")?
+        put("C:\\pp\\other.exe", "MZ")?
+        for (recognised, expected) in [
+            ("C:\\p\\game.exe", "P|C:\\p\\game.exe")
+            ("C:\\p\\launcher.exe;C:\\p\\bin\\game-fast.exe", "P|C:\\p\\bin\\game-fast.exe")
+            // Twice the same is one.
+            ("C:\\p\\game.exe;C:/p/game.exe", "P|C:\\p\\game.exe")
+            // Two of them, and only the user knows which.
+            ("C:\\p\\bin\\game-fast.exe;C:\\p\\game.exe", "P|C:\\p\\game.exe?")
+            // Windows also takes a launcher for a game.
+            ("C:\\p\\launcher.exe", "P|C:\\p\\launcher.exe?")
+            ("C:\\pp\\other.exe;C:\\p\\gone.exe", "P|C:\\p\\launcher.exe?")
+        ] { assert found(recognised.split(";"), "C:\\p") == expected && found(recognised.split(";"), "C:/p/") == expected }
+    }
+}
+
+test "without a name of its own a Port has the name of its folder" {
+    provide { std.sys.MemFs } {
+        put("C:\\My Port\\recomplauncher.json", "\u{feff}{\"format\":1}")?
+        put("C:\\My Port\\a.exe", "MZ")?
+        assert found([], "C:\\My Port") == "My Port|C:\\My Port\\a.exe?"
+        // Only its installer: the game is still to be made.
+        put("C:\\new\\recomplauncher.json", "{\"format\":1}")?
+        put("C:\\new\\setup.exe", "MZ")?
+        assert found([], "C:\\new") == "nothing"
+    }
+}
+
+test "Known Programs win over the manifest, also before their setup ends" {
+    provide { std.sys.MemFs } {
+        put("C:\\l\\recomplauncher.json", r#"{"format":1,"name":"Not this"}"#)?
+        put("C:\\l\\larp-launcher.exe", "MZ")?
+        assert found([], "C:\\l") == "nothing"
+        put("C:\\l\\larp.exe", "MZ")?
+        put("C:\\l\\tool.exe", "MZ")?
+        assert found(["C:\\l\\tool.exe"], "C:\\l") == "GTA VI (LarpMoreBetter)|C:\\l\\larp.exe"
+    }
+}
+
+test "the manifest is looked for next to the exe and one folder up, never at the root of a drive" {
+    provide { std.sys.MemFs } {
+        for folder in ["C:\\p", "C:\\p\\own"] { put("$folder\\recomplauncher.json", "{\"format\":1}")? }
+        std.sys.Fs.make_dir_all("D:\\bin")?
+        std.sys.write_text("D:\\recomplauncher.json", "{\"format\":1}")?
+        std.sys.write_text("D:\\a.exe", "MZ")?
+        put("C:\\p\\bad\\recomplauncher.json", "{")?
+        // Far larger than any real one.
+        let huge = "{\"format\":1}"
+        for _ in 0..1100000 { huge.push(" ") }
+        put("C:\\huge\\recomplauncher.json", huge)?
+        for (path, folder) in [
+            ("C:\\p\\a.exe", "C:\\p"), ("C:\\p\\bin\\a.exe", "C:\\p"), ("C:/p/bin/a.exe", "C:\\p"), ("C:\\p\\own\\a.exe", "C:\\p\\own"), ("C:\\p\\bad\\a.exe", "C:\\p")
+            ("C:\\p\\bin\\x64\\a.exe", "none"), ("D:\\bin\\a.exe", "none"), ("C:\\huge\\a.exe", "none")
+        ] {
+            put(path.replace("/", "\\"), "MZ")?
+            assert (gpm.programs.port_folder(path) ?? "none") == folder
+        }
+        for path in ["D:\\a.exe", "", "\\", "a.exe", "DirectXUserGlobalSettings", "C:\\p\\gone.exe", "C:\\p"] { assert gpm.programs.port_folder(path) is .None }
+    }
+}

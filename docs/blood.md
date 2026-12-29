@@ -27,7 +27,8 @@ and `build` need it. All four can run at the same time.
   in each `match`; a new saved setting is a field of `Settings`, a line in `Settings.of` and in
   `Settings.put`, and a control in `draw_settings`.
 - `programs/` finds Ports. `known.blood` is only the list of Known Programs, `traces.blood` has a function
-  for each Trace, and `programs.blood` goes from one to the other. `library/resolve.blood` decides which join the list.
+  for each Trace, `manifest.blood` reads Port Manifests, and `programs.blood` goes from a Trace, or with
+  `in_folder` from a folder, to the Port. `library/resolve.blood` decides which join the list.
 - Colours come from `s.palette()`. Look at new UI in both themes.
 
 ## Tests
