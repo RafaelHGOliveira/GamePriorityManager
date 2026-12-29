@@ -1,7 +1,7 @@
 /// `gpm`: Game Priority Manager. Win32 is called straight from Blood, without C sources.
 Package {
     name: "gpm"
-    version: "2.0.0"
+    version: "2.1.0"
     src: "."
     caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [
