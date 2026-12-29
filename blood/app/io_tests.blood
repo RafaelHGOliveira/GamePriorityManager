@@ -80,7 +80,7 @@ test "each I/O option writes its value" {
         for (option, value) in [(4u64, 3u32), (3, 2), (2, 1), (1, 0)] {
             r.choose_io(0, option)
             r.apply()
-            assert gpm.priority.read(gpm.priority.ifeo(), "a.exe")? == gpm.priority.Override { exe: "a.exe", io: .Some(value) }
+            assert gpm.priority.read(gpm.priority.ifeo(), "a.exe")? == gpm.priority.PriorityOverride { exe: "a.exe", io: .Some(value) }
         }
         r.choose_io(0, 0)
         r.apply()
@@ -125,7 +125,7 @@ test "Apply writes CPU and I/O together behind one prompt and nothing stays pend
         r.choose_io(0, 3)
         r.apply()
         assert gpm.win.WorkerControl.prompts() == 1
-        assert gpm.priority.read(gpm.priority.ifeo(), "eldenring.exe")? == gpm.priority.Override { exe: "eldenring.exe", cpu: .Some(3), io: .Some(2) }
+        assert gpm.priority.read(gpm.priority.ifeo(), "eldenring.exe")? == gpm.priority.PriorityOverride { exe: "eldenring.exe", cpu: .Some(3), io: .Some(2) }
         assert !r.has_dot(0) && r.count() == "0 pending" && managed()? == ["eldenring.exe"]
     }
 }
@@ -137,7 +137,7 @@ test "when only the CPU priority lands, the row stays pending and the exe is man
         r.choose_io(0, 1)
         gpm.win.MemoryRegistry.deny("cs2.exe", "IoPriority")
         r.apply()
-        assert gpm.priority.read(gpm.priority.ifeo(), "cs2.exe")? == gpm.priority.Override { exe: "cs2.exe", cpu: .Some(3) }
+        assert gpm.priority.read(gpm.priority.ifeo(), "cs2.exe")? == gpm.priority.PriorityOverride { exe: "cs2.exe", cpu: .Some(3) }
         assert r.has_dot(0) && r.count() == "1 pending" && r.io(0) == .Some("Very Low")
         assert r.row_error(0) == .Some("access denied") && managed()? == ["cs2.exe"]
     }
@@ -150,7 +150,7 @@ test "a pending I/O change is counted and applied while the column is hidden" {
         r.toggle_io_column()
         assert r.io(0) == .None && r.has_dot(0) && r.count() == "1 pending"
         r.apply()
-        assert gpm.priority.read(gpm.priority.ifeo(), "a.exe")? == gpm.priority.Override { exe: "a.exe", io: .Some(1) }
+        assert gpm.priority.read(gpm.priority.ifeo(), "a.exe")? == gpm.priority.PriorityOverride { exe: "a.exe", io: .Some(1) }
         assert !r.has_dot(0) && r.count() == "0 pending"
     }
 }

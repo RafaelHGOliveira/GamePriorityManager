@@ -3,7 +3,7 @@ namespace gpm.changes
 
 /// One Priority Override being edited. `now` is what GPM last read from Windows.
 pub struct Edit {
-    pub now: gpm.priority.Override
+    pub now: gpm.priority.PriorityOverride
     pub cpu: Option<u32>
     pub io: Option<u32>
     /// Why the last Apply could not write it.
@@ -21,7 +21,7 @@ pub struct PendingChanges {
     pub graphics: Vec<GraphicsEdit> = []
 }
 
-/// Reads what Windows has for the exes of the listed games, and every other override there is.
+/// Reads what Windows has for the exes of the listed games, and every other Priority Override there is.
 /// Repeated names, in any case, give one entry.
 pub fn PendingChanges.load(root: gpm.win.Key, exes: [str]) -> PendingChanges needs { gpm.win.Registry } fails { gpm.win.RegError } {
     let p = PendingChanges {}
@@ -34,7 +34,7 @@ pub fn PendingChanges.load(root: gpm.win.Key, exes: [str]) -> PendingChanges nee
     p
 }
 
-priv fn PendingChanges.track(mut p: PendingChanges, move now: gpm.priority.Override) {
+priv fn PendingChanges.track(mut p: PendingChanges, move now: gpm.priority.PriorityOverride) {
     p.overrides.push(Edit { cpu: now.cpu, io: now.io, now: move now })
 }
 
@@ -75,7 +75,7 @@ pub fn PendingChanges.batch(p: PendingChanges) -> Vec<gpm.worker.Op> {
 priv fn widen(value: Option<u32>) -> Option<i64> { if value is .Some(v) { .Some(v.to_i64()) } else { .None } }
 
 /// What the registry says about one exe after an Apply, or why it could not be read.
-pub enum Reread { Now(gpm.priority.Override), Failed { exe: str, why: str } }
+pub enum Reread { Now(gpm.priority.PriorityOverride), Failed { exe: str, why: str } }
 
 pub enum Applied {
     /// The user said no to UAC: nothing ran.

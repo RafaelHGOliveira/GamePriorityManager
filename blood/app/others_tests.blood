@@ -165,7 +165,7 @@ test "the I/O choice follows the setting, and changing only it keeps the CPU val
         r.toggle_io_column()
         assert r.text(gpm.app.choice_button(0, .OtherIo)) == .None && r.count() == "1 pending"
         r.apply()
-        assert gpm.priority.read(gpm.priority.ifeo(), "x.exe")? == gpm.priority.Override { exe: "x.exe", cpu: .Some(3), io: .Some(3) }
+        assert gpm.priority.read(gpm.priority.ifeo(), "x.exe")? == gpm.priority.PriorityOverride { exe: "x.exe", cpu: .Some(3), io: .Some(3) }
     }
 }
 

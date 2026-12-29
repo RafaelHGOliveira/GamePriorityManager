@@ -71,7 +71,7 @@ test "changing only the CPU priority keeps the I/O value" {
         let r = start(["a"])?
         r.choose(0, 5)
         r.apply()
-        assert gpm.priority.read(gpm.priority.ifeo(), "a.exe")? == gpm.priority.Override { exe: "a.exe", cpu: .Some(3), io: .Some(1) }
+        assert gpm.priority.read(gpm.priority.ifeo(), "a.exe")? == gpm.priority.PriorityOverride { exe: "a.exe", cpu: .Some(3), io: .Some(1) }
     }
 }
 

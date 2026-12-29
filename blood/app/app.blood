@@ -9,7 +9,7 @@ pub const HEIGHT: f32 = 620.0
 pub const CPU_LABELS: [str; 6] = ["Default", "Idle", "Below Normal", "Normal", "Above Normal", "High"]
 priv const CPU_CHOICES: [Option<u32>; 6] = [.None, .Some(1), .Some(5), .Some(2), .Some(6), .Some(3)]
 
-/// A name so common that an override reaches programs other than the game.
+/// A name so common that a Priority Override reaches programs other than the game.
 priv fn is_generic(exe: str) -> bool {
     match exe {
         "game.exe" | "launcher.exe" | "start.exe" | "main.exe" | "app.exe" | "run.exe" => true

@@ -20,7 +20,7 @@ test "a valid batch is written, null removes the value, exit 0" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         gpm.priority.write(gpm.priority.ifeo(), "cs2.exe", .Some(3), .None)?
         assert run("[{\"exe\":\"EldenRing.exe\",\"cpu\":3,\"io\":2},{\"exe\":\"cs2.exe\",\"cpu\":null,\"io\":null}]")? == 0
-        assert gpm.priority.read(gpm.priority.ifeo(), "eldenring.exe")? == gpm.priority.Override { exe: "eldenring.exe", cpu: .Some(3), io: .Some(2) }
+        assert gpm.priority.read(gpm.priority.ifeo(), "eldenring.exe")? == gpm.priority.PriorityOverride { exe: "eldenring.exe", cpu: .Some(3), io: .Some(2) }
         assert dump().len() == 2
         let r = report()?
         assert !r.batch_rejected && r.batch_error == .None

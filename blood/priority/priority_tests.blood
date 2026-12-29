@@ -42,7 +42,7 @@ test "what is written is read back, by lowercase name" {
         let t = gpm.win.scratch_tests.Scratch.new("roundtrip")
         defer { t.clean() }
         gpm.priority.write(t.key, "CS2.exe", .Some(3), .Some(2))?
-        t.same(gpm.priority.read(t.key, "CS2.exe")?, gpm.priority.Override { exe: "cs2.exe", cpu: .Some(3), io: .Some(2) })?
+        t.same(gpm.priority.read(t.key, "CS2.exe")?, gpm.priority.PriorityOverride { exe: "cs2.exe", cpu: .Some(3), io: .Some(2) })?
     }
 }
 
@@ -52,7 +52,7 @@ test "Default removes the value, and the keys once they are empty" {
         defer { t.clean() }
         gpm.priority.write(t.key, "cs2.exe", .Some(3), .Some(1))?
         gpm.priority.write(t.key, "cs2.exe", .None, .Some(1))?
-        t.same(gpm.priority.read(t.key, "cs2.exe")?, gpm.priority.Override { exe: "cs2.exe", io: .Some(1) })?
+        t.same(gpm.priority.read(t.key, "cs2.exe")?, gpm.priority.PriorityOverride { exe: "cs2.exe", io: .Some(1) })?
         gpm.priority.write(t.key, "cs2.exe", .None, .None)?
         t.is_true(!t.key.exists("cs2.exe")?, "the empty key goes")?
     }
@@ -93,8 +93,8 @@ test "reading all lists only exes with a CPU or I/O value, and flags a Debugger"
         t.key.set_dword("b.exe\\PerfOptions", "IoPriority", 0)?
         t.key.set_dword("c.exe", "GlobalFlag", 1)?
         t.same(gpm.priority.read_all(t.key)?, [
-            gpm.priority.Override { exe: "a.exe", cpu: .Some(3), has_debugger: true },
-            gpm.priority.Override { exe: "b.exe", io: .Some(0) },
+            gpm.priority.PriorityOverride { exe: "a.exe", cpu: .Some(3), has_debugger: true },
+            gpm.priority.PriorityOverride { exe: "b.exe", io: .Some(0) },
         ])?
     }
 }
@@ -110,6 +110,6 @@ test "reading all skips a key the user may not read" {
         t.is_true(set_acl(t.id, "locked.exe", LOCKED), "the key can be locked")?
         let denied = try { let _ = gpm.priority.read(t.key, "locked.exe")?; 0i32 } catch { gpm.win.RegError { code } => code }
         t.same(denied, 5)?
-        t.same(gpm.priority.read_all(t.key)?, [gpm.priority.Override { exe: "game.exe", cpu: .Some(3) }])?
+        t.same(gpm.priority.read_all(t.key)?, [gpm.priority.PriorityOverride { exe: "game.exe", cpu: .Some(3) }])?
     }
 }

@@ -14,7 +14,7 @@ priv const ACCESS_DENIED: i32 = 5
 
 /// `.None` in `cpu` or `io` means Default: Windows has no value for it.
 @derive(Eq, Show)
-pub struct Override {
+pub struct PriorityOverride {
     /// Lowercase filename: Windows does not look at the path or the case.
     pub exe: str
     pub cpu: Option<u32> = .None
@@ -32,11 +32,11 @@ pub fn ifeo() -> gpm.win.Key {
     gpm.win.Key.new(.LocalMachine, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options")
 }
 
-pub fn read(root: gpm.win.Key, exe: str) -> Override needs { gpm.win.Registry } fails { gpm.win.RegError } {
+pub fn read(root: gpm.win.Key, exe: str) -> PriorityOverride needs { gpm.win.Registry } fails { gpm.win.RegError } {
     let perf = "$exe\\$PERF"
     let debugger = false
     for name in gpm.win.Registry.value_names(root, exe)? { if std.text.lower(name) == "debugger" { debugger = true } }
-    Override {
+    PriorityOverride {
         exe: std.text.lower(exe)
         cpu: gpm.win.Registry.get_dword(root, perf, CPU)?
         io: gpm.win.Registry.get_dword(root, perf, IO)?
@@ -45,8 +45,8 @@ pub fn read(root: gpm.win.Key, exe: str) -> Override needs { gpm.win.Registry } 
 }
 
 /// Every exe that has a CPU or I/O value. Keys the user may not read are skipped.
-pub fn read_all(root: gpm.win.Key) -> Vec<Override> needs { gpm.win.Registry } fails { gpm.win.RegError } {
-    let out: Vec<Override> = []
+pub fn read_all(root: gpm.win.Key) -> Vec<PriorityOverride> needs { gpm.win.Registry } fails { gpm.win.RegError } {
+    let out: Vec<PriorityOverride> = []
     for exe in gpm.win.Registry.subkeys(root, "")? {
         try {
             let found = read(root, exe)?

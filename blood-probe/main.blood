@@ -1,5 +1,5 @@
 /// Prints this process's EFFECTIVE priorities, to verify that Windows honours the Priority
-/// Overrides. The exe can be renamed: an override goes by filename, and so does the report.
+/// Overrides. The exe can be renamed: they go by filename, and so does the report.
 namespace probe
 
 extern service Windows {

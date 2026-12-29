@@ -9,7 +9,7 @@ pub struct Config {
     pub detected_games: Vec<Game> = []
     /// `Game.choice_key` to the exe the user chose.
     pub exe_choices: Map<str, str> = Map.new()
-    /// Lowercase exe names GPM has written overrides for.
+    /// Lowercase exe names GPM has written Priority Overrides for.
     pub managed_exes: Vec<str> = []
     pub show_io_column: bool = false
     pub show_windowed_column: bool = false
