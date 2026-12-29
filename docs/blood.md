@@ -20,7 +20,7 @@ and `build` need it. All four can run at the same time.
 
 - `main.blood` has the window loop, and the only code that waits for results. Everything slow is a `Job`
   on another thread: one thread runs Applies and registry reads **in the order asked**, two run
-  searches for games, one the file dialog, one the icons.
+  searches for games, one the search of a folder, one the file dialog, one the icons.
 - `app/jobs.blood`: `on` only asks for work, `State.take_job` hands it out, `Job.run` does it and
   `State.finish` takes the result.
 - `app/app.blood` has the state, the messages, `on` and `draw`. A new dropdown is a value of `Column` and an arm
@@ -34,6 +34,9 @@ and `build` need it. All four can run at the same time.
   in `stores/stores.blood`. `stores/installed.blood` has the Windows list of installed programs.
 - A game added by hand goes through `State.add_game` in `app/manual.blood` and `Config.add` in
   `library/manual.blood`, whatever its kind. `State.propose` asks between two exes.
+- "Search folder": `programs/search.blood` looks in a number of folders and stops, and each such step is a job.
+  `app/folder.blood` asks for the next one, which is how a search is cancelled, and holds what was found until no
+  load, Apply or pending edit is in the way: the load of an added game drops the pending edits.
 - A removed game is kept in `removedGames`, and `library/removed.blood` decides what counts as the same game.
 - Suggested Games: a scan keeps what `unidentified_games` in `programs/programs.blood` gives in `unidentifiedExes`, and
   every load picks from it which to offer (`library/suggested.blood`). Dismissed ones are in `dismissedExes`.

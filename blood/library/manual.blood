@@ -46,6 +46,31 @@ pub fn Config.listed_on(c: Config, exe: str) -> Option<str> needs { std.sys.Fs }
     .None
 }
 
+/// The name under which the list has this Port or Emulator, which was found in a folder: on its exe, on another one of
+/// it that the user chose, or as a game that is most likely the same.
+pub fn Config.lists(c: Config, g: Game) -> Option<str> needs { std.sys.Fs } {
+    if c.listed_on(g.exe_path.clone() ?? "") is .Some(name) { return .Some(name.clone()) }
+    if c.hides(g) { return .Some(g.name.clone()) }
+    for p in c.found_programs.clone() ?? [] {
+        let is_one_a_guess = p.needs_exe_confirmation || g.needs_exe_confirmation
+        let is_same = same_path(p.exe_path, g.exe_path) || same_path(p.install_dir, g.install_dir) && (p.name == g.name || is_one_a_guess)
+        if is_same && c.shows(p) { return .Some(p.name.clone()) }
+    }
+    .None
+}
+
+/// The Ports and Emulators in the list with the name of `g`: itself and its copies in other folders.
+pub fn Config.listed_copies(c: Config, g: Game) -> Vec<Game> needs { std.sys.Fs } {
+    let out: Vec<Game> = []
+    for p in c.found_programs.clone() ?? [] { if std.text.lower(p.name) == std.text.lower(g.name) && c.shows(p) { out.push(p.clone()) } }
+    out
+}
+
+/// Whether `resolve` lists this one of `found_programs`.
+priv fn Config.shows(c: Config, p: Game) -> bool needs { std.sys.Fs } {
+    c.with_choice(p).is_some() || c.on_disk(p).is_some() && !c.hides(p)
+}
+
 /// Whether `resolve` leaves this Port or Emulator out, as most likely the same as another game, for as
 /// long as it has no exe choice.
 priv fn Config.hides(c: Config, g: Game) -> bool {

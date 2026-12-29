@@ -40,9 +40,11 @@ pub layer ElevatedWorker.Live: ElevatedWorker needs { Shell } {
     }
 }
 
-/// The dialog that asks for an exe.
+/// The dialog that asks for an exe, or for a folder.
 pub shareable service ExePicker {
     /// Opens in `folder`, or where Windows chooses if that is "" or gone; `.None` when the user
     /// cancels. Blocks until the user answers: never call it on the UI loop.
     fn pick(folder: str) -> Option<str> fails { PickError }
+    /// The same for a folder. Opens where Windows chooses.
+    fn pick_folder() -> Option<str> fails { PickError }
 }

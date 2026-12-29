@@ -3,10 +3,20 @@
 /// open for as long as the user likes, and the window has to go on drawing and taking results meanwhile.
 namespace gpm.app
 
-/// What the exe is for. Not a row, which can move while the dialog is open.
+/// What a file dialog asks for.
+@derive(Eq)
+pub enum Ask {
+    /// An exe. The dialog opens in this folder; "" leaves that to Windows.
+    Exe(str)
+    Folder
+}
+
+/// What the answer is for. Not a row, which can move while the dialog is open.
 enum PickFor {
     /// A game to add.
     NewGame
+    /// A folder to search.
+    SearchIn
     /// The game to verify.
     Verify(gpm.library.Game)
     /// The Other Override with this exe name.
@@ -18,29 +28,35 @@ fn State.ask_manual(mut s: State) {
     if s.picking { return }
     s.picking = true
     s.note = ""
-    s.wanted_pick = .Some("")
+    s.wanted_pick = .Some(.Exe(""))
 }
 
-/// The folder to open the dialog in ("" leaves it to Windows), once for each time it was asked for.
-/// Give it to `pick` on another thread, and the result to `State.finish`.
-pub fn State.take_pick(mut s: State) -> Option<str> {
-    let folder = s.wanted_pick.clone()
+/// The dialog to open, once for each time it was asked for. Give it to `pick` on another thread, and the
+/// result to `State.finish`.
+pub fn State.take_pick(mut s: State) -> Option<Ask> {
+    let ask = s.wanted_pick.clone()
     s.wanted_pick = .None
-    move folder
+    move ask
 }
 
 /// Blocks until the user answers.
-pub fn pick(folder: str) -> Done needs { gpm.win.ExePicker } {
-    try { .Picked(gpm.win.ExePicker.pick(folder)?) } catch { gpm.win.PickError { code } => .PickFailed(code) }
+pub fn pick(ask: Ask) -> Done needs { gpm.win.ExePicker } {
+    try {
+        .Picked(match ask {
+            .Exe(folder) => gpm.win.ExePicker.pick(folder)?
+            .Folder => gpm.win.ExePicker.pick_folder()?
+        })
+    } catch { gpm.win.PickError { code } => .PickFailed(code) }
 }
 
-fn State.finish_pick(mut s: State, exe: Option<str>) needs { std.sys.Fs } {
+fn State.finish_pick(mut s: State, picked: Option<str>) needs { std.sys.Fs } {
     s.picking = false
     let pick_for = s.pick_for.clone()
     s.pick_for = .NewGame
-    let .Some(path) = exe else { return }
+    let .Some(path) = picked else { return }
     match pick_for {
         .NewGame => s.start_recognise(path)
+        .SearchIn => s.start_folder_search(path)
         .Verify(g) => s.choose_exe(g, path)
         .Locate(name) => s.locate_other(name, path)
     }
@@ -59,11 +75,11 @@ priv fn State.start_recognise(mut s: State, path: str) needs { std.sys.Fs } {
 fn State.finish_recognise(mut s: State, path: str, game: Option<gpm.library.Game>) needs { std.sys.Fs } {
     s.picking = false
     let .Some(g) = game else {
-        s.add_game(gpm.library.Game.manual(path), path)
+        let _ = s.add_game(gpm.library.Game.manual(path), path)
         return
     }
     if g.is_on(path) {
-        s.add_game(g, path)
+        let _ = s.add_game(g, path)
         return
     }
     try { if !s.is_listed(path)? { s.propose(path, g) } } catch { std.sys.IoError { path: file, kind } => s.fail_add(file, kind) }
@@ -72,19 +88,25 @@ fn State.finish_recognise(mut s: State, path: str, game: Option<gpm.library.Game
 /// A game to add, and the exe the user wants for it.
 struct Addition { game: gpm.library.Game, exe: str }
 
-/// Every game added by hand goes through here.
-fn State.add_game(mut s: State, g: gpm.library.Game, exe: str) needs { std.sys.Fs } {
+/// Every game added by hand goes through here. Answers whether it was added; if not, the status bar says why.
+fn State.add_game(mut s: State, g: gpm.library.Game, exe: str) -> bool needs { std.sys.Fs } {
     try {
         if s.is_listed(exe)? {
             s.drop_suggested(exe)
-            return
+            return false
         }
         // From here on the file says that there was a first search for Ports, so this load has to do it.
         let is_first = gpm.library.Config.load(s.config_path)?.found_programs.is_none()
         gpm.library.Config.update(s.config_path) { mut c => c.add(g, exe) }?
         s.drop_suggested(exe)
         s.load(is_first)
-    } catch { std.sys.IoError { path, kind } => s.fail_add(path, kind) }
+        true
+    } catch {
+        std.sys.IoError { path, kind } => {
+            s.fail_add(path, kind)
+            false
+        }
+    }
 }
 
 /// Whether a game has this exe already, which is then said. By what `games.json` has now: the rows may
@@ -95,7 +117,7 @@ priv fn State.is_listed(mut s: State, exe: str) -> bool needs { std.sys.Fs } fai
     true
 }
 
-priv fn State.fail_add(mut s: State, path: str, kind: std.sys.IoKind) { s.status = "Could not add the game: $path: $kind" }
+fn State.fail_add(mut s: State, path: str, kind: std.sys.IoKind) { s.status = "Could not add the game: $path: $kind" }
 
 fn State.fail_pick(mut s: State, code: u32) {
     s.picking = false

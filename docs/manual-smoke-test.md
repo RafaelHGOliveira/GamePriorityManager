@@ -96,6 +96,13 @@ standard account on this PC. The other parts can stay here. The default of Windo
 - [ ] Press the x of that Port. **See:** it goes away, also after a Rescan and after a restart. Add its game exe:
       it is back.
 - [ ] Press the x of one "game" row. **See:** it goes away and the other one loses its link. Add it again.
+- [ ] Click "Search folder". **See:** the Windows dialog in front of GPM, showing only folders. Cancel it: no
+      message. Open it again and pick `C:\gpm-test`. **See:** "No Port or Emulator found in ...".
+- [ ] Copy the folder of a Port that is in the list to `C:\gpm-test\copy`, and search `C:\gpm-test`. **See:** a panel
+      with both folders, the one in the list marked, readable in both themes. Escape adds nothing. Again, and
+      pick the copy: two rows, each with a link. Remove the copy with its x.
+- [ ] Search a whole drive. **See:** the count of folders goes up at the bottom, and the list scrolls and a dropdown
+      opens meanwhile. Press "Cancel search". **See:** "Search cancelled, nothing was added", at once.
 
 ## Part 3: Apply, where the UAC prompt appears
 
@@ -209,8 +216,8 @@ $k = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Op
 Put the mouse away. In every step, **see** at all times which control has the focus.
 
 - [ ] **Main window.** Start GPM and press Tab again and again. **See:** the focus goes through search,
-      Settings, Rescan, "+ Add game", then in each row on screen Verify exe, x, CPU, I/O, GPU, Windowed
-      (those it has), then "Other overrides", Discard, Apply, and starts over. It never disappears.
+      Settings, Rescan, "+ Add game", "Search folder", then in each row on screen Verify exe, x, CPU, I/O,
+      GPU, Windowed (those it has), then "Other overrides", Discard, Apply, and starts over. It never disappears.
       Shift+Tab goes the other way.
 - [ ] **Search.** Type a name, clear it. **See:** the list follows, and the focus stays in the field.
 - [ ] **List.** On a CPU dropdown, hold Down. **See:** the focus goes row by row in the same column to the
@@ -259,6 +266,7 @@ is fine.
 | Settings panel, checkboxes on and off, the path at the bottom | Settings | [ ] | [ ] |
 | Other Overrides, closed and open, "Find exe...", the "i" | part 5 | [ ] | [ ] |
 | Suggested games, closed and open, "Add", "Dismiss" | the section, if there is one | [ ] | [ ] |
+| Panel with the copies of a program | "Search folder" with two copies, see part 2 | [ ] | [ ] |
 | Message at the bottom | "Find exe..." with the wrong exe, or a declined Apply | [ ] | [ ] |
 | Search that finds nothing | type `zzzz` | [ ] | [ ] |
 | Scroll bars | both lists | [ ] | [ ] |

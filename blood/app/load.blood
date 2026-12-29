@@ -8,7 +8,8 @@ pub fn State.load(mut s: State, rescan: bool) {
     s.last_load += 1
     s.loading = true
     s.note = ""
-    s.wanted_load = .Some(rescan)
+    // Several games can be added at once, and only the first of them asks for the first search.
+    s.wanted_load = .Some(rescan || s.wanted_load == .Some(true))
 }
 
 /// The first step of the load asked for. Without a cache it scans, asked to or not, and so it does with

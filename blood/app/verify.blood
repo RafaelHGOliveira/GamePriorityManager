@@ -6,7 +6,7 @@ fn State.ask_exe(mut s: State, row: u64) {
     if s.picking { return }
     s.picking = true
     s.pick_for = .Verify(s.rows[row].game.clone())
-    s.wanted_pick = .Some(s.rows[row].game.install_dir.clone() ?? "")
+    s.wanted_pick = .Some(.Exe(s.rows[row].game.install_dir.clone() ?? ""))
 }
 
 fn State.choose_exe(mut s: State, g: gpm.library.Game, exe: str) needs { std.sys.Fs } {

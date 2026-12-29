@@ -42,7 +42,7 @@ fn State.ask_other(mut s: State, row: u64) {
     if s.picking { return }
     s.picking = true
     s.pick_for = .Locate(s.changes.overrides[s.others[row].edit].now.exe.clone())
-    s.wanted_pick = .Some("")
+    s.wanted_pick = .Some(.Exe(""))
 }
 
 /// The user showed `path` for the Other Override `exe`.

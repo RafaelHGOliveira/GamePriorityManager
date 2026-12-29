@@ -32,7 +32,7 @@ test "the exe picked for a game wins from then on, also after a restart and a re
         let r = open()
         r.choose(0, 5)
         r.click(gpm.app.verify_button(1))
-        assert r.state.wanted_pick == .Some(HADES)
+        assert r.state.wanted_pick == .Some(.Exe(HADES))
         r.answer(.Some("$HADES\\x64\\Hades.exe"))
         r.finish_load()
         assert r.rows() == ["CS2/Steam/cs2.exe", "Hades/Steam/hades.exe"] && !r.has_verify(1)
@@ -66,7 +66,7 @@ test "cancelling Verify exe changes nothing, and the next Add is an Add" {
         assert r.state.take_pick() is .None && r.state.take_job() is .None
         assert r.count() == "1 pending" && r.has_verify(1) && r.status() == "" && std.sys.Fs.read_text(FILE)? == before
         r.click(add_button())
-        assert r.state.wanted_pick == .Some("")
+        assert r.state.wanted_pick == .Some(.Exe(""))
         r.answer(.Some("C:\\b.exe"))
         r.finish_load()
         assert manual_exes()? == ["C:\\b.exe"] && config()?.exe_choices.len() == 0
@@ -115,10 +115,10 @@ test "Verify exe works by keyboard, and stays whole next to a long exe name and 
         let .Some(remove) = r.scene.rect_of(gpm.app.remove_button(0)) else { assert false; return }
         let .Some(cpu) = r.scene.rect_of(gpm.app.cpu_button(0)) else { assert false; return }
         assert verify.w >= 60.0 && verify.x + verify.w + 6.0 <= remove.x && remove.x + remove.w <= cpu.x
-        for _ in 0..5 { r.press(.Tab) }
+        for _ in 0..6 { r.press(.Tab) }
         assert r.scene.focused() == gpm.app.verify_button(0)
         r.press(.Enter)
-        assert r.state.wanted_pick == .Some("C:\\g\\m")
+        assert r.state.wanted_pick == .Some(.Exe("C:\\g\\m"))
         r.answer(.Some("C:\\g\\m\\b.exe"))
         r.finish_load()
         assert r.rows() == ["m/Manual/b.exe"] && !r.has_verify(0)

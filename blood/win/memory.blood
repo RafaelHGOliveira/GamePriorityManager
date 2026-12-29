@@ -209,4 +209,5 @@ pub layer ElevatedWorker.InProcess: ElevatedWorker, WorkerControl needs { std.sy
 /// A user who always picks `path`, or always cancels.
 pub layer ExePicker.Fixed(move path: Option<str>): ExePicker {
     fn pick(_folder: str) -> Option<str> { path.clone() }
+    fn pick_folder() -> Option<str> { path.clone() }
 }

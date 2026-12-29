@@ -67,6 +67,13 @@ pub enum Msg {
     Add
     /// Whether to use the exe that GPM proposes or the one the user picked; `.None` for neither.
     AnswerProposal(Option<bool>)
+    /// Asks for a folder to look for Ports and Emulators in, or stops the search that runs.
+    SearchFolder
+    /// The copy that the user picked among several; `.None` for none of them.
+    AnswerCopies(Option<u64>)
+    /// The keyboard goes to this copy: scrolls to it, then focuses.
+    StepCopy(u64)
+    FocusCopy(u64)
     Remove(u64)
     /// Asks which exe the game in this row runs.
     Verify(u64)
@@ -111,7 +118,8 @@ pub struct State {
     icons: Icons = Icons {}
     pub search: str = ""
     pub status: str = ""
-    /// What came of the last "+ Add game" when nothing was added. Shown after `status`, which can be a failure.
+    /// What came of the last "+ Add game" when nothing was added, or of the last search of a folder. Shown after
+    /// `status`, which can be a failure.
     note: str = ""
     pub menu: Option<Menu> = .None
     typed: Typed = Typed {}
@@ -143,11 +151,21 @@ pub struct State {
     scans: u64 = 0
     reads: u64 = 0
     jobs: Vec<Job> = []
-    /// The file dialog is open, or about to: `wanted_pick` is the folder for one not opened yet. Also
+    /// The file dialog is open, or about to: `wanted_pick` is what one not opened yet asks for. Also
     /// while GPM looks at an exe picked in it.
     picking: bool = false
-    wanted_pick: Option<str> = .None
+    wanted_pick: Option<Ask> = .None
     pick_for: PickFor = .NewGame
+    /// The search of a folder that runs, and how many there were.
+    folder_search: Option<FolderSearching> = .None
+    folder_searches: u64 = 0
+    /// One that ended, until no load runs.
+    searched: Option<gpm.programs.FolderSearch> = .None
+    /// What joins the list from it, once nothing is pending.
+    found_in_folder: Vec<gpm.library.Game> = []
+    /// Its questions to the user. The first one is on screen while `copies_open`.
+    copies: Vec<Copies> = []
+    copies_open: bool = false
     /// A game to remove, which `take_job` does because it touches `games.json`.
     wanted_removal: Option<gpm.library.Game> = .None
     /// The answer to `proposal`, done there for the same reason.
@@ -173,8 +191,8 @@ pub fn State.open(exe_path: str, appdata: str, ops_prefix: str) -> State needs {
 
 /// What the status bar says. The scan message is not kept in `status`, so nothing can leave it there.
 priv fn State.status_text(s: State) -> str {
-    if !s.note.is_empty() { return if s.status.is_empty() { s.note.clone() } else { "${s.status} — ${s.note}" } }
-    if s.status.is_empty() && s.scans > 0 { "Scanning stores..." } else { s.status.clone() }
+    let text = joined([s.status.clone(), s.note.clone(), s.folder_text()])
+    if text.is_empty() && s.scans > 0 { "Scanning stores..." } else { move text }
 }
 
 /// The entry that `column` edits in row `i`: in `State.changes.graphics` for the GPU and Windowed
@@ -321,6 +339,13 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Rescan => if !s.loading { s.load(true) }
         .Add => s.ask_manual()
         .AnswerProposal(use_proposed) => s.answer_proposal(use_proposed, mut cmds)
+        .SearchFolder => s.press_search_folder()
+        .AnswerCopies(item) => s.answer_copies(item, mut cmds)
+        .StepCopy(row) => {
+            s.reveal = .Some(Reveal { list: List.Copies.id(), top: row_top(row) })
+            cmds.after(std.time.millis(1), .FocusCopy(row))
+        }
+        .FocusCopy(row) => cmds.focus(copy_button(row))
         .Remove(row) => s.wanted_removal = .Some(s.rows[row].game.clone())
         .Verify(row) => s.ask_exe(row)
         .Locate(row) => s.ask_other(row)
@@ -409,6 +434,7 @@ pub fn State.prepare(mut s: State, mut w: ui.Scene<Msg>) {
         s.stale = false
         w.invalidate()
     }
+    s.open_copies(mut w)
     if s.reveal is .Some(to) {
         s.reveal = .None
         if w.rect_of(to.list) is .Some(list) {
@@ -447,6 +473,7 @@ priv const ICON_SIDE: f32 = 20.0
 const BUTTON_H: f32 = 34.0
 priv const APPLY_W: f32 = 80.0
 priv const ADD_W: f32 = 104.0
+priv const FOLDER_W: f32 = 124.0
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let p = s.palette()
@@ -475,6 +502,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 v.button_box("rescan", "Rescan", .Fixed(APPLY_W), .Fixed(BUTTON_H), rescan, .Rescan)
                 v.describe(0, if s.loading { "loading" } else { "" })
                 v.button_box("add", "+ Add game", .Fixed(ADD_W), .Fixed(BUTTON_H), plain, .Add)
+                v.button_box("folder", if s.folder_search.is_some() { "Cancel search" } else { "Search folder" }, .Fixed(FOLDER_W), .Fixed(BUTTON_H), plain, .SearchFolder)
             }
             v.col("card", ui.Box { h: .Fill, gap: 6.0, style: card }) { mut v =>
                 v.row("head", ui.Box { style: head_row }) { mut v =>
@@ -509,6 +537,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.menu is .Some(m) { draw_menu(m, m.column.labels(), s.chosen(m.row, m.column), p, mut v) }
         if s.settings_open { draw_settings(s, p, mut v) }
         if s.proposal is .Some(proposal) { draw_proposal(proposal, p, mut v) }
+        if s.copies_open && !s.copies.is_empty() { draw_copies(s, s.copies[0], p, mut v) }
     }
 }
 

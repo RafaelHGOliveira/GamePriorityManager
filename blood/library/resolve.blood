@@ -96,7 +96,7 @@ priv fn add_found(mut programs: Vec<Game>, g: Game) -> u64 {
 }
 
 /// The game with its exe, the user's own first, while that file exists.
-priv fn Config.on_disk(c: Config, g: Game) -> Option<Game> needs { std.sys.Fs } {
+fn Config.on_disk(c: Config, g: Game) -> Option<Game> needs { std.sys.Fs } {
     if c.with_choice(g) is .Some(chosen) { return .Some(chosen.clone()) }
     if g.exe_path is .Some(exe) && is_file(exe) { .Some(g.clone()) } else { .None }
 }
@@ -130,7 +130,7 @@ priv fn Game.as_added(g: Game) -> Game needs { std.sys.Fs } {
 pub fn Config.choose_exe(mut c: Config, g: Game, exe: str) { c.exe_choices.insert(g.choice_key(), exe.clone()) }
 
 /// The game with the exe the user chose for it, while that file exists.
-priv fn Config.with_choice(c: Config, g: Game) -> Option<Game> needs { std.sys.Fs } {
+fn Config.with_choice(c: Config, g: Game) -> Option<Game> needs { std.sys.Fs } {
     let .Some(chosen) = c.exe_choices.lookup(g.choice_key()) else { return .None }
     if !is_file(chosen) { return .None }
     .Some(Game { exe_path: .Some(chosen.clone()), needs_exe_confirmation: false, exe_candidates: [], ..g.clone() })

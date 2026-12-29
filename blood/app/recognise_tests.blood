@@ -227,7 +227,7 @@ test "the message of a failure stays next to the one about the list" {
     provide { std.sys.MemFs, gpm.win.Registry.Memory } {
         let r = start(["a"])?
         r.click(add_button())
-        assert r.state.take_pick() == .Some("")
+        assert r.state.take_pick() == .Some(.Exe(""))
         r.state.finish(.PickFailed(5))
         r.add("C:\\g\\a\\a.exe")
         assert r.status() == "Could not open the file dialog: error 5 — a is already in the list"
@@ -309,7 +309,7 @@ test "a pick is looked at one at a time, and what the user does meanwhile stays"
         r.press(.Escape)
         assert r.count() == "1 pending"
         r.click(add_button())
-        assert r.state.take_pick() == .Some("")
+        assert r.state.take_pick() == .Some(.Exe(""))
     }
 }
 

@@ -30,7 +30,7 @@ fn State.drop_suggested(mut s: State, path: str) {
 fn State.answer_suggested(mut s: State, a: SuggestedAnswer) needs { std.sys.Fs } {
     let .Some(row) = s.suggested_row(a.path) else { return }
     s.stale = true
-    if a.add { s.add_game(s.suggested[row].clone(), a.path) } else {
+    if a.add { let _ = s.add_game(s.suggested[row].clone(), a.path) } else {
         try {
             gpm.library.Config.update(s.config_path) { mut c => c.dismiss(a.path) }?
             s.drop_suggested(a.path)

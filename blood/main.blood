@@ -39,10 +39,10 @@ fn upload_icons(mut sh: ui.Window, mut s: gpm.app.State, read: Vec<Option<gpm.wi
 }
 
 /// The thread of the file dialog, which stays open until the user answers.
-fn ask(folders: std.sync.Channel<str>, done: std.sync.Channel<gpm.app.Done>) needs { gpm.win.ExePicker } {
+fn ask(asks: std.sync.Channel<gpm.app.Ask>, done: std.sync.Channel<gpm.app.Done>) needs { gpm.win.ExePicker } {
     loop {
-        let folder = folders.recv() catch { std.sync.ChannelClosed {} => break }
-        let _ = done.try_send(gpm.app.pick(folder))
+        let next = asks.recv() catch { std.sync.ChannelClosed {} => break }
+        let _ = done.try_send(gpm.app.pick(next))
     }
 }
 
@@ -52,7 +52,8 @@ fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.
     let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let jobs: std.sync.Channel<gpm.app.Job> = std.sync.Channel.new(0)
     let searches: std.sync.Channel<gpm.app.Job> = std.sync.Channel.new(0)
-    let folders: std.sync.Channel<str> = std.sync.Channel.new(0)
+    let folder_searches: std.sync.Channel<gpm.app.Job> = std.sync.Channel.new(0)
+    let asks: std.sync.Channel<gpm.app.Ask> = std.sync.Channel.new(0)
     let done: std.sync.Channel<gpm.app.Done> = std.sync.Channel.new(0)
     let icons: std.sync.Channel<Vec<str>> = std.sync.Channel.new(0)
     let icons_done: std.sync.Channel<Vec<Option<gpm.win.Icon>>> = std.sync.Channel.new(0)
@@ -60,7 +61,8 @@ fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.
         let background = fork { gpm.app.work(jobs, done) }
         let searching = fork { gpm.app.work(searches, done) }
         let searching_too = fork { gpm.app.work(searches, done) }
-        let asking = fork { ask(folders, done) }
+        let searching_folder = fork { gpm.app.work(folder_searches, done) }
+        let asking = fork { ask(asks, done) }
         let drawing = fork { work_icons(icons, icons_done) }
         let open = true
         let busy: u64 = 0
@@ -83,10 +85,10 @@ fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.
                 s.finish(result)
                 w.invalidate()
             }
-            busy += s.send_jobs(jobs, searches)
-            if s.take_pick() is .Some(folder) {
+            busy += s.send_jobs(jobs, searches, folder_searches)
+            if s.take_pick() is .Some(next) {
                 busy += 1
-                let _ = folders.try_send(move folder)
+                let _ = asks.try_send(move next)
             }
             s.prepare(mut w)
             let kind = w.step_host_with(s, mut sh, gpm.app.draw)
@@ -121,11 +123,13 @@ fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.
         if busy > 0 { Win.exit(0) }
         std.sync.Channel.close(jobs)
         std.sync.Channel.close(searches)
-        std.sync.Channel.close(folders)
+        std.sync.Channel.close(folder_searches)
+        std.sync.Channel.close(asks)
         std.sync.Channel.close(icons)
         let _ = background.join()
         let _ = searching.join()
         let _ = searching_too.join()
+        let _ = searching_folder.join()
         let _ = asking.join()
         let _ = drawing.join()
     }
@@ -133,7 +137,8 @@ fn run(mut sh: ui.Window, mut s: gpm.app.State) needs { ui.WindowHost, Win, std.
     std.sync.Channel.release(move icons_done)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move searches)
-    std.sync.Channel.release(move folders)
+    std.sync.Channel.release(move folder_searches)
+    std.sync.Channel.release(move asks)
     std.sync.Channel.release(move done)
 }
 

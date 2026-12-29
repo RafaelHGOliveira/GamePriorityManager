@@ -264,7 +264,7 @@ test "without an exe that Windows recognised a new Port asks for Verify exe, and
         let again = open()
         assert again.rows() == r.rows() && again.has_verify(0)
         r.click(gpm.app.verify_button(0))
-        assert r.state.wanted_pick == .Some(NEW_PORT)
+        assert r.state.wanted_pick == .Some(.Exe(NEW_PORT))
         r.answer(.Some("$NEW_PORT\\bin\\zelda.exe"))
         r.finish_load()
         for _ in 0..2 {

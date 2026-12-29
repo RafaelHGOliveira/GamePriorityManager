@@ -216,8 +216,8 @@ test "the section works by keyboard alone, also the rows that are scrolled out" 
         for theme in ["dark", "light"] {
             gpm.library.Config { theme: theme.clone() }.save(FILE)?
             let r = open()
-            // Search, Settings, Rescan, "+ Add game", and no rows.
-            for _ in 0..5 { r.press(.Tab) }
+            // Search, Settings, Rescan, "+ Add game", "Search folder", and no rows.
+            for _ in 0..6 { r.press(.Tab) }
             assert r.scene.focused() == gpm.app.suggested_toggle()
             r.press(.Enter)
             r.press(.Tab)
