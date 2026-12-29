@@ -7,12 +7,12 @@ namespace gpm.library
 /// v2.0.0 knows only 0 to 5 and takes a file with another number in `manualGames` or `detectedGames`
 /// for corrupt, so games with a later one go in fields of their own (ADR 0006).
 @derive(Copy, Eq, Show)
-pub enum Store { Steam, Epic, Gog, Ea, Ubisoft, Manual, Port, Emulator, BattleNet }
+pub enum Store { Steam, Epic, Gog, Ea, Ubisoft, Manual, Port, Emulator, BattleNet, Rockstar }
 
-priv const STORES: [Store; 9] = [.Steam, .Epic, .Gog, .Ea, .Ubisoft, .Manual, .Port, .Emulator, .BattleNet]
+priv const STORES: [Store; 10] = [.Steam, .Epic, .Gog, .Ea, .Ubisoft, .Manual, .Port, .Emulator, .BattleNet, .Rockstar]
 
 /// Whether it is a Store that v2.0.0 does not know: its games go in `Config.new_store_games`.
-pub fn Store.is_new(s: Store) -> bool { s == .BattleNet }
+pub fn Store.is_new(s: Store) -> bool { s == .BattleNet || s == .Rockstar }
 
 /// Whether games of this kind go in `Config.found_programs`.
 pub fn Store.is_program(s: Store) -> bool { s == .Port || s == .Emulator }
@@ -29,6 +29,7 @@ pub fn Store.name(s: Store) -> str {
         .Port => "Port"
         .Emulator => "Emulator"
         .BattleNet => "Battle.net"
+        .Rockstar => "Rockstar"
     }
 }
 
@@ -43,7 +44,7 @@ impl std.Json for Store {
         let start = at
         let n: u8 = std.Json.from_json_at(bytes, mut at, depth)?
         if n.to_u64() >= STORES.len() {
-            fail std.json.Bad { at: start, expected: "a Store from 0 to 8", found: .Number }
+            fail std.json.Bad { at: start, expected: "a Store from 0 to 9", found: .Number }
         }
         STORES[n.to_u64()]
     }

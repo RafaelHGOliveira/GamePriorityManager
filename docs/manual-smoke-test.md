@@ -66,8 +66,8 @@ standard account on this PC. The other parts can stay here. The default of Windo
 - [ ] Close and start again. **See:** the list at once, without "Scanning stores...".
 - [ ] Press Rescan. **See:** "Scanning stores..." again, Rescan faded until it ends, the same list.
 - [ ] Type part of a name in the search. **See:** only the names with it. Clear it: all of them again.
-- [ ] Settings: turn on "Beta sources (EA, Ubisoft)", then Rescan. **See:** games of these Stores if they
-      are installed, otherwise the same list and no error. EA/Ubisoft installed here: yes / no
+- [ ] Settings: turn on "Beta sources (EA, Ubisoft, Rockstar)", then Rescan. **See:** games of these Stores
+      if they are installed, otherwise the same list and no error. EA/Ubisoft/Rockstar installed here: yes / no
 - [ ] Close the window. **See:** `Get-Process gpm*` lists nothing, and there is no tray icon.
 
 ## Part 2: The exe dialog, with a real mouse

@@ -48,9 +48,7 @@ pub fn battlenet_games(database: [u8]) -> Vec<gpm.library.Game> {
 
 /// `.None` for the client and its agent, and for a folder that cannot be the one of a game.
 priv fn battlenet_game(id: str, name: str, folder: str) -> Option<gpm.library.Game> {
-    if id.is_empty() || id == "agent" || id.starts_with("battle.net") { return .None }
-    // Its exes are searched for in all of it, so never a whole drive, a network or a relative path.
-    if folder.len() <= 3 || folder.byte(1) != ':' || folder.byte(2) != '\\' || "$folder\\".contains("\\..\\") { return .None }
+    if id.is_empty() || id == "agent" || id.starts_with("battle.net") || !can_be_game_folder(folder) { return .None }
     .Some(gpm.library.Game { name: name.clone(), store: .BattleNet, store_id: .Some(id.clone()), install_dir: .Some(folder.clone()) })
 }
 
