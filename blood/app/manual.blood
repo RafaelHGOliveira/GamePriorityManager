@@ -1,4 +1,4 @@
-/// Adding a game by its exe, and removing Manual Games. An exe of a Port or Emulator that GPM recognises
+/// Adding a game by its exe, and removing one that no Store has. An exe of a Port or Emulator that GPM recognises
 /// adds that program, and any other exe a Manual Game. The file dialog has a thread of its own: it stays
 /// open for as long as the user likes, and the window has to go on drawing and taking results meanwhile.
 namespace gpm.app
@@ -99,10 +99,11 @@ fn State.fail_pick(mut s: State, code: u32) {
     s.status = "Could not open the file dialog: error $code"
 }
 
-fn State.remove_manual(mut s: State, g: gpm.library.Game) needs { std.sys.Fs } {
+/// The load it asks for makes a scan that is running void, so that one cannot bring the game back.
+fn State.remove_game(mut s: State, g: gpm.library.Game) needs { std.sys.Fs } {
     s.stale = true
     try {
-        gpm.library.Config.update(s.config_path) { mut c => c.remove_manual(g) }?
+        gpm.library.Config.update(s.config_path) { mut c => c.remove(g) }?
         s.load(false)
     } catch { std.sys.IoError { path, kind } => s.status = "Could not remove the game: $path: $kind" }
 }

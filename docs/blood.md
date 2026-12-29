@@ -34,6 +34,7 @@ and `build` need it. All four can run at the same time.
   in `stores/stores.blood`. `stores/installed.blood` has the Windows list of installed programs.
 - A game added by hand goes through `State.add_game` in `app/manual.blood` and `Config.add` in
   `library/manual.blood`, whatever its kind. `State.propose` asks between two exes.
+- A removed game is kept in `removedGames`, and `library/removed.blood` decides what counts as the same game.
 - A panel that opens from the result of a job has no `Cmds` to focus with: `State.wanted_focus`.
 - Colours come from `s.palette()`. Look at new UI in both themes.
 
@@ -46,8 +47,9 @@ and `build` need it. All four can run at the same time.
 - `std.sys.Host` in a test reads real files, from `blood/`.
 - Without a window `ui` measures 7.8 points for each character, and no test sees a stale frame.
 - The icon test with 600 games can reach its 30 s limit when several suites run at once: run it alone.
-- In `games.json`, `store` is a number (Manual is 5; Port, 6, and Emulator, 7, are only in `foundPrograms`;
-  Battle.net, 8, only in `newStoreGames`). A name there makes the app fall back to defaults without a word.
+- In `games.json`, `store` is a number (Manual is 5; Port, 6, and Emulator, 7, are only in `foundPrograms` and
+  `removedGames`; Battle.net, 8, only in `newStoreGames`). A name there makes the app fall back to defaults
+  without a word.
 
 ## The real window
 

@@ -137,7 +137,7 @@ pub struct State {
     picking: bool = false
     wanted_pick: Option<str> = .None
     pick_for: PickFor = .NewGame
-    /// A Manual Game to remove, which `take_job` does because it touches `games.json`.
+    /// A game to remove, which `take_job` does because it touches `games.json`.
     wanted_removal: Option<gpm.library.Game> = .None
     /// The answer to `proposal`, done there for the same reason.
     wanted_addition: Option<Addition> = .None
@@ -522,9 +522,9 @@ fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
             if cut_name.is_some() { explain(i, .Name, mut v) }
             v.col("store", ui.Box { w: .Fixed(STORE_W) }) { mut v => ui.kit.badge(mut v, "text", row.game.store.name(), .Neutral, p.kind) }
             // The buttons take their place from this column, so a long name cannot push them out.
-            let is_manual = row.game.store == .Manual
+            let is_removable = row.game.store.is_removable()
             let is_unsure = row.game.needs_exe_confirmation
-            let buttons_w = (if is_manual { REMOVE_W } else { 0.0 }) + (if is_unsure { VERIFY_W } else { 0.0 })
+            let buttons_w = (if is_removable { REMOVE_W } else { 0.0 }) + (if is_unsure { VERIFY_W } else { 0.0 })
             let marks = s.marks(i)
             let exe = row.game.exe_name() ?? ""
             let cut_exe = cut_to_fit(exe, exe_font, EXE_W - buttons_w - marks.len().to_f32() * (MARK_W + MARK_GAP), mut v)
@@ -533,7 +533,7 @@ fn draw_row(s: State, i: u64, mut v: ui.View<Msg>) {
                 for mark in marks { draw_mark(i, mark, s.mark_text(i, mark), p, mut v) }
             }
             if is_unsure { draw_verify(i, p, mut v) }
-            if is_manual { draw_remove(i, p, mut v) }
+            if is_removable { draw_remove(i, p, mut v) }
             v.col("cpu", ui.Box { w: .Fixed(CPU_W), h: .Fixed(BUTTON_H) }) { mut v =>
                 if row.edit is .Some(_) { draw_choice(s, i, .Cpu, mut v) }
             }

@@ -44,7 +44,7 @@ pub enum Reading {
 /// `games.json` for a load and may have to say that it cannot.
 pub fn State.take_job(mut s: State) -> Option<Job> needs { std.sys.Fs } {
     if s.wanted_removal is .Some(game) {
-        s.remove_manual(game.clone())
+        s.remove_game(game.clone())
         s.wanted_removal = .None
     }
     if s.wanted_addition is .Some(a) {

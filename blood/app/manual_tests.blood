@@ -102,8 +102,8 @@ test "removing takes out every Manual Game with that exe path and no other" {
 
 test "a Store game is never removed" {
     let c = gpm.library.Config { manual_games: [manual("m", .Some("C:\\cs2.exe"))] }
-    c.remove_manual(gpm.library.Game { name: "CS2", store: .Steam, exe_path: .Some("C:\\cs2.exe") })
-    assert c.manual_games.len() == 1
+    c.remove(gpm.library.Game { name: "CS2", store: .Steam, exe_path: .Some("C:\\cs2.exe") })
+    assert c.manual_games.len() == 1 && c.removed_games.is_empty()
 }
 
 test "a game on the root of a drive keeps the root as its folder" {

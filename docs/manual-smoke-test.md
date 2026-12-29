@@ -90,6 +90,8 @@ standard account on this PC. The other parts can stay here. The default of Windo
 - [ ] Add the launcher of a Port that is not in the list yet. **See:** a panel with its name, the keyboard on
       "Use <game exe>", readable in both themes. Escape adds nothing. Again, and Enter: one row, with the
       Store "Port". Add the launcher and press Enter again: "... is already in the list" at the bottom.
+- [ ] Press the x of that Port. **See:** it goes away, also after a Rescan and after a restart. Add its game exe:
+      it is back.
 - [ ] Press the x of one "game" row. **See:** it goes away and the other one loses its link. Add it again.
 
 ## Part 3: Apply, where the UAC prompt appears
